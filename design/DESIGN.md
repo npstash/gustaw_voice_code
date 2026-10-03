@@ -174,6 +174,9 @@ Repair is optional: `repair.enabled`. To change it, edit the configuration and r
 - The client does not check the host name. It checks only that the server shows this exact certificate.
 - So the address of the server (IP or DNS name, for example a Tailscale address) can change without a new certificate.
 - This stays secure: only the holder of the private key can show this certificate.
+- The server listens on `0.0.0.0`: all network interfaces, also the home network and a future tailnet.
+- So each device on these networks can reach the port. TLS and basic authentication protect each request.
+- Windows Firewall can block or ask about the port. A firewall rule changes Windows settings: show the exact command before you add it.
 - In Python: load `server.crt` as the only trusted certificate, set `check_hostname = False` and keep `verify_mode = CERT_REQUIRED`.
 - Python `ssl` reads a key only from a file. At start, the server writes the key to `.local_assets/tls/` with access for its own account only. It loads the key and deletes the file at once.
 
@@ -581,7 +584,7 @@ One file, `config/config.yaml` in the Claude server. Edit it by hand. Example:
 
 ```yaml
 listen:
-  host: 127.0.0.1
+  host: 0.0.0.0              # all network interfaces
   port: 8443
   cert_file: ../common/tls/server.crt
 
