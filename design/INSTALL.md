@@ -119,12 +119,11 @@ These change Windows settings. Run them in an administrator Command Prompt, afte
    icacls vault-home\master.key /inheritance:r /grant:r "%USERNAME%:R"
    ```
 
-4. Make sure that the vault has the three entries in DESIGN.md, section 16.
+4. Make sure that the vault has the four entries in DESIGN.md, section 16.
 5. Write the configuration of each part:
    - `projects\voice_code\claude_code_server\config\config.yaml`: `claude.repo_path` and the listen address.
    - `projects\voice_code\discord_voice_code\config\config.yaml`: the Discord IDs and `server.url`.
-6. Start the Claude server with its `run.bat`. At the first start it makes its HTTPS certificate.
-   Copy `.local_assets\tls\server.crt` of the server to the place that `server.ca_file` of the bot names.
+6. Start the Claude server with its `run.bat`. It reads its TLS key from the vault. The certificate is already in the clone.
 7. Start the voice client with its `run.bat`. The downloader gets the models at the first start.
 
 ## 7. Start at boot

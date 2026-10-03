@@ -166,13 +166,20 @@ Repair is optional: `repair.enabled`. To change it, edit the configuration and r
 ### 11.1 Transport
 
 - HTTPS only. The bot uses `aiohttp`, which Pycord already needs.
-- At first start, the server makes a self-signed certificate and a private key in its `.local_assets/tls/`.
-- The private key is the only secret of TLS. It never leaves the server machine and is never committed.
-- Only the account that runs the server can read the private key (`icacls`, as for `master.key`).
+- The server uses a self-signed certificate. Make it one time, before the first start.
+- The certificate is committed in the repository: `projects/voice_code/common/tls/server.crt`. Both parts get it from the clone.
 - The certificate holds only the public key. It is not secret.
-- The certificate names `127.0.0.1`, `localhost` and the host name of the machine.
-- Copy the certificate file to the client. `server.ca_file` in the client configuration names the copy.
+- The private key is the only secret of TLS. It is in the vault (section 16), never in the repository.
+- The certificate names `127.0.0.1`, `localhost` and `zotac1`. Add more names when they are necessary. A new name needs a new certificate.
 - The client trusts only that certificate. It refuses all other certificates.
+- Python `ssl` reads a key only from a file. At start, the server writes the key to `.local_assets/tls/` with access for its own account only. It loads the key and deletes the file at once.
+
+Make or replace the certificate:
+
+1. Run the tool of the `common` project (implementation step 3). It makes a new key pair.
+2. The tool writes the certificate to `projects/voice_code/common/tls/server.crt`.
+3. The tool writes the private key directly to the vault. The key is never shown and never written to the repository.
+4. Commit the certificate and the vault change. Restart both parts.
 - `server.url` in the bot configuration sets the address, for example `https://127.0.0.1:8443`.
 
 ### 11.2 Authentication
@@ -348,7 +355,7 @@ discord:
 
 server:
   url: https://127.0.0.1:8443
-  ca_file: .local_assets/tls/server.crt   # a copy of the server certificate
+  ca_file: ../common/tls/server.crt   # the committed server certificate
   reconnect_s: 5
 
 segmenter:
@@ -447,6 +454,7 @@ Vault entries:
 | `Discord bot voice_code 01` | `token` | Voice client |
 | `Voice Code server API 01` | `username`, `password` | Voice client and Claude server |
 | `Claude Code voice_code 01` | `token` (from `claude setup-token`) | Claude server |
+| `Voice Code server TLS 01` | `private_key` (PEM text) | Claude server |
 
 Push credentials for the working repository: see OPEN item O4.
 
@@ -572,6 +580,7 @@ One file, `config/config.yaml` in the Claude server. Edit it by hand. Example:
 listen:
   host: 127.0.0.1
   port: 8443
+  cert_file: ../common/tls/server.crt
 
 server:
   event_buffer: 500
@@ -599,6 +608,7 @@ credentials:
     api_user: {entry: "Voice Code server API 01", key: username}
     api_password: {entry: "Voice Code server API 01", key: password}
     claude_code_token: {entry: "Claude Code voice_code 01", key: token}
+    tls_private_key: {entry: "Voice Code server TLS 01", key: private_key}
 ```
 
 # Part D — Dependencies, resources, open items
