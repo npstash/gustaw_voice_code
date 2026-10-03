@@ -1,0 +1,126 @@
+# Discord Code — install on Windows
+
+Status: draft. Steps marked **Confirm on zotac1** need a test on the machine.
+
+pip installs all Python packages. This file lists only the tools that pip cannot install. For the design, see [DESIGN.md](DESIGN.md).
+
+## 1. Target machine
+
+ZOTAC ZBOX CI329 nano, Intel Celeron N4100 (no AVX), 4 GB RAM, Windows 10 Pro x64. See DESIGN.md, section 2.
+
+## 2. Tools that pip cannot install
+
+These are global installs. Install them only with the approval of the owner (rule per-project-runtimes).
+
+### 2.1 Python 3.12 (always necessary)
+
+Use Python 3.12 or later, 64-bit. numpy needs 3.12 or later. CI uses 3.12.
+
+- Check: `py -3.12 --version`
+- Install: `winget install -e --id Python.Python.3.12`
+
+### 2.2 Git for Windows (always necessary)
+
+The launcher uses git to get the latest `main` before each start. Claude Code also uses Git Bash for its Bash tool.
+
+- Check: `git --version`
+- Install: `winget install -e --id Git.Git`
+
+### 2.3 Microsoft C++ Build Tools (only if necessary)
+
+Two packages contain native code: `pywhispercpp` and `llama-cpp-python`. If no wheel works on the N4100, pip must build them. A build needs the C++ compiler and the Windows SDK. pip gets CMake itself.
+
+You need the Build Tools in these two cases:
+
+- `llama-cpp-python` has no Windows wheel on PyPI. Try the CPU wheel index first (section 4). If that wheel fails, build from source.
+- A prebuilt wheel stops with an illegal-instruction error, because the N4100 has no AVX. Then build from source.
+
+Install:
+
+```bat
+winget install -e --id Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+```
+
+The workload "Desktop development with C++" contains the compiler (MSVC) and the Windows SDK.
+
+**Confirm on zotac1**: whether the Build Tools are necessary at all.
+
+### 2.4 Claude Code (only if necessary)
+
+The Windows wheel of `claude-agent-sdk` bundles Claude Code. Only versions 0.2.154 to 0.2.159 have a Windows wheel (DESIGN.md, OPEN item O5).
+
+- With a pinned version that has a Windows wheel: no install is necessary.
+- Without one: install Claude Code with `winget install Anthropic.ClaudeCode`. The SDK finds it on the PATH.
+
+### 2.5 Not necessary
+
+Node.js, npm, ffmpeg, CMake, Ollama, whisper-cli.
+
+## 3. Check the tools
+
+Run in a new Command Prompt:
+
+```bat
+py -3.12 --version
+git --version
+```
+
+Both must show a version.
+
+## 4. Native model libraries
+
+`run.bat` installs the requirements. Do these steps only if a model library fails.
+
+### 4.1 llama-cpp-python
+
+First try the prebuilt CPU wheel:
+
+```bat
+pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+```
+
+If it fails, or the repair stage stops with an illegal-instruction error, build it for this CPU:
+
+```bat
+set CMAKE_ARGS=-DGGML_NATIVE=ON
+pip install llama-cpp-python --no-binary llama-cpp-python --no-cache-dir
+```
+
+**Confirm on zotac1**: which of the two works, and the time for one repair.
+
+### 4.2 pywhispercpp
+
+The PyPI wheel is the first choice. If transcription stops with an illegal-instruction error, build from source:
+
+```bat
+pip install pywhispercpp --no-binary pywhispercpp --no-cache-dir
+```
+
+**Confirm on zotac1**: the build flags for a CPU without AVX, and the time for one transcription.
+
+## 5. Machine settings
+
+These change Windows settings. Run them in an administrator Command Prompt, after approval.
+
+- Never sleep on AC power: `powercfg /change standby-timeout-ac 0`
+- No hibernation: `powercfg /hibernate off`
+- Set the active hours of Windows Update. This reduces restarts while you drive.
+- Close the Claude desktop app in normal use. It uses about 0.6 GB of RAM.
+
+## 6. First installation
+
+1. Clone the repository: `git clone https://github.com/npstash/personal_workspace`
+2. Run `setup.bat` in the clone. It gets the submodules `shared` and `vault-home`.
+3. Put the decrypted vault key in `vault-home\master.key`. Then allow only your account to read it:
+
+   ```bat
+   icacls vault-home\master.key /inheritance:r /grant:r "%USERNAME%:R"
+   ```
+
+4. Make sure that the vault has the two entries in DESIGN.md, section 15.
+5. Write the Discord IDs and `claude.repo_path` in `projects\discord_code\config\config.yaml`.
+6. Run `projects\discord_code\run.bat`. The downloader gets the models at the first start.
+
+## 7. Start at boot
+
+Not decided. See DESIGN.md, OPEN item O1.
