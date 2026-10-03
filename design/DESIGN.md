@@ -43,15 +43,14 @@ Consequences of this reason:
 
 The two parts can run on the same machine or on different machines. In the first release, both run on zotac1.
 
-Repository layout: the group `projects/voice_code/` holds three projects.
+Repository layout: the group `projects/voice_code/` holds four projects.
 
 | Project | Contents |
 | --- | --- |
 | `projects/voice_code/design/` | This design and the installation guide. |
-| `projects/voice_code/claude_server/` | The Claude server. Its own `run.bat`, `run.sh`, venv, requirements, configuration and tests. |
-| `projects/voice_code/discord_bot/` | The voice client for Discord. Its own `run.bat`, `run.sh`, venv, requirements, configuration and tests. |
-
-Code that both parts need (configuration, vault provider, logging): see OPEN item O14.
+| `projects/voice_code/claude_code_server/` | The Claude server. Its own `run.bat`, `run.sh`, venv, requirements, configuration and tests. |
+| `projects/voice_code/discord_voice_code/` | The voice client for Discord. Its own `run.bat`, `run.sh`, venv, requirements, configuration and tests. |
+| `projects/voice_code/common/` | Code that both parts need: configuration, vault provider, logging. Each part installs it in its venv with `pip install -e`. |
 
 ## 3. Target machine
 
@@ -167,7 +166,10 @@ Repair is optional: `repair.enabled`. To change it, edit the configuration and r
 ### 11.1 Transport
 
 - HTTPS only. The bot uses `aiohttp`, which Pycord already needs.
-- At first start, the server makes a self-signed certificate and key in its `.local_assets/tls/`.
+- At first start, the server makes a self-signed certificate and a private key in its `.local_assets/tls/`.
+- The private key is the only secret of TLS. It never leaves the server machine and is never committed.
+- Only the account that runs the server can read the private key (`icacls`, as for `master.key`).
+- The certificate holds only the public key. It is not secret.
 - The certificate names `127.0.0.1`, `localhost` and the host name of the machine.
 - Copy the certificate file to the client. `server.ca_file` in the client configuration names the copy.
 - The client trusts only that certificate. It refuses all other certificates.
@@ -676,7 +678,6 @@ Estimates. Measure each on zotac1 in implementation step 2.
 | O9 | If Pycord PR #3159 does not work on Windows. | Stop and decide again. |
 | O10 | Smaller items from the prototype review: G1, G6, G10, G16, G18, G19, G21. | Decide later. |
 | O13 | Access from outside the home network for a future phone app, with Tailscale. | Not in the first release. See section 22.1. |
-| O14 | Code that both parts need: a copy in each project, or a third project that both install. | A third project `projects/voice_code/common/`, installed in each venv with `pip install -e`. |
 
 ### 22.1 Notes for O13 (Tailscale)
 
@@ -690,12 +691,12 @@ Facts from 3 October 2026:
 
 ## 23. Implementation order
 
-1. Projects `claude_server` and `discord_bot`: `README.md`, launchers, pytest files, requirements, configuration.
+1. Projects `common`, `claude_code_server` and `discord_voice_code`: `README.md`, launchers, pytest files, requirements, configuration.
 2. Tests on zotac1:
    - DAVE voice receive and playback, and the packet behaviour.
    - The model libraries on the N4100.
    - The memory and the time of each stage.
-3. Shared items: configuration loader and writer, vault provider, logging.
+3. Project `common`: configuration loader and writer, vault provider, logging.
 4. Claude server: session, permissions, watchdog, HTTPS API, SSE with replay. Test it without the bot.
 5. Voice client: connection to the server (commands, event stream, reconnect).
 6. Voice client: model downloader.
