@@ -170,8 +170,11 @@ Repair is optional: `repair.enabled`. To change it, edit the configuration and r
 - The certificate is committed in the repository: `projects/voice_code/common/tls/server.crt`. Both parts get it from the clone.
 - The certificate holds only the public key. It is not secret.
 - The private key is the only secret of TLS. It is in the vault (section 16), never in the repository.
-- The certificate names `127.0.0.1`, `localhost` and `zotac1`. Add more names when they are necessary. A new name needs a new certificate.
 - The client trusts only that certificate. It refuses all other certificates.
+- The client does not check the host name. It checks only that the server shows this exact certificate.
+- So the address of the server (IP or DNS name, for example a Tailscale address) can change without a new certificate.
+- This stays secure: only the holder of the private key can show this certificate.
+- In Python: load `server.crt` as the only trusted certificate, set `check_hostname = False` and keep `verify_mode = CERT_REQUIRED`.
 - Python `ssl` reads a key only from a file. At start, the server writes the key to `.local_assets/tls/` with access for its own account only. It loads the key and deletes the file at once.
 
 Make or replace the certificate:
@@ -696,7 +699,9 @@ Facts from 3 October 2026:
 - Tailscale has `tsnet`, a Go library. A program with it joins a tailnet by itself, without the Tailscale client. It can also get HTTPS certificates. This is stable, but only for Go.
 - For Python there is `tailscale-py`, the bindings of `tailscale-rs`. It is pre-alpha. It supports only Linux x86_64. It has no TLS certificates and no DNS.
 - So the Python server cannot expose itself on a tailnet today on Windows.
-- Option for later: install the Tailscale client on the machine. Then `tailscale serve` gives the server an HTTPS address in the tailnet, with a real certificate.
+- Option for later: install the Tailscale client on the machine. Then there are two ways:
+  - Direct: the client connects to the tailnet address of the server. The client still trusts only our certificate. Tailscale adds its own encryption of the network path.
+  - `tailscale serve`: Tailscale gives an HTTPS address with its own public certificate and forwards to the server. The client then trusts the Tailscale certificate, not ours. Our certificate protects only the step inside the machine.
 - Keep the listen address and the certificate configurable. Then a later change needs no code change.
 
 ## 23. Implementation order
