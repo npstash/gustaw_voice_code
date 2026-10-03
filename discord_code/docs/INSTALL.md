@@ -4,6 +4,8 @@ Status: draft. Steps marked **Confirm on zotac1** need a test on the machine.
 
 pip installs all Python packages. This file lists only the tools that pip cannot install. For the design, see [DESIGN.md](DESIGN.md).
 
+The system has two parts: the Claude server and the voice client (the Discord bot). In the first release, both run on zotac1.
+
 ## 1. Target machine
 
 ZOTAC ZBOX CI329 nano, Intel Celeron N4100 (no AVX), 4 GB RAM, Windows 10 Pro x64. See DESIGN.md, section 2.
@@ -28,7 +30,7 @@ The launcher uses git to get the latest `main` before each start. Claude Code al
 
 ### 2.3 Microsoft C++ Build Tools (only if necessary)
 
-Two packages contain native code: `pywhispercpp` and `llama-cpp-python`. If no wheel works on the N4100, pip must build them. A build needs the C++ compiler and the Windows SDK. pip gets CMake itself.
+Two packages of the voice client contain native code: `pywhispercpp` and `llama-cpp-python`. If no wheel works on the N4100, pip must build them. A build needs the C++ compiler and the Windows SDK. pip gets CMake itself.
 
 You need the Build Tools in these two cases:
 
@@ -47,7 +49,7 @@ The workload "Desktop development with C++" contains the compiler (MSVC) and the
 
 ### 2.4 Claude Code (only if necessary)
 
-The Windows wheel of `claude-agent-sdk` bundles Claude Code. Only versions 0.2.154 to 0.2.159 have a Windows wheel (DESIGN.md, OPEN item O5).
+The Claude server uses `claude-agent-sdk`. Its Windows wheel bundles Claude Code. Only versions 0.2.154 to 0.2.159 have a Windows wheel (DESIGN.md, OPEN item O5).
 
 - With a pinned version that has a Windows wheel: no install is necessary.
 - Without one: install Claude Code with `winget install Anthropic.ClaudeCode`. The SDK finds it on the PATH.
@@ -117,10 +119,13 @@ These change Windows settings. Run them in an administrator Command Prompt, afte
    icacls vault-home\master.key /inheritance:r /grant:r "%USERNAME%:R"
    ```
 
-4. Make sure that the vault has the two entries in DESIGN.md, section 15.
-5. Write the Discord IDs and `claude.repo_path` in `projects\discord_code\config\config.yaml`.
-6. Run `projects\discord_code\run.bat`. The downloader gets the models at the first start.
+4. Make sure that the vault has the three entries in DESIGN.md, section 16.
+5. Write the configuration of each part. The folder layout is not decided yet (DESIGN.md, OPEN item O11).
+   - Claude server: `claude.repo_path` and the listen address.
+   - Voice client: the Discord IDs and `server.url`.
+6. Start the Claude server with its `run.bat`. At the first start it makes its HTTPS certificate (OPEN item O12).
+7. Start the voice client with its `run.bat`. The downloader gets the models at the first start.
 
 ## 7. Start at boot
 
-Not decided. See DESIGN.md, OPEN item O1.
+Both parts must start at boot. Not decided. See DESIGN.md, OPEN item O1.
