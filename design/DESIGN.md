@@ -1,4 +1,4 @@
-# Discord Code — design
+# Voice Code — design
 
 Status: draft for review. Do not implement items marked **OPEN**.
 
@@ -42,6 +42,16 @@ Consequences of this reason:
 - The HTTPS API is the boundary between the parts. Keep it stable.
 
 The two parts can run on the same machine or on different machines. In the first release, both run on zotac1.
+
+Repository layout: the group `projects/voice_code/` holds three projects.
+
+| Project | Contents |
+| --- | --- |
+| `projects/voice_code/design/` | This design and the installation guide. |
+| `projects/voice_code/claude_server/` | The Claude server. Its own `run.bat`, `run.sh`, venv, requirements, configuration and tests. |
+| `projects/voice_code/discord_bot/` | The voice client for Discord. Its own `run.bat`, `run.sh`, venv, requirements, configuration and tests. |
+
+Code that both parts need (configuration, vault provider, logging): see OPEN item O14.
 
 ## 3. Target machine
 
@@ -157,7 +167,10 @@ Repair is optional: `repair.enabled`. To change it, edit the configuration and r
 ### 11.1 Transport
 
 - HTTPS only. The bot uses `aiohttp`, which Pycord already needs.
-- The certificate: see OPEN item O12.
+- At first start, the server makes a self-signed certificate and key in its `.local_assets/tls/`.
+- The certificate names `127.0.0.1`, `localhost` and the host name of the machine.
+- Copy the certificate file to the client. `server.ca_file` in the client configuration names the copy.
+- The client trusts only that certificate. It refuses all other certificates.
 - `server.url` in the bot configuration sets the address, for example `https://127.0.0.1:8443`.
 
 ### 11.2 Authentication
@@ -333,6 +346,7 @@ discord:
 
 server:
   url: https://127.0.0.1:8443
+  ca_file: .local_assets/tls/server.crt   # a copy of the server certificate
   reconnect_s: 5
 
 segmenter:
@@ -391,11 +405,11 @@ models:
       - url: https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx.json
 
 credentials:
-  vault_home: ../../vault-home
+  vault_home: ../../../vault-home
   secrets:
-    discord_bot_token: {entry: "Discord bot discord_code 01", key: token}
-    server_user: {entry: "Discord Code server API 01", key: username}
-    server_password: {entry: "Discord Code server API 01", key: password}
+    discord_bot_token: {entry: "Discord bot voice_code 01", key: token}
+    server_user: {entry: "Voice Code server API 01", key: username}
+    server_password: {entry: "Voice Code server API 01", key: password}
 ```
 
 Check the model URLs before the first download.
@@ -428,9 +442,9 @@ Vault entries:
 
 | Entry | Secrets | Used by |
 | --- | --- | --- |
-| `Discord bot discord_code 01` | `token` | Voice client |
-| `Discord Code server API 01` | `username`, `password` | Voice client and Claude server |
-| `Claude Code discord_code 01` | `token` (from `claude setup-token`) | Claude server |
+| `Discord bot voice_code 01` | `token` | Voice client |
+| `Voice Code server API 01` | `username`, `password` | Voice client and Claude server |
+| `Claude Code voice_code 01` | `token` (from `claude setup-token`) | Claude server |
 
 Push credentials for the working repository: see OPEN item O4.
 
@@ -578,11 +592,11 @@ logging:
     watchdog: INFO
 
 credentials:
-  vault_home: ../../vault-home
+  vault_home: ../../../vault-home
   secrets:
-    api_user: {entry: "Discord Code server API 01", key: username}
-    api_password: {entry: "Discord Code server API 01", key: password}
-    claude_code_token: {entry: "Claude Code discord_code 01", key: token}
+    api_user: {entry: "Voice Code server API 01", key: username}
+    api_password: {entry: "Voice Code server API 01", key: password}
+    claude_code_token: {entry: "Claude Code voice_code 01", key: token}
 ```
 
 # Part D — Dependencies, resources, open items
@@ -661,13 +675,22 @@ Estimates. Measure each on zotac1 in implementation step 2.
 | O8 | zotac1: Windows 10 21H2 has no security updates; no disk encryption. | Your decision. Upgrade Windows, and turn on BitLocker with a startup password. |
 | O9 | If Pycord PR #3159 does not work on Windows. | Stop and decide again. |
 | O10 | Smaller items from the prototype review: G1, G6, G10, G16, G18, G19, G21. | Decide later. |
-| O11 | Repository layout of the two parts. Option 1: one project with two entry points. Option 2: a group `projects/discord_code/` with two projects. | A group with two projects: `claude_server` and `discord_bot`. Each has its own `run.bat`, venv, requirements and tests. |
-| O12 | HTTPS certificate of the server. | The server makes a self-signed certificate at first start. The client trusts only that certificate (a copy of it, set in the client configuration). |
-| O13 | Access from outside the home network for a future phone app. | Not in the first release. Decide when the phone app starts. |
+| O13 | Access from outside the home network for a future phone app, with Tailscale. | Not in the first release. See section 22.1. |
+| O14 | Code that both parts need: a copy in each project, or a third project that both install. | A third project `projects/voice_code/common/`, installed in each venv with `pip install -e`. |
+
+### 22.1 Notes for O13 (Tailscale)
+
+Facts from 3 October 2026:
+
+- Tailscale has `tsnet`, a Go library. A program with it joins a tailnet by itself, without the Tailscale client. It can also get HTTPS certificates. This is stable, but only for Go.
+- For Python there is `tailscale-py`, the bindings of `tailscale-rs`. It is pre-alpha. It supports only Linux x86_64. It has no TLS certificates and no DNS.
+- So the Python server cannot expose itself on a tailnet today on Windows.
+- Option for later: install the Tailscale client on the machine. Then `tailscale serve` gives the server an HTTPS address in the tailnet, with a real certificate.
+- Keep the listen address and the certificate configurable. Then a later change needs no code change.
 
 ## 23. Implementation order
 
-1. Repository layout (O11): `README.md`, launchers, pytest files, requirements, configuration of each part.
+1. Projects `claude_server` and `discord_bot`: `README.md`, launchers, pytest files, requirements, configuration.
 2. Tests on zotac1:
    - DAVE voice receive and playback, and the packet behaviour.
    - The model libraries on the N4100.
