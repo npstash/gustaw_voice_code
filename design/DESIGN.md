@@ -1,6 +1,6 @@
 # Voice Code — design
 
-Status: draft for review. Do not implement items marked **OPEN**.
+Status: draft for review. Do not implement items marked **OPEN**. The open items are in [OPEN_DECISIONS.md](OPEN_DECISIONS.md).
 
 Sources:
 
@@ -108,7 +108,7 @@ Only one heavy model is in memory at a time. The order is: load Whisper, transcr
 - Library: Pycord (`py-cord`). Pin it to the commit of pull request #3159. That commit adds DAVE voice receive.
 - Install Pycord from a GitHub archive URL, not from a git URL. Then pip needs no git.
 - Discord encrypts voice end to end (DAVE) since 2 March 2026. The bot is a member of the call, so it gets the keys.
-- Released Pycord cannot decrypt received voice. If PR #3159 fails on Windows, stop and ask (OPEN item O9).
+- Released Pycord cannot decrypt received voice. If PR #3159 fails on Windows, stop and ask the owner.
 - Convert each audio chunk to mono: use the average of L and R.
 - Then resample it from 48 kHz to 16 kHz with soxr.
 - Keep one segmenter for each allowed speaker.
@@ -681,19 +681,7 @@ Estimates. Measure each on zotac1 in implementation step 2.
 
 ## 22. OPEN items
 
-| ID | Item | Recommendation |
-| --- | --- | --- |
-| O1 | Start at boot for both launchers: Task Scheduler tasks, or Windows services with WinSW. | Task Scheduler. It is part of Windows. The launcher loops restart the parts. |
-| O2 | Long replies: speak all, or speak the first part only. | Speak all. A voice command to stop the reply can come later. |
-| O3 | Log level menu: apply the change at once, or after Restart bot. | At once, and save it to the file. |
-| O4 | Push credentials for the working repository of Claude. | A git credential helper in that repository that reads the vault. |
-| O5 | Claude Agent SDK on Windows: pin 0.2.159 (bundled program), or install Claude Code with its installer. | Pin 0.2.159. Check for a newer Windows wheel at implementation time. |
-| O6 | Default of `max_utterance_ms`. 8 seconds can cut a long command. | 30000 ms. |
-| O7 | Default of `command_timeout_s`. 180 seconds can stop a long task. | 900 s. Status cues tell you that Claude works. |
-| O8 | zotac1: Windows 10 21H2 has no security updates; no disk encryption. | Your decision. Upgrade Windows, and turn on BitLocker with a startup password. |
-| O9 | If Pycord PR #3159 does not work on Windows. | Stop and decide again. |
-| O10 | Smaller items from the prototype review: G1, G6, G10, G16, G18, G19, G21. | Decide later. |
-| O13 | Access from outside the home network for a future phone app, with Tailscale. | Not in the first release. See section 22.1. |
+The open items are in [OPEN_DECISIONS.md](OPEN_DECISIONS.md).
 
 ### 22.1 Notes for O13 (Tailscale)
 
