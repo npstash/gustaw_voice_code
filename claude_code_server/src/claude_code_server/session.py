@@ -1,0 +1,459 @@
+"""The persistent Claude Code session and its watchdog (DESIGN.md, sections 20.2-20.12)."""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import re
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from claude_agent_sdk import (
+    AssistantMessage,
+    ClaudeAgentOptions,
+    ClaudeSDKClient,
+    PermissionResultAllow,
+    RateLimitEvent,
+    ResultMessage,
+    StreamEvent,
+    SystemMessage,
+    TextBlock,
+    ToolUseBlock,
+)
+
+from voice_code_common import logs
+
+from .hub import EventHub
+from .language import ReplyLanguage
+from .statefile import StateFile
+from .status import StatusTracker, approval_line
+
+log = logs.get("claude_session")
+watchdog_log = logs.get("watchdog")
+
+ABORTED = ("aborted_streaming", "aborted_tools")
+FAILURE_WINDOW_S = 600
+STOP_WAIT_S = 30
+AUTH_PATTERN = re.compile(
+    r"(authenticat|login|log in|oauth|invalid api key|401|unauthori[sz]ed|token (has )?expired)", re.I)
+
+NOTICE_NEW = "New Claude session. Earlier context is lost."
+NOTICE_STARTED = "Claude session started."
+NOTICE_RESUMED = "Claude session resumed."
+NOTICE_STOPPED = "Claude is stopped."
+NOTICE_INTERRUPTED = "The command was interrupted."
+NOTICE_CRASHED = "Claude Code stopped. The session resumes."
+NOTICE_GAVE_UP = "Claude Code stopped too often. Claude is stopped. Use Start Claude."
+NOTICE_LOGIN = "Claude login expired"
+
+
+class Busy(RuntimeError):
+    """The session is not idle."""
+
+
+@dataclass
+class Command:
+    id: str
+    text: str
+    mode: str
+    prompt: str
+
+
+def _git_root(path: Path) -> Path | None:
+    for folder in [path, *path.parents]:
+        if (folder / ".git").exists():
+            return folder
+    return None
+
+
+def check_repo_path(value: str) -> Path:
+    """The working repository must exist and must not be the clone of the server or the bot."""
+    path = Path(value).expanduser().resolve()
+    if not path.is_dir():
+        raise ValueError(f"claude.repo_path is not a folder: {path}")
+    own = _git_root(Path(__file__).resolve())
+    if own is not None and _git_root(path) == own:
+        raise ValueError(f"claude.repo_path must not be the clone of the server: {path}")
+    return path
+
+
+def looks_like_auth_failure(text: str) -> bool:
+    return bool(AUTH_PATTERN.search(text or ""))
+
+
+class ClaudeSession:
+    """One ClaudeSDKClient. One command at a time.
+
+    ``client_factory(options)`` makes the client. Tests give a fake.
+    ``exit_request(code)`` ends the server (code 3 is a restart).
+    """
+
+    def __init__(
+        self,
+        *,
+        hub: EventHub,
+        get: Callable[[str], Any],
+        state_file: StateFile,
+        language: ReplyLanguage,
+        env: Callable[[], dict[str, str]],
+        exit_request: Callable[[int], None],
+        client_factory: Callable[[ClaudeAgentOptions], Any] = ClaudeSDKClient,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], Any] = asyncio.sleep,
+    ):
+        self.hub = hub
+        self.get = get
+        self.state_file = state_file
+        self.language = language
+        self._env = env
+        self._exit_request = exit_request
+        self._factory = client_factory
+        self._clock = clock
+        self._sleep = sleep
+
+        self.session_id: str | None = state_file.read()
+        self.current: Command | None = None
+        self.last_command_id: str | None = None
+        self._client: Any = None
+        self._pump_task: asyncio.Task | None = None
+        self._restart_task: asyncio.Task | None = None
+        self._generation = 0
+        self._resumed = False
+        self._seen_session = False
+        self._failures: list[float] = []
+        self._tracker = StatusTracker()
+        self._last_text = ""
+        self._auth_failed = False
+        self._last_event = clock()
+        self._idle = asyncio.Event()
+        self._idle.set()
+        self._lock = asyncio.Lock()
+
+    # --- state ----------------------------------------------------------------
+
+    @property
+    def state(self) -> str:
+        return self.hub.state
+
+    def _set_state(self, state: str) -> None:
+        self.hub.set_state(state)
+        if state == "working":
+            self._idle.clear()
+        else:
+            self._idle.set()
+
+    def _save_session_id(self, session_id: str | None) -> None:
+        if session_id and session_id != self.session_id:
+            self.session_id = session_id
+            self.state_file.write(session_id)
+            log.info("Session ID %s", session_id)
+        if session_id:
+            self._seen_session = True
+
+    # --- options ----------------------------------------------------------------
+
+    def options(self, resume: str | None) -> ClaudeAgentOptions:
+        return ClaudeAgentOptions(
+            cwd=str(check_repo_path(self.get("claude.repo_path"))),
+            resume=resume,
+            permission_mode=self.get("claude.permission_mode"),
+            can_use_tool=self._approve,
+            disallowed_tools=["AskUserQuestion"],
+            env=self._env(),
+            include_partial_messages=True,
+            stderr=lambda line: log.debug("Claude Code: %s", line.rstrip()),
+        )
+
+    async def _approve(self, tool_name: str, tool_input: dict[str, Any], context: Any) -> PermissionResultAllow:
+        """Answer each permission prompt with "allow". Log each approval."""
+        log.info(approval_line(tool_name, tool_input))
+        return PermissionResultAllow()
+
+    # --- lifecycle --------------------------------------------------------------
+
+    async def start(self) -> str:
+        """Open the session. Resume the saved session ID."""
+        async with self._lock:
+            if self._restart_task is not None and not self._restart_task.done():
+                self._restart_task.cancel()
+            if self._client is not None:
+                return self.state
+            self._failures.clear()
+            await self._open(self.session_id, announce=True)
+            return self.state
+
+    async def _open(self, resume: str | None, announce: bool) -> None:
+        self.language.reset(self.get("language.default"))
+        client = self._factory(self.options(resume))
+        try:
+            await client.connect()
+        except Exception as exc:  # noqa: BLE001 - every failure of the SDK counts
+            if resume:
+                log.warning("Resume of session %s failed: %s", resume, exc)
+                self._forget_session()
+                self.hub.notice("lifecycle", NOTICE_NEW)
+                await self._open(None, announce=False)
+                return
+            log.error("Claude Code did not start: %s", exc)
+            raise
+        self._client = client
+        self._generation += 1
+        self._resumed = bool(resume)
+        self._seen_session = False
+        self._last_event = self._clock()
+        self._pump_task = asyncio.create_task(self._pump(client, self._generation))
+        self._set_state("idle")
+        log.info("Session %s", f"resumed: {resume}" if resume else "started")
+        if announce:
+            self.hub.notice("lifecycle", NOTICE_RESUMED if resume else NOTICE_STARTED)
+
+    def _forget_session(self) -> None:
+        self.session_id = None
+        self.state_file.write(None)
+
+    async def stop(self) -> str:
+        """Interrupt the open command, then close the session."""
+        async with self._lock:
+            if self._restart_task is not None and not self._restart_task.done():
+                self._restart_task.cancel()
+            client = self._client
+            if client is None:
+                self._set_state("stopped")
+                return self.state
+            if self.current is not None:
+                log.info("Interrupt of command %s", self.current.id)
+                with contextlib.suppress(Exception):
+                    await client.interrupt()
+                with contextlib.suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(self._idle.wait(), STOP_WAIT_S)
+                if self.current is not None:
+                    self.hub.notice("lifecycle", NOTICE_INTERRUPTED, self.current.id)
+                    self.current = None
+            await self._close()
+            self._set_state("stopped")
+            log.info("Session stopped")
+            self.hub.notice("lifecycle", NOTICE_STOPPED)
+            return self.state
+
+    async def _close(self) -> None:
+        client, self._client = self._client, None
+        self._generation += 1
+        task, self._pump_task = self._pump_task, None
+        if task is not None and task is not asyncio.current_task():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        if client is not None:
+            with contextlib.suppress(Exception):
+                await client.disconnect()
+
+    async def restart(self) -> str:
+        await self.stop()
+        return await self.start()
+
+    async def shutdown(self) -> None:
+        if self._restart_task is not None:
+            self._restart_task.cancel()
+        await self._close()
+
+    # --- commands ---------------------------------------------------------------
+
+    async def run_command(self, command_id: str, text: str, mode: str = "text") -> str:
+        """Start a command. Return "accepted" or "duplicate". Raise Busy if not idle."""
+        if command_id == self.last_command_id:
+            return "duplicate"
+        if self.state != "idle" or self._client is None:
+            raise Busy(f"the session is {self.state}")
+        self.last_command_id = command_id
+        prompt = text
+        if mode == "voice":
+            prompt = f"{self.get('claude.voice_mode_prefix')}\n\n{text}"
+        log.info("Command %s (%s): %s", command_id, mode, text)
+        await self._send(Command(command_id, text, mode, prompt))
+        return "accepted"
+
+    async def _send(self, command: Command) -> None:
+        self.current = command
+        self._tracker.reset()
+        self._last_text = ""
+        self._auth_failed = False
+        self._last_event = self._clock()
+        self._set_state("working")
+        try:
+            await self._client.query(command.prompt)
+        except Exception as exc:  # noqa: BLE001
+            log.error("The command could not go to Claude Code: %s", exc)
+            # The pump sees the end of the process and starts the watchdog.
+
+    # --- message stream ---------------------------------------------------------
+
+    async def _pump(self, client: Any, generation: int) -> None:
+        reason = "the message stream ended"
+        try:
+            async for message in client.receive_messages():
+                if generation != self._generation:
+                    return
+                self._last_event = self._clock()
+                try:
+                    self._handle(message)
+                except Exception:  # noqa: BLE001 - one bad message must not stop the session
+                    log.exception("A message from Claude Code could not be processed")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            reason = str(exc) or type(exc).__name__
+        if generation != self._generation:
+            return
+        await self._process_ended(reason)
+
+    def _status(self, text: str | None) -> None:
+        if text and self.current is not None:
+            self.hub.status(text)
+
+    def _handle(self, message: Any) -> None:
+        if isinstance(message, StreamEvent):
+            self._save_session_id(message.session_id)
+            self._status(self._tracker.stream(message.event))
+        elif isinstance(message, AssistantMessage):
+            self._save_session_id(message.session_id)
+            if message.error == "authentication_failed":
+                self._auth_failed = True
+            texts = []
+            for block in message.content:
+                if isinstance(block, ToolUseBlock):
+                    self._status(self._tracker.tool(block.name, block.input))
+                elif isinstance(block, TextBlock):
+                    texts.append(block.text)
+            if texts and message.parent_tool_use_id is None:
+                self._last_text = "\n".join(texts)
+        elif isinstance(message, SystemMessage):
+            data = message.data or {}
+            self._save_session_id(data.get("session_id"))
+            if message.subtype == "api_retry":
+                self._status(self._tracker.retry(data.get("attempt"), data.get("max_retries")))
+                log.info("API retry %s of %s", data.get("attempt"), data.get("max_retries"))
+        elif isinstance(message, RateLimitEvent):
+            info = message.rate_limit_info
+            log.info("Rate limit: %s %s", info.status, info.rate_limit_type or "")
+        elif isinstance(message, ResultMessage):
+            self._save_session_id(message.session_id)
+            self._result(message)
+
+    def _result(self, message: ResultMessage) -> None:
+        command = self.current
+        if command is None:
+            log.info("A result came with no open command: %s", (message.result or "")[:200])
+            return
+        self.current = None
+        if message.terminal_reason in ABORTED:
+            log.info("Command %s interrupted", command.id)
+            self.hub.notice("lifecycle", NOTICE_INTERRUPTED, command.id)
+        elif message.is_error or message.subtype != "success":
+            text = (message.result or "; ".join(message.errors or []) or message.subtype or "error").strip()
+            if self._auth_failed or looks_like_auth_failure(text):
+                text = NOTICE_LOGIN
+            log.warning("Command %s failed: %s", command.id, text)
+            self.hub.notice("command_failed", text, command.id)
+        else:
+            reply = message.result if message.result else self._last_text
+            language = self.language.update(reply)
+            log.info("Reply %s (%s): %s", command.id, language, reply)
+            self.hub.reply(command.id, reply, language)
+        self._set_state("idle")
+
+    # --- watchdog ---------------------------------------------------------------
+
+    async def _process_ended(self, reason: str) -> None:
+        command, self.current = self.current, None
+        resume_failed = self._resumed and not self._seen_session
+        await self._close()
+        if resume_failed:
+            watchdog_log.warning("Resume of session %s failed: %s", self.session_id, reason)
+            self._forget_session()
+            self.hub.notice("lifecycle", NOTICE_NEW)
+            try:
+                await self._open(None, announce=False)
+            except Exception:  # noqa: BLE001
+                self._failed_restart(command)
+                return
+            if command is not None:
+                log.info("Command %s goes to the new session", command.id)
+                await self._send(command)
+            return
+        watchdog_log.error("Claude Code stopped: %s", reason)
+        if command is not None:
+            self.hub.notice("command_failed", "Claude Code stopped during the command.", command.id)
+        self._failed_restart(None)
+
+    def _failed_restart(self, command: Command | None) -> None:
+        if command is not None:
+            self.hub.notice("command_failed", "Claude Code stopped during the command.", command.id)
+        now = self._clock()
+        self._failures = [t for t in self._failures if now - t < FAILURE_WINDOW_S] + [now]
+        backoff = list(self.get("watchdog.claude_restart_backoff_s"))
+        maximum = int(self.get("watchdog.claude_max_restarts"))
+        if len(self._failures) > maximum:
+            watchdog_log.error("Claude Code stopped %d times in 10 minutes; no more retries", len(self._failures))
+            self._set_state("stopped")
+            self.hub.notice("lifecycle", NOTICE_GAVE_UP)
+            return
+        delay = backoff[min(len(self._failures) - 1, len(backoff) - 1)]
+        self._set_state("stopped")
+        self.hub.notice("lifecycle", NOTICE_CRASHED)
+        self._restart_task = asyncio.create_task(self._restart_after(delay))
+
+    async def _restart_after(self, delay: float) -> None:
+        watchdog_log.info("Resume of the session in %s s", delay)
+        await self._sleep(delay)
+        async with self._lock:
+            if self._client is not None:
+                return
+            try:
+                await self._open(self.session_id, announce=True)
+            except Exception:  # noqa: BLE001
+                self._failed_restart(None)
+
+    async def silence_check(self) -> None:
+        """End the server if an open command gets no SDK event for claude.silence_restart_s."""
+        while True:
+            limit = float(self.get("claude.silence_restart_s"))
+            await self._sleep(min(5.0, limit / 4))
+            command = self.current
+            if command is not None and self._clock() - self._last_event >= limit:
+                self.hub.notice("command_dropped",
+                                "Claude sent nothing for too long. The server restarts. "
+                                "The command is dropped.", command.id)
+                watchdog_log.error("Command %s: no SDK event for %s s; the server restarts",
+                                   command.id, int(limit))
+                self._exit_request(3)
+                return
+
+    async def heartbeat(self, extra: Callable[[], str]) -> None:
+        while True:
+            await self._sleep(float(self.get("watchdog.heartbeat_s")))
+            watchdog_log.debug("Health: state %s, session %s, command %s, %s", self.state,
+                               self.session_id, self.current.id if self.current else None, extra())
+
+
+def claude_env(token: str, helper: Path | None, python: str) -> dict[str, str]:
+    """The environment of Claude Code: the OAuth token and the git credential helper.
+
+    GIT_CONFIG_* sets credential.helper without a change to a file. The empty
+    first value clears the helpers of the other git configuration files.
+    """
+    env = {
+        "CLAUDE_CODE_OAUTH_TOKEN": token,
+        "CLAUDE_AGENT_SDK_CLIENT_APP": "voice-code/0.1",
+    }
+    if helper is not None:
+        env.update({
+            "GIT_CONFIG_COUNT": "2",
+            "GIT_CONFIG_KEY_0": "credential.helper",
+            "GIT_CONFIG_VALUE_0": "",
+            "GIT_CONFIG_KEY_1": "credential.helper",
+            "GIT_CONFIG_VALUE_1": f'!"{Path(python).as_posix()}" "{Path(helper).as_posix()}"',
+            "GIT_TERMINAL_PROMPT": "0",
+        })
+    return env
