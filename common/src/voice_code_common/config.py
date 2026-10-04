@@ -1,0 +1,240 @@
+"""Read and write a YAML configuration file. Keep the comments of the user.
+
+A key is a dotted path, for example ``segmenter.frame_ms``. A leaf is a value
+that is not a mapping. A list is a leaf.
+"""
+from __future__ import annotations
+
+import os
+from collections.abc import Callable, Iterator, Mapping
+from pathlib import Path
+from typing import Any
+
+from ruamel.yaml import YAML
+from ruamel.yaml.comments import CommentedMap, CommentedSeq
+
+
+class ConfigError(ValueError):
+    """The configuration or a new value is not correct."""
+
+
+Validator = Callable[[Any], None]
+
+
+def _yaml() -> YAML:
+    yaml = YAML(typ="rt")
+    yaml.preserve_quotes = True
+    yaml.width = 4096
+    yaml.indent(mapping=2, sequence=4, offset=2)
+    return yaml
+
+
+def plain(value: Any) -> Any:
+    """Return a copy of a ruamel value as plain dict, list and scalar values."""
+    if isinstance(value, Mapping):
+        return {str(k): plain(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [plain(v) for v in value]
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, int):
+        return int(value)
+    if isinstance(value, float):
+        return float(value)
+    if isinstance(value, str):
+        return str(value)
+    return value
+
+
+def leaves(data: Mapping, prefix: str = "") -> Iterator[tuple[str, Any]]:
+    """Give each leaf as (dotted key, plain value), in file order."""
+    for key, value in data.items():
+        path = f"{prefix}{key}"
+        if isinstance(value, Mapping) and value:
+            yield from leaves(value, path + ".")
+        else:
+            yield path, plain(value)
+
+
+def parse_value(text: str, current: Any) -> Any:
+    """Convert the text of a menu entry to the type of the current value.
+
+    A list takes items separated by commas. Each item gets the type of the
+    first current item, or stays a string.
+    """
+    text = text.strip()
+    if isinstance(current, list):
+        if text in ("", "[]"):
+            return []
+        sample = current[0] if current else ""
+        return [parse_value(item, sample) for item in text.split(",")]
+    if isinstance(current, bool):
+        lowered = text.lower()
+        if lowered in ("true", "yes", "on", "1"):
+            return True
+        if lowered in ("false", "no", "off", "0"):
+            return False
+        raise ConfigError(f"'{text}' is not true or false")
+    if isinstance(current, int):
+        try:
+            return int(text)
+        except ValueError:
+            raise ConfigError(f"'{text}' is not an integer") from None
+    if isinstance(current, float):
+        try:
+            return float(text)
+        except ValueError:
+            raise ConfigError(f"'{text}' is not a number") from None
+    if isinstance(current, Mapping):
+        raise ConfigError("this key holds a group of values; set its parts one by one")
+    if current is None:
+        return text
+    return text
+
+
+def check_type(value: Any, current: Any) -> Any:
+    """Make sure that a value from JSON has the type of the current value. Return the value."""
+    if isinstance(current, bool):
+        if not isinstance(value, bool):
+            raise ConfigError("the value must be true or false")
+    elif isinstance(current, int):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ConfigError("the value must be an integer")
+    elif isinstance(current, float):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ConfigError("the value must be a number")
+        value = float(value)
+    elif isinstance(current, str):
+        if not isinstance(value, str):
+            raise ConfigError("the value must be a string")
+    elif isinstance(current, list):
+        if not isinstance(value, list):
+            raise ConfigError("the value must be a list")
+        if current:
+            value = [check_type(item, current[0]) for item in value]
+    elif isinstance(current, Mapping):
+        if not isinstance(value, Mapping):
+            raise ConfigError("the value must be a mapping")
+    return value
+
+
+class ConfigFile:
+    """One YAML configuration file.
+
+    ``validators`` maps a dotted key to a function that raises ConfigError
+    for a value that is not permitted.
+    """
+
+    def __init__(self, path: Path | str, validators: Mapping[str, Validator] | None = None):
+        self.path = Path(path)
+        self.validators = dict(validators or {})
+        if not self.path.is_file():
+            raise ConfigError(f"configuration file not found: {self.path}")
+        with self.path.open("r", encoding="utf-8") as handle:
+            self.data = _yaml().load(handle) or CommentedMap()
+        if not isinstance(self.data, Mapping):
+            raise ConfigError(f"{self.path}: the top level must be a mapping")
+        self.validate_all()
+
+    def validate_all(self) -> None:
+        for key, check in self.validators.items():
+            try:
+                value = self.get(key)
+            except KeyError:
+                raise ConfigError(f"{self.path}: the key {key} is missing") from None
+            try:
+                check(value)
+            except ConfigError as exc:
+                raise ConfigError(f"{self.path}: {key}: {exc}") from None
+
+    def _parent(self, key: str) -> tuple[Any, str]:
+        parts = key.split(".")
+        node: Any = self.data
+        for part in parts[:-1]:
+            if not isinstance(node, Mapping) or part not in node:
+                raise KeyError(key)
+            node = node[part]
+        if not isinstance(node, Mapping) or parts[-1] not in node:
+            raise KeyError(key)
+        return node, parts[-1]
+
+    def get(self, key: str, default: Any = ...) -> Any:
+        """Give the plain value of a dotted key."""
+        try:
+            node, last = self._parent(key)
+        except KeyError:
+            if default is ...:
+                raise
+            return default
+        return plain(node[last])
+
+    def section(self, key: str) -> dict:
+        value = self.get(key)
+        if not isinstance(value, dict):
+            raise ConfigError(f"{key} is not a mapping")
+        return value
+
+    def items(self) -> list[tuple[str, Any]]:
+        """Give each leaf as (dotted key, plain value), in file order."""
+        return list(leaves(self.data))
+
+    def set(self, key: str, value: Any, save: bool = True) -> Any:
+        """Set an existing key. Check the type and the validator. Save the file. Return the value."""
+        node, last = self._parent(key)
+        current = plain(node[last])
+        value = check_type(value, current)
+        check = self.validators.get(key)
+        if check is not None:
+            check(value)
+        if isinstance(value, list):
+            seq = CommentedSeq(value)
+            old = node[last]
+            if isinstance(old, CommentedSeq) and old.fa.flow_style():
+                seq.fa.set_flow_style()
+            node[last] = seq
+        else:
+            node[last] = value
+        if save:
+            self.save()
+        return value
+
+    def save(self) -> None:
+        """Write the file through a temporary file, then replace the old file."""
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        with tmp.open("w", encoding="utf-8", newline="\n") as handle:
+            _yaml().dump(self.data, handle)
+        os.replace(tmp, self.path)
+
+
+# Validators that both parts use.
+
+def one_of(*allowed: Any) -> Validator:
+    def check(value: Any) -> None:
+        if value not in allowed:
+            raise ConfigError(f"the value must be one of: {', '.join(str(a) for a in allowed)}")
+    return check
+
+
+def number_range(low: float | None = None, high: float | None = None) -> Validator:
+    def check(value: Any) -> None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ConfigError("the value must be a number")
+        if low is not None and value < low:
+            raise ConfigError(f"the value must be {low} or more")
+        if high is not None and value > high:
+            raise ConfigError(f"the value must be {high} or less")
+    return check
+
+
+LOG_LEVELS = ("ERROR", "WARNING", "INFO", "DEBUG")
+
+
+def log_level(value: Any) -> None:
+    if not isinstance(value, str) or value.upper() not in LOG_LEVELS:
+        raise ConfigError(f"the level must be one of: {', '.join(LOG_LEVELS)}")
+
+
+def secret_ref(value: Any) -> None:
+    if not (isinstance(value, dict) and isinstance(value.get("entry"), str)
+            and isinstance(value.get("key"), str) and set(value) == {"entry", "key"}):
+        raise ConfigError("a secret reference must be {entry: <vault entry>, key: <secret name>}")
