@@ -1007,11 +1007,7 @@ Estimates. Measure each on zotac1 in implementation step 2.
 
 ### 22.1 Access from outside the home network
 
-Not in the first release. Decide when the phone app starts. The notes below help that decision.
-
-Notes (Tailscale)
-
-Facts from 3 October 2026:
+Not in the first release. Decide when the phone app starts. Facts about Tailscale, from 3 October 2026:
 
 - Tailscale has `tsnet`, a Go library. A program with it joins a tailnet by itself, without the Tailscale client. It can also get HTTPS certificates. This is stable, but only for Go.
 - For Python there is `tailscale-py`, the bindings of `tailscale-rs`. It is pre-alpha. It supports only Linux x86_64. It has no TLS certificates and no DNS.
