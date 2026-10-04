@@ -211,7 +211,9 @@ Make or replace the certificate:
 
 ### 11.3 Commands
 
+- The bot sends each command as a JSON request: `{"id": "...", "text": "...", "mode": "voice"}`.
 - The bot sends each command with a new ID that it makes (a UUID).
+- The voice client always sets `mode` to `voice`. It does not know how the server gives the mode to the agent (section 18.6b).
 - If the bot gets no answer, it sends the same command with the same ID again. The server runs it only one time.
 - The bot sends a command only when the server reports the state `idle`.
 
@@ -598,13 +600,22 @@ Each part has `run.bat` (zotac1) and `run.sh` (CI and Linux). Each launcher does
 - Claude gets no instruction to tag its language.
 - The detector library: see OPEN item O20.
 
+### 18.6b Mode of a command
+
+- Each command carries its mode: `voice` or `text`. The client that sends the command sets it.
+- A command without a mode is a `text` command.
+- Only the server decides how the agent gets the mode. Clients do not know the mechanism. A change of the mechanism or of the agent changes only the server.
+- For Claude Code, the server puts the line `claude.voice_mode_prefix` before the text of each voice command.
+- The server does this for each voice command. It does not rely on the agent to remember the mode, for example after a compaction or a resume.
+- The rules of the working repository say how the agent replies in voice mode.
+
 ### 18.7 HTTPS API
 
 All endpoints need basic authentication.
 
 | Method and path | Effect |
 | --- | --- |
-| `POST /commands` | Body: `{"id": "<uuid>", "text": "..."}`. Starts a command. A known ID returns the earlier answer and runs nothing. In a state other than `idle`: `409`. |
+| `POST /commands` | Body: `{"id": "<uuid>", "text": "...", "mode": "voice"}`. `mode` is `voice` or `text`; without it, `text`. Starts a command. A known ID returns the earlier answer and runs nothing. In a state other than `idle`: `409`. |
 | `GET /events` | SSE stream. The header `Last-Event-ID` replays the missed events. |
 | `GET /status` | Server uptime, git commit, session state and ID, current command. |
 | `POST /session/start` | Opens the Claude session (resume). |
@@ -664,6 +675,7 @@ claude:
   repo_path: "C:/Users/Ignacy/repos/target-repository"
   git_credentials: {entry: "GitHub npstash/all 01", key: token}   # an example
   permission_mode: auto
+  voice_mode_prefix: "[Voice mode] This command was spoken. The reply will be spoken."
   command_timeout_s: 180       # OPEN item O7
   interrupt_grace_s: 15
 

@@ -35,14 +35,6 @@ Recommendation: a.
 
 ## Conversation
 
-### O19. How Claude knows that a command is spoken
-
-The rules of the working repository can have rules for voice mode. Claude Code does not know if a command came by voice. The same session can also get typed commands from a PC.
-
-- a) One fixed mode for the session. The working repository states that all commands come by voice. This is wrong for typed commands from a PC.
-- b) Each command carries its mode (`voice` or `text`). The client that sends the command sets it. The server gives it to Claude with the command.
-
-No recommendation yet. The owner reviews this item later.
 
 ### O2. Long replies
 
@@ -141,7 +133,7 @@ Not in the first release. Decide when the phone app starts. See DESIGN.md, secti
 
 ## Decided on 4 October 2026
 
-These items are in DESIGN.md and ADL.md now: O1 (Task Scheduler and scripts; both parts start at boot), O3 (log level applies at once), O4 (git credential helper), O5 (SDK pinned to 0.2.159), O15 (English and Polish).
+These items are in DESIGN.md and ADL.md now: O1 (Task Scheduler and scripts; both parts start at boot), O3 (log level applies at once), O4 (git credential helper), O5 (SDK pinned to 0.2.159), O15 (English and Polish), O19 (mode of each command).
 
 ## Closed on 4 October 2026
 

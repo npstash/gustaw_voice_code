@@ -98,3 +98,9 @@
 - 20261004-105621-01 generated Opus-5.5 82254bc90085 A status event has the kind activity or error
 - 20261004-111500-00 authored Nestor 11e51895e5df Task Scheduler starts the voice client at boot, like the server
 - 20261004-111500-01 authored Nestor 11e51895e5df No script upgrades a dependency version automatically; the owner changes versions by hand
+- 20261004-125800-00 authored Nestor 23941363a689 Each command carries its mode, voice or text; the client that sends the command sets it
+- 20261004-125800-01 authored Nestor 23941363a689 The client sends each command as a structured JSON request
+- 20261004-125800-02 authored Nestor 23941363a689 Only the server decides how the agent gets the mode; clients do not know the mechanism
+- 20261004-125800-03 authored Nestor 23941363a689 The server gives the mode to the agent with each voice command; it does not rely on the agent to remember the mode
+- 20261004-125923-00 generated Opus-5.5 23941363a689 A command without a mode is a text command
+- 20261004-125923-01 generated Opus-5.5 23941363a689 For Claude Code, the server puts a configurable voice-mode line before the text of each voice command
