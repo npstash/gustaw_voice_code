@@ -533,7 +533,7 @@ Each part has `run.bat` (zotac1) and `run.sh` (CI and Linux). Each launcher does
 
 ### 17.3 Start at boot
 
-- Windows Task Scheduler starts the launchers: the Claude server at boot, the voice client at login.
+- Windows Task Scheduler starts both launchers at boot, also when nobody logs in.
 - The launchers do not register tasks.
 - One script installs the two tasks. Another script removes them. You run them by hand, when you decide.
 - The install script shows the tasks before it registers them.
@@ -545,7 +545,10 @@ Each part has `run.bat` (zotac1) and `run.sh` (CI and Linux). Each launcher does
 
 - Use the Claude Agent SDK for Python (`claude-agent-sdk`) and its `ClaudeSDKClient`.
 - The SDK starts the Claude Code program as a child process. No Node.js is necessary: the program is a native binary.
-- The Windows wheel bundles the Claude Code program. The latest SDK releases (0.2.160 and later) have no Windows wheel. See OPEN item O5.
+- Pin the SDK to version 0.2.159. It is the newest version with a Windows wheel (`win_amd64`). This wheel bundles the Claude Code program.
+- Versions 0.2.160 to 0.2.163 have no Windows wheel on PyPI (facts from 4 October 2026). pip selects a version first, then the wheel for the platform. So an unpinned install gets no Windows wheel.
+- No script changes a dependency version automatically. The owner changes a pin by hand.
+- When to look again: the owner needs a newer SDK, or GitHub issue anthropics/claude-agent-sdk-python#1349 is closed.
 - The web server uses `aiohttp`.
 
 ### 18.2 One persistent session
@@ -706,7 +709,7 @@ Install everything with pip. The only external program is Claude Code, and the S
 | `piper-tts` | Client | Speech | Yes (with `onnxruntime`) |
 | `aiohttp` | Both | HTTPS client and server, SSE | Yes |
 | Language detector | Server | Language of replies | See O20. `lingua-language-detector` has a Windows wheel. |
-| `claude-agent-sdk` | Server | Claude Code | Versions 0.2.154–0.2.159 only. See O5. |
+| `claude-agent-sdk` | Server | Claude Code | Pinned to 0.2.159, the newest version with a Windows wheel (section 18.1). |
 | `ruamel.yaml` | Both | Configuration | Yes |
 | `cryptography` | Both | Vault (`credstore`) | Yes |
 | `pytest` | Both | Tests | Yes |

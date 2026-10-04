@@ -14,14 +14,6 @@ How to use this file:
 
 
 
-### O5. Claude Agent SDK version on Windows
-
-Only SDK versions 0.2.154 to 0.2.159 have a Windows wheel that bundles Claude Code. Later versions have no Windows wheel.
-
-- a) Pin 0.2.159. pip installs everything. Check for a newer Windows wheel at implementation time.
-- b) Use the latest SDK and install Claude Code separately (`winget install Anthropic.ClaudeCode`). This adds a program that pip does not install.
-
-Recommendation: a.
 
 ### O17. The bot restarts while Claude works
 
@@ -149,7 +141,7 @@ Not in the first release. Decide when the phone app starts. See DESIGN.md, secti
 
 ## Decided on 4 October 2026
 
-These items are in DESIGN.md and ADL.md now: O1 (Task Scheduler and scripts), O3 (log level applies at once), O4 (git credential helper), O15 (English and Polish).
+These items are in DESIGN.md and ADL.md now: O1 (Task Scheduler and scripts; both parts start at boot), O3 (log level applies at once), O4 (git credential helper), O5 (SDK pinned to 0.2.159), O15 (English and Polish).
 
 ## Closed on 4 October 2026
 

@@ -96,3 +96,5 @@
 - 20261004-105300-21 authored Nestor 82254bc90085 The system does not check the validity of tokens
 - 20261004-105621-00 generated Opus-5.5 82254bc90085 With one-language models, Polish uses the multilingual Whisper model with the language set to Polish
 - 20261004-105621-01 generated Opus-5.5 82254bc90085 A status event has the kind activity or error
+- 20261004-111500-00 authored Nestor 11e51895e5df Task Scheduler starts the voice client at boot, like the server
+- 20261004-111500-01 authored Nestor 11e51895e5df No script upgrades a dependency version automatically; the owner changes versions by hand

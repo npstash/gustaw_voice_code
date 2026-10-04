@@ -47,12 +47,9 @@ The workload "Desktop development with C++" contains the compiler (MSVC) and the
 
 **Confirm on zotac1**: whether the Build Tools are necessary at all.
 
-### 2.4 Claude Code (only if necessary)
+### 2.4 Claude Code
 
-The Claude server uses `claude-agent-sdk`. Its Windows wheel bundles Claude Code. Only versions 0.2.154 to 0.2.159 have a Windows wheel (DESIGN.md, OPEN item O5).
-
-- With a pinned version that has a Windows wheel: no install is necessary.
-- Without one: install Claude Code with `winget install Anthropic.ClaudeCode`. The SDK finds it on the PATH.
+Not necessary. The requirements pin `claude-agent-sdk` to 0.2.159. Its Windows wheel bundles Claude Code (DESIGN.md, section 18.1).
 
 ### 2.5 Not necessary
 
@@ -128,7 +125,7 @@ These change Windows settings. Run them in an administrator Command Prompt, afte
 
 ## 7. Start at boot
 
-Task Scheduler starts the Claude server at boot and the voice client at login (DESIGN.md, section 17.3).
+Task Scheduler starts the Claude server and the voice client at boot, also when nobody logs in (DESIGN.md, section 17.3).
 
 - To register the two tasks, run the install script of the project `common`. It shows the tasks before it registers them.
 - To remove the tasks, run the uninstall script of the project `common`.
