@@ -1,0 +1,208 @@
+"""The command channel (DESIGN.md, section 16).
+
+Each output ends with the numbered list of the available commands.
+The bot sends the text of ``handle()`` to the channel.
+"""
+from __future__ import annotations
+
+import json
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from voice_code_common import config as cfg
+from voice_code_common import logs
+
+from .server_client import ServerError
+
+MAIN = [
+    "Status",
+    "Start Claude",
+    "Stop Claude",
+    "Restart Claude",
+    "Restart bot",
+    "Restart server",
+    "Log levels",
+    "Edit configuration",
+    "Server configuration",
+]
+
+
+def _show(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False)
+
+
+class CommandChannel:
+    def __init__(
+        self,
+        conf: cfg.ConfigFile,
+        server: Any,
+        components: tuple[str, ...],
+        bot_status: Callable[[], list[str]],
+        restart_bot: Callable[[], Any],
+    ):
+        self.conf = conf
+        self.server = server
+        self.components = components
+        self.bot_status = bot_status
+        self.restart_bot = restart_bot
+        self.menu = "main"
+        self._server_keys: list[tuple[str, Any]] = []
+
+    # --- lists ----------------------------------------------------------------------
+
+    def _main_list(self) -> list[str]:
+        return [f"{i}. {name}" for i, name in enumerate(MAIN, 1)]
+
+    def _levels_list(self) -> list[str]:
+        levels = logs.levels_now(self.components)
+        lines = [f"{i}. {c}: {levels[c]}" for i, c in enumerate(self.components, 1)]
+        lines.append(f"{len(self.components) + 1}. all components")
+        lines.append("0. Back")
+        lines.append("Send <number> <level>, for example: 1 debug. Levels: error, warning, info, debug.")
+        return lines
+
+    def _config_list(self) -> list[str]:
+        lines = [f"{i}. {k} = {_show(v)}" for i, (k, v) in enumerate(self.conf.items(), 1)]
+        lines.append("0. Back")
+        lines.append("Send <number> <new value>. For a list, separate the items with commas. "
+                     "The change takes effect after Restart bot.")
+        return lines
+
+    def _server_list(self) -> list[str]:
+        lines = [f"{i}. {k} = {_show(v)}" for i, (k, v) in enumerate(self._server_keys, 1)]
+        lines.append("0. Back")
+        lines.append("Send <number> <new value>. For a list, separate the items with commas.")
+        return lines
+
+    def _commands(self) -> list[str]:
+        if self.menu == "levels":
+            return self._levels_list()
+        if self.menu == "config":
+            return self._config_list()
+        if self.menu == "server":
+            return self._server_list()
+        return self._main_list()
+
+    def _output(self, lines: list[str]) -> str:
+        body = [line for line in lines if line is not None]
+        if body:
+            body.append("")
+        return "\n".join(body + ["Commands:" if self.menu == "main" else "Menu:"] + self._commands())
+
+    # --- input ----------------------------------------------------------------------
+
+    async def handle(self, text: str) -> str:
+        text = (text or "").strip()
+        first, _, rest = text.partition(" ")
+        if not first.isdigit():
+            return self._output(["Send a number from the list."] if text else [])
+        number = int(first)
+        try:
+            if self.menu == "main":
+                return self._output(await self._main(number))
+            if self.menu == "levels":
+                return self._output(self._levels(number, rest.strip()))
+            if self.menu == "config":
+                return self._output(self._config(number, rest))
+            if self.menu == "server":
+                return self._output(await self._server_config(number, rest))
+        except ServerError as exc:
+            return self._output([f"Server: {exc}"])
+        return self._output([])
+
+    async def _main(self, number: int) -> list[str]:
+        if number == 1:
+            return await self._status()
+        if number in (2, 3, 4):
+            action = {2: "start", 3: "stop", 4: "restart"}[number]
+            result = await self.server.session(action)
+            return [f"Claude session: {result['session_state']}"]
+        if number == 5:
+            self.restart_bot()
+            return ["The bot restarts."]
+        if number == 6:
+            await self.server.restart_server()
+            return ["The server restarts."]
+        if number == 7:
+            self.menu = "levels"
+            return []
+        if number == 8:
+            self.menu = "config"
+            return []
+        if number == 9:
+            self._server_keys = [(v["key"], v["value"]) for v in await self.server.config()]
+            self.menu = "server"
+            return []
+        return [f"There is no command {number}."]
+
+    async def _status(self) -> list[str]:
+        lines = ["Bot:"] + [f"  {line}" for line in self.bot_status()]
+        lines.append("Server:")
+        lines.append(f"  connection: {'connected' if self.server.connected else 'not connected'}")
+        try:
+            status = await self.server.status()
+        except ServerError as exc:
+            lines.append(f"  status not available: {exc}")
+            return lines
+        lines += [
+            f"  uptime: {status['uptime_s']} s",
+            f"  git commit: {status['git_commit']}",
+            f"  Claude session: {status['session_state']}, ID {status['session_id']}",
+            f"  current command: {status['current_command'] or 'none'}",
+            f"  reply language: {status['language']}",
+        ]
+        return lines
+
+    def _levels(self, number: int, level: str) -> list[str]:
+        if number == 0:
+            self.menu = "main"
+            return []
+        if not 1 <= number <= len(self.components) + 1:
+            return [f"There is no entry {number}."]
+        try:
+            cfg.log_level(level)
+        except cfg.ConfigError as exc:
+            return [str(exc)]
+        level = level.upper()
+        targets = self.components if number == len(self.components) + 1 else (self.components[number - 1],)
+        for component in targets:
+            logs.set_level(component, level)
+            self.conf.set(f"logging.levels.{component}", level, save=False)
+        self.conf.save()
+        return [f"Log level {level}: {', '.join(targets)}."]
+
+    def _config(self, number: int, text: str) -> list[str]:
+        if number == 0:
+            self.menu = "main"
+            return []
+        items = self.conf.items()
+        if not 1 <= number <= len(items):
+            return [f"There is no entry {number}."]
+        key, current = items[number - 1]
+        try:
+            value = cfg.parse_value(text, current)
+            if key.startswith("logging.levels."):
+                cfg.log_level(value)
+                value = value.upper()
+            value = self.conf.set(key, value)
+        except cfg.ConfigError as exc:
+            return [f"{key}: {exc}"]
+        return [f"{key} = {_show(value)}. The change takes effect after Restart bot."]
+
+    async def _server_config(self, number: int, text: str) -> list[str]:
+        if number == 0:
+            self.menu = "main"
+            return []
+        if not 1 <= number <= len(self._server_keys):
+            return [f"There is no entry {number}."]
+        key, current = self._server_keys[number - 1]
+        try:
+            value = cfg.parse_value(text, current)
+        except cfg.ConfigError as exc:
+            return [f"{key}: {exc}"]
+        result = await self.server.set_config(key, value)
+        self._server_keys = [(v["key"], v["value"]) for v in await self.server.config()]
+        when = "applies now" if result["applied"] == "now" else "applies at restart"
+        return [f"{key} = {_show(result['value'])}: {when}."]

@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "discord-voice-code"
+version = "0.1.0"
+description = "The voice client of Voice Code: the Discord bot."
+requires-python = ">=3.12"
+# The pins are in requirements.txt and requirements-audio.txt.
+
+[tool.setuptools.packages.find]
+where = ["src"]

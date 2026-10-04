@@ -1,0 +1,94 @@
+# Configuration of the voice client (DESIGN.md, section 17.1).
+# Relative paths start at the folder of the voice client.
+# The bot reads this file only at start. The menus of the command channel write it.
+# The file holds no secrets. It holds the names of vault entries.
+discord:
+  guild_id: 0                  # TODO: the real ID of the Discord server
+  voice_channel_id: 0          # TODO: the real ID of the voice channel
+  log_channel_id: 0            # TODO: the real ID of the log channel
+  command_channel_id: 0        # TODO: the real ID of the command channel
+  allowed_user_ids: ["0"]      # TODO: the real user IDs; "*" accepts all users
+
+server:
+  url: https://127.0.0.1:8443
+  ca_file: ../common/tls/server.crt   # the committed server certificate
+  reconnect_s: 5
+
+segmenter:
+  frame_ms: 20                 # 10, 20 or 30
+  vad_aggressiveness: 2        # 0-3, integers only
+  packet_gap_ms: 2000
+  silence_timeout_ms: 2000
+  min_utterance_ms: 500        # speech only, without trailing silence
+  max_utterance_ms: 90000      # safety limit
+
+guard:
+  enabled: false
+  phrase: "do it"
+
+language:
+  mode: single                 # single or multilingual
+  default: en                  # en or pl
+
+transcription:
+  models:                      # names in "models"
+    en: whisper_tiny_en
+    pl: whisper_tiny
+    multilingual: whisper_tiny
+  threads: 4
+
+repair:
+  enabled: true
+  model: qwen25_0_5b           # a name in "models"
+  max_tokens: 640
+  temperature: 0.0             # 0.0-0.2
+  context_tokens: 2048         # context window of the model
+  context_turns: 3             # recent turns in the repair prompt
+
+feedback:
+  voices:                      # names in "models"
+    en: piper_en
+    pl: piper_gosia
+  narration_interval_s: 15
+  status_cooldown_s: 10
+
+watchdog:
+  heartbeat_s: 60
+  voice_rejoin_s: 10
+
+logging:
+  levels:
+    watchdog: INFO
+    voice_capture: INFO
+    segmenter: INFO
+    transcription: INFO
+    repair: INFO
+    server_client: INFO
+    feedback: INFO
+    downloader: INFO
+
+models:
+  whisper_tiny_en:
+    files:
+      - url: https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin
+  whisper_tiny:
+    files:
+      - url: https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin
+  qwen25_0_5b:
+    files:
+      - url: https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf
+  piper_en:
+    files:
+      - url: https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx
+      - url: https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json
+  piper_gosia:
+    files:
+      - url: https://huggingface.co/rhasspy/piper-voices/resolve/main/pl/pl_PL/gosia/medium/pl_PL-gosia-medium.onnx
+      - url: https://huggingface.co/rhasspy/piper-voices/resolve/main/pl/pl_PL/gosia/medium/pl_PL-gosia-medium.onnx.json
+
+credentials:
+  vault_home: ../../../vault-home
+  secrets:
+    discord_bot_token: {entry: "Discord bot voice_code 01", key: token}
+    server_user: {entry: "Voice Code server API 01", key: username}
+    server_password: {entry: "Voice Code server API 01", key: password}
