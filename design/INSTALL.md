@@ -8,7 +8,7 @@ The system has two parts: the Claude server and the voice client (the Discord bo
 
 ## 1. Target machine
 
-ZOTAC ZBOX CI329 nano, Intel Celeron N4100 (no AVX), 4 GB RAM, Windows 10 Pro x64. See DESIGN.md, section 2.
+ZOTAC ZBOX CI329 nano, Intel Celeron N4100 (no AVX), 4 GB RAM, Windows 10 Pro x64. See DESIGN.md, section 3.
 
 ## 2. Tools that pip cannot install
 
@@ -49,7 +49,7 @@ The workload "Desktop development with C++" contains the compiler (MSVC) and the
 
 ### 2.4 Claude Code
 
-Not necessary. The requirements pin `claude-agent-sdk` to 0.2.159. Its Windows wheel bundles Claude Code (DESIGN.md, section 18.1).
+Not necessary. The requirements pin `claude-agent-sdk` to 0.2.159. Its Windows wheel bundles Claude Code (DESIGN.md, section 20.1).
 
 ### 2.5 Not necessary
 
@@ -116,7 +116,7 @@ These change Windows settings. Run them in an administrator Command Prompt, afte
    icacls vault-home\master.key /inheritance:r /grant:r "%USERNAME%:R"
    ```
 
-4. Make sure that the vault has the entries in DESIGN.md, section 16.
+4. Make sure that the vault has the entries in DESIGN.md, section 18.
 5. Write the configuration of each part:
    - `projects\voice_code\claude_code_server\config\config.yaml`: `claude.repo_path` and the listen address.
    - `projects\voice_code\discord_voice_code\config\config.yaml`: `server.url`. The Discord IDs are already in the committed file.
@@ -125,7 +125,7 @@ These change Windows settings. Run them in an administrator Command Prompt, afte
 
 ## 7. Start at boot
 
-Task Scheduler starts the Claude server and the voice client at boot, also when nobody logs in (DESIGN.md, section 17.3).
+Task Scheduler starts the Claude server and the voice client at boot, also when nobody logs in (DESIGN.md, section 19.3).
 
 - To register the two tasks, run the install script of the project `common`. It shows the tasks before it registers them.
 - To remove the tasks, run the uninstall script of the project `common`.
@@ -133,9 +133,9 @@ Task Scheduler starts the Claude server and the voice client at boot, also when 
 
 ## 8. Test the server connection
 
-The command-line mode of the voice client tests the connection to the server without Discord and without audio (DESIGN.md, section 11.6).
+The command-line mode of the voice client tests the connection to the server without Discord and without audio (DESIGN.md, section 12.6).
 
 1. In `projects\voice_code\discord_voice_code`, run `run.bat cli`.
 2. Type a command and push Enter. The tool prints the events of the server.
 
-You can also type a command in the text chat of the voice channel in Discord (DESIGN.md, section 11.5).
+You can also type a command in the text chat of the voice channel in Discord (DESIGN.md, section 12.5).
