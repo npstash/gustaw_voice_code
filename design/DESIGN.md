@@ -123,7 +123,7 @@ Two signals are necessary. Usually Discord stops the packets when you stop to sp
 
 Other rules:
 
-- An utterance with less than `segmenter.min_utterance_ms` of speech (default 3000) is noise. Trailing non-speech frames do not count. The bot discards it.
+- An utterance with less than `segmenter.min_utterance_ms` of speech (default 500) is noise. Trailing non-speech frames do not count. The bot discards it.
 - At `segmenter.max_utterance_ms` (default 90000) the bot ends the utterance. This is only a safety limit, for example for a microphone that does not stop.
 - The timer of the maximum length starts at the first speech after a pause.
 - Each end of an utterance resets the segmenter: a speech pause, a packet gap, the maximum length, or input that the guard discards. The next speech starts a new utterance with a new timer.
@@ -446,10 +446,10 @@ server:
 
 segmenter:
   frame_ms: 20                 # 10, 20 or 30
-  vad_aggressiveness:          # 0-3; OPEN O22
+  vad_aggressiveness: 2        # 0-3, integers only
   packet_gap_ms: 2000
   silence_timeout_ms: 2000
-  min_utterance_ms: 3000       # speech only, without trailing silence
+  min_utterance_ms: 500        # speech only, without trailing silence
   max_utterance_ms: 90000      # safety limit
 
 guard:
