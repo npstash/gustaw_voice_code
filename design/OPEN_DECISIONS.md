@@ -11,32 +11,24 @@ How to use this file:
 
 ## Voice client
 
-### O22. Values that have no source in the design
+### O22. Starting defaults of the voice client
 
-These values were removed from DESIGN.md, because no decision and no original design gave them:
+Each value needs a starting default. Tests on zotac1 can change it later.
 
-- `segmenter.vad_aggressiveness` (0 to 3).
-- A minimum length of an utterance, to discard short noise. Also: is a minimum necessary?
-- `repair.max_tokens` and `repair.temperature` (the design gives the range 0.0 to 0.2).
-- The 4-bit file of the repair model.
-- The English Piper voice.
+| Value | What it does | Proposed default |
+| --- | --- | --- |
+| `segmenter.vad_aggressiveness` | How strictly webrtcvad accepts a frame as speech, 0 to 3. Higher ignores more road noise, but can cut soft speech. | `3` |
+| `segmenter.min_utterance_ms` | Minimum speech in an utterance, without trailing silence. A shorter sound (cough, bump, door) is discarded. | `500` |
+| `repair.max_tokens` | Maximum length of the repaired text. It must hold the longest command: 90 seconds of Polish speech is about 500 tokens. A higher value costs time only if the model runs away. | `768` |
+| `repair.temperature` | Randomness of the repair model. Repair must not be creative. | `0.0` |
+| `repair.context_tokens` (new) | Context window of the repair model. It holds the prompt, 3 turns of context and the input. About 0.12 GB of memory at 4096. | `4096` |
+| Repair model file | The 4-bit file of Qwen2.5-1.5B-Instruct. `q4_k_m` is the usual balance of quality and size. `q4_0` is a little smaller and faster, with lower quality. | `qwen2.5-1.5b-instruct-q4_k_m.gguf` |
+| English Piper voice | The voice of English replies. Medium quality is clear and fast enough for the N4100. | `en_US-lessac-medium` |
 
-Options:
-
-- a) Find the values in the tests on zotac1 (implementation step 2), then confirm them with the owner. The defaults stay empty until then.
-- b) The owner gives the values now.
+- a) Use the proposed defaults.
+- b) Change some values.
 
 Recommendation: a.
-
-### O23. Test of the audio layer by hand
-
-You test the audio layer without the server layer (DESIGN.md, section 11.6). How?
-
-- a) A test tool takes a WAV file and prints the raw text, the text after the guard and the repaired text. No Discord, no server. It does not test the Discord capture and the segmenter.
-- b) A test setting of the bot. The bot captures your speech in Discord and writes the final text to the log channel. It sends nothing to the server. This tests the full audio path, also capture and segmentation.
-- c) Both.
-
-Recommendation: c. Use a for fast checks of the models, b for the real path.
 
 ## Deferred
 
@@ -46,7 +38,7 @@ Not in the first release. Decide when the phone app starts. See DESIGN.md, secti
 
 ## Decided on 4 October 2026
 
-These items are in DESIGN.md and ADL.md now: O1 (Task Scheduler and scripts; both parts start at boot), O3 (log level applies at once), O4 (git credential helper), O5 (SDK pinned to 0.2.159), O15 (English and Polish), O19 (mode of each command), O2 (the client speaks full replies), O6 (maximum utterance 90 s), O7 (no command time limit; silence check), O16 (Stop Claude interrupts), O17 (only the last recent reply is sent again), O18 (failed commands are notices). Later on the same day: O21 (`AskUserQuestion` is off), O20 (`lingua-language-detector`), G6 (repair context of 3 turns), G18 (Discord IDs committed), G19 (command-line mode, typed commands, CI only for the server layer), G21 (no earlier code is reused).
+These items are in DESIGN.md and ADL.md now: O1 (Task Scheduler and scripts; both parts start at boot), O3 (log level applies at once), O4 (git credential helper), O5 (SDK pinned to 0.2.159), O15 (English and Polish), O19 (mode of each command), O2 (the client speaks full replies), O6 (maximum utterance 90 s), O7 (no command time limit; silence check), O16 (Stop Claude interrupts), O17 (only the last recent reply is sent again), O18 (failed commands are notices). Later on the same day: O21 (`AskUserQuestion` is off), O20 (`lingua-language-detector`), G6 (repair context of 3 turns), G18 (Discord IDs committed), G19 (command-line mode, typed commands, CI only for the server layer), G21 (no earlier code is reused). O23 (you test the audio layer by hand in Discord; no test tool, no test setting).
 
 ## Closed on 4 October 2026
 

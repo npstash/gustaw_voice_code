@@ -246,7 +246,8 @@ The voice client has two layers:
 | Audio layer | Voice capture, segmentation, transcription, guard, repair, speech output. |
 | Server layer | Commands, event stream, reconnect, calls to the server API. |
 
-- The layers are separate. You can test each layer by hand without the other. For the audio layer, see OPEN item O23.
+- The layers are separate. You can test each layer by hand without the other.
+- You test the audio layer by hand, with the bot in Discord. There is no test tool and no test setting for it.
 - The server layer has three inputs: speech (through the audio layer), typed commands (11.5) and the command-line mode.
 
 Command-line mode:
@@ -1025,8 +1026,8 @@ Facts from 3 October 2026:
 4. Claude server: session, permissions, watchdog, HTTPS API, SSE with replay. Test it without the bot.
 5. Voice client: server layer (commands, event stream, reconnect) and the command-line mode, with CI tests against a fake server (11.7).
 6. Voice client: model downloader.
-7. Voice client: transcription and guard, with a WAV test harness.
-8. Voice client: repair and its prompt, with tests by hand on noisy transcripts.
+7. Voice client: transcription and guard.
+8. Voice client: repair and its prompt.
 9. Voice client: segmenter (packet gap and speech pause).
 10. Voice client: speech output, sounds and status cues.
 11. Voice client: command channel, menus and typed commands (11.5).
