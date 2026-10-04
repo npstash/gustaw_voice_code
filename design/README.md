@@ -2,7 +2,7 @@
 
 The design of Voice Code: speak to Claude Code while you drive, and hear the result.
 
-Status: design. There is no code yet.
+Status: implemented, not tested on zotac1. The code is in the projects `common`, `claude_code_server` and `discord_voice_code`.
 
 - Design: [DESIGN.md](DESIGN.md)
 - Installation: [INSTALL.md](INSTALL.md)

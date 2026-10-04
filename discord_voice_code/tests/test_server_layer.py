@@ -168,7 +168,8 @@ def make_client(server, events=None, connections=None):
             connections.append(value)
 
     return ServerClient(server.url, tls.client_context(server.cert), USER, PASSWORD,
-                        reconnect_s=lambda: 0.2, on_event=on_event, on_connection=on_connection)
+                        reconnect_s=lambda: 0.2, on_event=on_event, on_connection=on_connection,
+                        stopped_grace_s=0.3)
 
 
 def test_reconnect_after_the_stream_breaks(tmp_path):

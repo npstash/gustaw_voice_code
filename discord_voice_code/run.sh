@@ -50,7 +50,7 @@ case "${1:-}" in
 esac
 
 while true; do
-    if ! out=$(git pull --ff-only 2>&1 && git submodule update --init 2>&1); then
+    if ! out=$(git pull --ff-only 2>&1 && git -C "$(git rev-parse --show-toplevel)" submodule update --init 2>&1); then
         note "git pull failed; the current code starts: $out"
     fi
     if ! venv_audio >>"$log" 2>&1; then

@@ -1,0 +1,13 @@
+- 20261004-193951-00 generated Opus-5.5 d5d1e1431cec Install Pycord from the archive of the pinned commit, with a patch that adds the missing voice packages and gives a fixed version
+- 20261004-193951-01 generated Opus-5.5 d5d1e1431cec The guard ignores case, spaces and the punctuation at the end of the text
+- 20261004-193951-02 generated Opus-5.5 d5d1e1431cec The repair model writes a dash for unusable input; the client changes it to empty text
+- 20261004-193951-03 generated Opus-5.5 d5d1e1431cec Keep 300 ms of audio before the first speech frame of an utterance
+- 20261004-193951-04 generated Opus-5.5 d5d1e1431cec The bot speaks each reply and each notice, also for commands from other clients
+- 20261004-193951-05 generated Opus-5.5 d5d1e1431cec The bot detects speech during work with the VAD on the received audio and does not record it
+- 20261004-193951-06 generated Opus-5.5 d5d1e1431cec A command waits up to 10 seconds while the server reports stopped, then fails as stopped
+- 20261004-193951-07 generated Opus-5.5 d5d1e1431cec The command-line mode prints each event as the type and the JSON body, and waits for the end of each command before the next
+- 20261004-193951-08 generated Opus-5.5 d5d1e1431cec Tests of the voice processing logic have the pytest mark voice; CI does not run them
+- 20261004-193951-09 generated Opus-5.5 d5d1e1431cec The downloader continues a partial file with an HTTP range request and tries each file 3 times
+- 20261004-193951-10 generated Opus-5.5 d5d1e1431cec The log channel keeps up to 500 lines from before the Discord connection and sends them after it
+- 20261004-193951-11 generated Opus-5.5 d5d1e1431cec Piper voices stay in memory; Whisper and the repair model load and unload at each use
+- 20261004-193951-12 generated Opus-5.5 d5d1e1431cec A status cue that plays when the work ends plays to its end; the reply waits for it

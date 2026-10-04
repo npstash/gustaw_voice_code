@@ -21,7 +21,7 @@ git pull --ff-only >>"%LOG%" 2>&1
 if errorlevel 1 (
     echo %date% %time% launcher git pull failed; the current code starts>>"%LOG%"
 ) else (
-    git submodule update --init >>"%LOG%" 2>&1
+    for /f "delims=" %%r in ('git rev-parse --show-toplevel') do git -C "%%r" submodule update --init >>"%LOG%" 2>&1
 )
 call :venv >>"%LOG%" 2>&1
 if errorlevel 1 (

@@ -116,12 +116,17 @@ These change Windows settings. Run them in an administrator Command Prompt, afte
    icacls vault-home\master.key /inheritance:r /grant:r "%USERNAME%:R"
    ```
 
-4. Make sure that the vault has the entries in DESIGN.md, section 18.
+4. Make sure that the vault has the entries in DESIGN.md, section 18. The vault already has `Voice Code server API 01` and `Voice Code server TLS 01`. Add the two tokens by hand:
+
+   - `Discord bot voice_code 01`, secret `token`: the token of the Discord bot.
+   - `Claude Code voice_code 01`, secret `token`: the output of `claude setup-token`.
+
+   In the Discord Developer Portal, turn on the Message Content intent of the bot.
 5. Write the configuration of each part:
    - `projects\voice_code\claude_code_server\config\config.yaml`: `claude.repo_path` and the listen address.
    - `projects\voice_code\discord_voice_code\config\config.yaml`: `server.url`. The Discord IDs are already in the committed file.
 6. Start the Claude server with its `run.bat`. It reads its TLS key from the vault. The certificate is already in the clone.
-7. Start the voice client with its `run.bat`. The downloader gets the models at the first start.
+7. Start the voice client with its `run.bat`. The launcher installs Pycord from the pinned archive with `install_pycord.py`. The downloader gets the models at the first start.
 
 ## 7. Start at boot
 

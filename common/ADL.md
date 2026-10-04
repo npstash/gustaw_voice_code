@@ -1,0 +1,6 @@
+- 20261004-193951-00 generated Opus-5.5 d5d1e1431cec Check each message between client and server against a copy of the message schema of the design, with jsonschema
+- 20261004-193951-01 generated Opus-5.5 d5d1e1431cec The server key pair is a self-signed ECDSA P-256 certificate, valid for 10 years
+- 20261004-193951-02 generated Opus-5.5 d5d1e1431cec On Windows, icacls limits the temporary key file to the account of the server
+- 20261004-193951-03 generated Opus-5.5 d5d1e1431cec Log files rotate at 5 MB and keep 5 old files
+- 20261004-193951-04 generated Opus-5.5 d5d1e1431cec PowerShell scripts register the two tasks at system start for the current account, with a stored password and no time limit
+- 20261004-193951-05 generated Opus-5.5 d5d1e1431cec A relative path in a configuration file starts at the project folder

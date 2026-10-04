@@ -53,6 +53,7 @@ class ServerClient:
         on_connection: Callable[[bool], Awaitable[None] | None] | None = None,
         request_timeout_s: float = 15.0,
         command_attempts: int = 5,
+        stopped_grace_s: float = 10.0,
     ):
         self.url = url.rstrip("/")
         self.ssl_context = ssl_context
@@ -62,6 +63,7 @@ class ServerClient:
         self.on_connection = on_connection
         self.request_timeout_s = request_timeout_s
         self.command_attempts = command_attempts
+        self.stopped_grace_s = stopped_grace_s
         self.state: str | None = None
         self.latest_status: dict | None = None
         self.connected = False
@@ -176,7 +178,11 @@ class ServerClient:
         body = messages.validate("CommandRequest", {"id": command_id, "text": text, "mode": mode})
         for attempt in range(1, self.command_attempts + 1):
             if self.state == "stopped":
-                raise NotIdle("Claude is stopped")
+                # The server can be in the start of the session. Wait a short time.
+                try:
+                    await self.wait_state(lambda s: s != "stopped", self.stopped_grace_s)
+                except asyncio.TimeoutError:
+                    raise NotIdle("Claude is stopped") from None
             try:
                 await self.wait_state(lambda s: s == "idle", wait_idle_s)
             except asyncio.TimeoutError:
