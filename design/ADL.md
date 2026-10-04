@@ -143,3 +143,6 @@
 - 20261004-142310-03 generated Opus-5.5 3f0d00024525 In CI the command-line mode talks to a fake server that follows the message schemas; CI uses no secrets
 - 20261004-142310-04 generated Opus-5.5 3f0d00024525 The requirements of the voice client are in two files; the test path installs no Discord or model library
 - 20261004-142310-05 generated Opus-5.5 3f0d00024525 A repair-context turn is one command that the client sent and its reply, kept in memory
+- 20261004-180600-00 authored Nestor 28e14d5655ba The repair model is Qwen2.5-0.5B-Instruct, 4-bit Q4_K_M
+- 20261004-180954-00 generated Opus-5.5 28e14d5655ba The repair model file comes from the official Qwen repository on Hugging Face
+- 20261004-180954-01 generated Opus-5.5 28e14d5655ba If the repair prompt does not fit the context window, the client drops the oldest turns first

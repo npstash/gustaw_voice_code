@@ -11,24 +11,24 @@ How to use this file:
 
 ## Voice client
 
-### O22. Starting defaults of the voice client
+### O22. VAD aggressiveness
 
-Each value needs a starting default. Tests on zotac1 can change it later.
+`segmenter.vad_aggressiveness` sets how strictly webrtcvad accepts a frame as speech. webrtcvad accepts only the integers 0, 1, 2 and 3. A value of 1.5 is not possible.
 
-| Value | What it does | Proposed default |
-| --- | --- | --- |
-| `segmenter.vad_aggressiveness` | How strictly webrtcvad accepts a frame as speech, 0 to 3. Higher ignores more road noise, but can cut soft speech. | `3` |
-| `segmenter.min_utterance_ms` | Minimum speech in an utterance, without trailing silence. A shorter sound (cough, bump, door) is discarded. | `500` |
-| `repair.max_tokens` | Maximum length of the repaired text. It must hold the longest command: 90 seconds of Polish speech is about 500 tokens. A higher value costs time only if the model runs away. | `768` |
-| `repair.temperature` | Randomness of the repair model. Repair must not be creative. | `0.0` |
-| `repair.context_tokens` (new) | Context window of the repair model. It holds the prompt, 3 turns of context and the input. About 0.12 GB of memory at 4096. | `4096` |
-| Repair model file | The 4-bit file of Qwen2.5-1.5B-Instruct. `q4_k_m` is the usual balance of quality and size. `q4_0` is a little smaller and faster, with lower quality. | `qwen2.5-1.5b-instruct-q4_k_m.gguf` |
-| English Piper voice | The voice of English replies. Medium quality is clear and fast enough for the N4100. | `en_US-lessac-medium` |
+- a) `1`: accepts more frames as speech. Soft speech is kept; more road noise counts as speech.
+- b) `2`: filters more noise. Soft speech can be cut.
 
-- a) Use the proposed defaults.
-- b) Change some values.
+Recommendation: b, for a car. Change it after a test drive if speech is cut.
 
-Recommendation: a.
+### O24. Short answers and the minimum utterance length
+
+With `segmenter.min_utterance_ms` at 3000, the bot discards each utterance with less than 3 seconds of speech. The voice-mode rule asks for answers with short words, for example "yes" or "a". These answers have less than 1 second of speech, so the bot discards them without a message.
+
+- a) Keep 3000. Give answers as full sentences of 3 seconds or more.
+- b) Use 3000, and add a spoken cue when the bot discards an utterance, like the cue of the guard.
+- c) Use a lower value, for example 500.
+
+Recommendation: c.
 
 ## Deferred
 

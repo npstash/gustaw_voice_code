@@ -123,7 +123,7 @@ Two signals are necessary. Usually Discord stops the packets when you stop to sp
 
 Other rules:
 
-- A minimum length of an utterance, to discard short noise: see OPEN item O22.
+- An utterance with less than `segmenter.min_utterance_ms` of speech (default 3000) is noise. Trailing non-speech frames do not count. The bot discards it.
 - At `segmenter.max_utterance_ms` (default 90000) the bot ends the utterance. This is only a safety limit, for example for a microphone that does not stop.
 - The timer of the maximum length starts at the first speech after a pause.
 - Each end of an utterance resets the segmenter: a speech pause, a packet gap, the maximum length, or input that the guard discards. The next speech starts a new utterance with a new timer.
@@ -153,10 +153,11 @@ The guard is optional and is part of the voice client. It detects input that the
 Repair is optional: `repair.enabled`. To change it, edit the configuration and restart the bot. Repair stays in the voice client, together with transcription.
 
 - Engine: llama.cpp through the Python binding `llama-cpp-python`.
-- Model: Qwen2.5-1.5B-Instruct, 4-bit GGUF, from the downloader. About 1–1.3 GB in memory.
+- Model: Qwen2.5-0.5B-Instruct, 4-bit GGUF (Q4_K_M), from the downloader. About 0.5–0.6 GB in memory.
 - The prompt asks for one cleaned instruction on one line. It fixes misheard technical and git words. It must never add intent. Empty or unusable input gives empty output.
 - Temperature: 0.0–0.2.
 - Context: the prompt also gets the last `repair.context_turns` turns of the conversation (default 3). A turn is one command that the client sent and the reply to it. The client keeps the turns in memory.
+- The context window of the model is `repair.context_tokens` (default 2048). If the prompt does not fit, the client drops the oldest turns first.
 - Load the model only after Whisper is unloaded. Unload it after use.
 - When repair changes the text, the bot logs the text before and after it (`repair`, INFO).
 - When repair is off, the bot sends the raw text (after the guard) to the Claude server. The repair model is not loaded.
@@ -448,6 +449,7 @@ segmenter:
   vad_aggressiveness:          # 0-3; OPEN O22
   packet_gap_ms: 2000
   silence_timeout_ms: 2000
+  min_utterance_ms: 3000       # speech only, without trailing silence
   max_utterance_ms: 90000      # safety limit
 
 guard:
@@ -467,14 +469,15 @@ transcription:
 
 repair:
   enabled: true
-  model: qwen25_1_5b
-  max_tokens:                  # OPEN O22
-  temperature:                 # 0.0-0.2; OPEN O22
+  model: qwen25_0_5b           # a name in "models"
+  max_tokens: 640
+  temperature: 0.0             # 0.0-0.2
+  context_tokens: 2048         # context window of the model
   context_turns: 3             # recent turns in the repair prompt
 
 feedback:
   voices:
-    en: piper_en               # OPEN O22
+    en: piper_en               # a name in "models"
     pl: piper_gosia
   narration_interval_s: 15
   status_cooldown_s: 10
@@ -501,12 +504,13 @@ models:
   whisper_tiny:
     files:
       - url: https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin
-  qwen25_1_5b:
+  qwen25_0_5b:
     files:
-      - url:                   # a 4-bit GGUF file; OPEN O22
+      - url: https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf
   piper_en:
     files:
-      - url:                   # an English Piper voice, two files; OPEN O22
+      - url: https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx
+      - url: https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json
   piper_gosia:
     files:
       - url: https://huggingface.co/rhasspy/piper-voices/resolve/main/pl/pl_PL/gosia/medium/pl_PL-gosia-medium.onnx
@@ -972,7 +976,7 @@ Estimates. Measure each on zotac1 in implementation step 2.
 | Claude server (Python, aiohttp) | about 0.05–0.1 GB |
 | Claude Code process (always open) | about 0.3 GB |
 | Whisper tiny (only during transcription) | about 0.3–0.5 GB |
-| Repair model (only during repair) | about 1.0–1.3 GB |
+| Repair model (only during repair) | about 0.5–0.6 GB |
 
 - The peak is during repair. Without the desktop app, the headroom is small. With the desktop app open, Windows will page to disk.
 - Do not keep the Claude desktop app open on zotac1 in normal use.
