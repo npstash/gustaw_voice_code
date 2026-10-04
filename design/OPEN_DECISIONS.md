@@ -9,60 +9,34 @@ How to use this file:
 - When an item is decided, write the decision into DESIGN.md. Then remove the item from this file.
 - DESIGN.md refers to an open item by its ID, for example "OPEN item O21".
 
-## Conversation
+## Voice client
 
-### O21. Clarifying questions of Claude (`AskUserQuestion`)
+### O22. Values that have no source in the design
 
-Claude can ask clarifying questions with the tool `AskUserQuestion`. The SDK gives the questions to `can_use_tool`, and the callback must return the answers. The server answers each prompt with "allow" and has no answers. The result of that is not documented.
+These values were removed from DESIGN.md, because no decision and no original design gave them:
 
-- a) Remove the tool for the session (`disallowed_tools`). Claude then asks its questions in the reply text. The client speaks them, and you answer with the next command. No protocol change.
-- b) Send the questions to the client as a new event, and add a request for the answers. The client speaks the questions and sends your spoken answer back. This adds messages, and the command stays open while it waits.
+- `segmenter.vad_aggressiveness` (0 to 3).
+- A minimum length of an utterance, to discard short noise. Also: is a minimum necessary?
+- `repair.max_tokens` and `repair.temperature` (the design gives the range 0.0 to 0.2).
+- The 4-bit file of the repair model.
+- The English Piper voice.
 
-Recommendation: a.
+Options:
 
-### G6. Context for the repair model
-
-The repair model runs in the voice client. The client does not know the git branch of the working repository.
-
-- a) Give it the last instruction and the last reply.
-- b) Give it no context.
-
-Recommendation: a.
-
-### O20. Language detector of the server
-
-The server detects the language of each reply (DESIGN.md, section 18.6a). It needs a library that pip installs on Windows.
-
-- a) `lingua-language-detector`. It has a Windows wheel and no dependencies. It can know only English and Polish, and it gives a confidence value. It is good on short text.
-- b) `fast-langdetect` (fastText). It is fast. It downloads a model file at first use.
-- c) `py3langid`. Pure Python with numpy. It is less accurate on short text.
+- a) Find the values in the tests on zotac1 (implementation step 2), then confirm them with the owner. The defaults stay empty until then.
+- b) The owner gives the values now.
 
 Recommendation: a.
 
-## Repository and build
+### O23. Test of the audio layer by hand
 
-### G18. Discord IDs in the repository
+You test the audio layer without the server layer (DESIGN.md, section 11.6). How?
 
-- a) Commit the real IDs in the bot configuration. They are not secrets, and the repository is private.
-- b) Keep them out of the repository.
+- a) A test tool takes a WAV file and prints the raw text, the text after the guard and the repaired text. No Discord, no server. It does not test the Discord capture and the segmenter.
+- b) A test setting of the bot. The bot captures your speech in Discord and writes the final text to the log channel. It sends nothing to the server. This tests the full audio path, also capture and segmentation.
+- c) Both.
 
-Recommendation: a.
-
-### G19. CI for the voice client
-
-The tests of `discord_voice_code` install its requirements. Then CI compiles `llama-cpp-python` at each run.
-
-- a) Split the requirements. Tests use fakes and do not install the model libraries.
-- b) Accept the slow CI.
-
-Recommendation: a.
-
-### G21. Prototype code
-
-- a) Reuse the prototype modules that agree with the design: configuration, segmenter, pipeline skeleton.
-- b) Write all code new.
-
-Recommendation: a.
+Recommendation: c. Use a for fast checks of the models, b for the real path.
 
 ## Deferred
 
@@ -72,7 +46,7 @@ Not in the first release. Decide when the phone app starts. See DESIGN.md, secti
 
 ## Decided on 4 October 2026
 
-These items are in DESIGN.md and ADL.md now: O1 (Task Scheduler and scripts; both parts start at boot), O3 (log level applies at once), O4 (git credential helper), O5 (SDK pinned to 0.2.159), O15 (English and Polish), O19 (mode of each command), O2 (the client speaks full replies), O6 (maximum utterance 90 s), O7 (no command time limit; silence check), O16 (Stop Claude interrupts), O17 (only the last recent reply is sent again), O18 (failed commands are notices).
+These items are in DESIGN.md and ADL.md now: O1 (Task Scheduler and scripts; both parts start at boot), O3 (log level applies at once), O4 (git credential helper), O5 (SDK pinned to 0.2.159), O15 (English and Polish), O19 (mode of each command), O2 (the client speaks full replies), O6 (maximum utterance 90 s), O7 (no command time limit; silence check), O16 (Stop Claude interrupts), O17 (only the last recent reply is sent again), O18 (failed commands are notices). Later on the same day: O21 (`AskUserQuestion` is off), O20 (`lingua-language-detector`), G6 (repair context of 3 turns), G18 (Discord IDs committed), G19 (command-line mode, typed commands, CI only for the server layer), G21 (no earlier code is reused).
 
 ## Closed on 4 October 2026
 

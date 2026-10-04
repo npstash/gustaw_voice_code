@@ -5,8 +5,7 @@ Status: draft for review. Do not implement items marked **OPEN**. The open items
 Sources:
 
 - The original design: `discord-code/DESIGN.md` on Google Drive, 2 October 2026.
-- The prototype: `discord-code/prototype/` on Google Drive. It fills gaps only.
-- The decisions of 2 and 3 October 2026, in text and in voice.
+- The decisions of 2 to 4 October 2026, in text and in voice.
 
 Where this file and the original design differ, this file applies.
 
@@ -19,7 +18,7 @@ Speak to Claude Code while you drive. Hear the result.
 - Claude Code works on a git repository.
 - The bot speaks the result back into the voice channel.
 
-The conversation with Claude is voice only. Text is only for maintenance, when you do not drive.
+The conversation with Claude is voice only. Text is only for maintenance, when you do not drive. The exception is a typed command in the voice channel (section 11.5). Its main use is tests.
 
 All parts are free and run on the mini PC. Claude Code and Discord are the only remote services.
 
@@ -77,7 +76,7 @@ One Discord server (guild) with three channels. The bot gets their IDs from its 
 
 | Channel | Use |
 | --- | --- |
-| Voice channel | The conversation with Claude. Voice only, in and out. |
+| Voice channel | The conversation with Claude, in voice. Its text chat accepts typed commands (section 11.5). |
 | Log channel | Text. The bot writes all its log lines here. |
 | Command channel | Text. You control the system with numbered commands. |
 
@@ -96,6 +95,8 @@ The bot writes no text outside the log channel and the command channel.
 7. The bot sends the text to the Claude server (section 11.3).
 8. While Claude works, the bot speaks short status cues from the event stream (section 12.4).
 9. The bot speaks the final reply from the event stream (section 12).
+
+A typed command skips steps 2 to 6 (section 11.5).
 
 The bot does nothing with the content of the conversation. Rules for the style of the conversation are in the repository that Claude works on.
 
@@ -122,7 +123,7 @@ Two signals are necessary. Usually Discord stops the packets when you stop to sp
 
 Other rules:
 
-- Trailing non-speech frames do not count toward `segmenter.min_utterance_ms`. A shorter utterance is noise. The bot discards it.
+- A minimum length of an utterance, to discard short noise: see OPEN item O22.
 - At `segmenter.max_utterance_ms` (default 90000) the bot ends the utterance. This is only a safety limit, for example for a microphone that does not stop.
 - The timer of the maximum length starts at the first speech after a pause.
 - Each end of an utterance resets the segmenter: a speech pause, a packet gap, the maximum length, or input that the guard discards. The next speech starts a new utterance with a new timer.
@@ -134,7 +135,6 @@ Other rules:
 
 - Engine: whisper.cpp through the Python binding `pywhispercpp`.
 - Model: a whisper.cpp model file from the downloader (section 15). The default is `ggml-tiny.en-q5_1.bin`.
-- Give Whisper a numpy float32 array, not a Python list.
 - Load the model before use. Unload it after use.
 
 ## 9. Guard
@@ -156,6 +156,7 @@ Repair is optional: `repair.enabled`. To change it, edit the configuration and r
 - Model: Qwen2.5-1.5B-Instruct, 4-bit GGUF, from the downloader. About 1–1.3 GB in memory.
 - The prompt asks for one cleaned instruction on one line. It fixes misheard technical and git words. It must never add intent. Empty or unusable input gives empty output.
 - Temperature: 0.0–0.2.
+- Context: the prompt also gets the last `repair.context_turns` turns of the conversation (default 3). A turn is one command that the client sent and the reply to it. The client keeps the turns in memory.
 - Load the model only after Whisper is unloaded. Unload it after use.
 - When repair changes the text, the bot logs the text before and after it (`repair`, INFO).
 - When repair is off, the bot sends the raw text (after the guard) to the Claude server. The repair model is not loaded.
@@ -225,6 +226,47 @@ Make or replace the certificate:
 - At each new connection, the server first sends its current `state`. If the last reply is not older than `server.reply_replay_s` and was not sent yet, the server then sends it one time (section 18.7).
 - The bot keeps the latest status event in memory. It speaks it on demand and on the timer (section 12.4).
 - The bot speaks each `reply` event. It decides which other events it speaks (section 13.4).
+
+### 11.5 Typed commands in the voice channel
+
+- The Discord voice channel also has a text chat. The bot reads the messages of allowed users in this chat.
+- Each message is a command. It skips all audio work: segmentation, transcription, guard and repair.
+- The message goes directly to the server layer (11.3), with the mode `voice`. The bot speaks the reply.
+- The bot accepts a typed command only in the Listening state. It logs other typed text and discards it.
+- The bot writes no text into this chat.
+- This feature is always on. Its main use is to test the server layer without speech.
+- The bot needs the Discord intent for message content.
+
+### 11.6 Layers of the voice client
+
+The voice client has two layers:
+
+| Layer | Contents |
+| --- | --- |
+| Audio layer | Voice capture, segmentation, transcription, guard, repair, speech output. |
+| Server layer | Commands, event stream, reconnect, calls to the server API. |
+
+- The layers are separate. You can test each layer by hand without the other. For the audio layer, see OPEN item O23.
+- The server layer has three inputs: speech (through the audio layer), typed commands (11.5) and the command-line mode.
+
+Command-line mode:
+
+- It is the same client with a different entry point: `run.bat cli` or `run.sh cli`.
+- It loads no Discord library, no audio library and no model.
+- It reads one command from each line of standard input. It sends the command to the server with the mode `text`.
+- It prints the events of the server: `state`, `status`, `reply` and `notice`.
+- It has no maintenance channels and no configuration menus. It prints no log lines.
+- It reads the server address, the certificate and the vault entries from the configuration of the voice client.
+- It can talk to a live server. It uses the vault credentials and the committed certificate, like the bot.
+
+### 11.7 Tests and CI of the voice client
+
+- CI tests only the server layer, through the command-line mode. CI does not test the audio layer. The owner tests it by hand.
+- In CI, the command-line mode talks to a fake server that follows the message schemas (18.7a). CI has no vault and uses no secrets.
+- A CI test can run a scripted conversation: a sequence of commands and the expected events.
+- The requirements are in two files. `requirements.txt` holds the server layer and the command-line mode. `requirements-audio.txt` holds Discord and the model libraries.
+- `run.sh test` installs only `requirements.txt` and `requirements-dev.txt`. So CI never installs or compiles a model library.
+- The bot entry point installs both files.
 
 # Part B — Spoken output and maintenance (voice client)
 
@@ -383,11 +425,12 @@ The Status command shows:
 - The bot reads it only at start. It does not watch the file for changes.
 - The bot writes it only from the menus (section 14). It keeps the comments (`ruamel.yaml`).
 - The file holds no secrets. It holds the names of vault entries.
+- The file holds the real Discord IDs. They are not secrets, so they are committed.
 
 Example:
 
 ```yaml
-discord:
+discord:                       # the real IDs are committed; they are not secrets
   guild_id: 000000000000000000
   voice_channel_id: 000000000000000000
   log_channel_id: 000000000000000000
@@ -401,10 +444,9 @@ server:
 
 segmenter:
   frame_ms: 20                 # 10, 20 or 30
-  vad_aggressiveness: 3        # 0-3
+  vad_aggressiveness:          # 0-3; OPEN O22
   packet_gap_ms: 2000
   silence_timeout_ms: 2000
-  min_utterance_ms: 1000
   max_utterance_ms: 90000      # safety limit
 
 guard:
@@ -425,12 +467,13 @@ transcription:
 repair:
   enabled: true
   model: qwen25_1_5b
-  max_tokens: 256
-  temperature: 0.1
+  max_tokens:                  # OPEN O22
+  temperature:                 # 0.0-0.2; OPEN O22
+  context_turns: 3             # recent turns in the repair prompt
 
 feedback:
   voices:
-    en: piper_amy
+    en: piper_en               # OPEN O22
     pl: piper_gosia
   narration_interval_s: 15
   status_cooldown_s: 10
@@ -459,11 +502,10 @@ models:
       - url: https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin
   qwen25_1_5b:
     files:
-      - url: https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf
-  piper_amy:
+      - url:                   # a 4-bit GGUF file; OPEN O22
+  piper_en:
     files:
-      - url: https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx
-      - url: https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx.json
+      - url:                   # an English Piper voice, two files; OPEN O22
   piper_gosia:
     files:
       - url: https://huggingface.co/rhasspy/piper-voices/resolve/main/pl/pl_PL/gosia/medium/pl_PL-gosia-medium.onnx
@@ -497,6 +539,7 @@ The downloader is a component of the voice client (`downloader`). The server nee
 ## 16. Credentials (both parts)
 
 - The only source of secrets is the vault of this repository (`shared/tools/auth`).
+- The vault holds only secrets. IDs and other values that are not secret are in the configuration files.
 - Each part reads the vault through `credstore.get_credential(entry, vault_home=...)`.
 - Each part sets `credentials.vault_home` in its own configuration. The two locations can differ. Each part opens its vault at start, before it needs a secret.
 - There is no environment-variable fallback. Tests use an in-memory fake provider.
@@ -562,7 +605,7 @@ Each part has `run.bat` (zotac1) and `run.sh` (CI and Linux). Each launcher does
 
 - The server keeps one `ClaudeSDKClient` open. All commands go to this session.
 - The server runs one command at a time. It accepts a new command only in the state `idle`.
-- Each time Claude reports the session ID, the server saves it in `.local_assets/state/claude_session.json`.
+- Each time Claude reports the session ID, the server saves it in a state file in `.local_assets/state/`.
 - At start, the server reads the saved ID and resumes that session (`resume`).
 - If resume fails, the server starts a new session and saves the new ID. It sends a `notice` event and logs a WARNING.
 
@@ -582,6 +625,7 @@ Each part has `run.bat` (zotac1) and `run.sh` (CI and Linux). Each launcher does
 - When an action needs a permission prompt, the SDK calls `can_use_tool`. The server always answers "allow".
 - The server logs each approved action (`claude_session`, INFO). Example: `Approved: Bash git push --force`.
 - There is no allowlist and no denylist. There is no confirmation word. Clients never see permission prompts.
+- The tool `AskUserQuestion` is off for the session (SDK option `disallowed_tools`). Claude asks its questions in the reply text. You answer with the next command.
 
 ### 18.5 Authentication to Claude
 
@@ -603,7 +647,7 @@ Each part has `run.bat` (zotac1) and `run.sh` (CI and Linux). Each launcher does
 - Else the server keeps the current language.
 - The current language is session state. At session start it is `language.default`.
 - Claude gets no instruction to tag its language.
-- The detector library: see OPEN item O20.
+- The detector library is `lingua-language-detector`, limited to the languages in `language.supported`.
 
 ### 18.6b Mode of a command
 
@@ -833,7 +877,7 @@ Facts from the Claude Code and Agent SDK documentation, 4 October 2026:
 | Interrupt (Stop Claude) | Result with `terminal_reason` `aborted_streaming` or `aborted_tools` | `notice`, kind `lifecycle` |
 | Claude Code process ends | `ProcessError` or `ResultError`, the message stream ends | Watchdog: resume the session |
 | Long tool run | No events while the tool runs. Bash stops a command after at most 10 minutes. Subagents have a stall limit of 10 minutes. | Nothing. Below the silence limit. |
-| `AskUserQuestion` | `can_use_tool` gets the questions. It must return answers. | See OPEN item O21. |
+| Clarifying question of Claude | The tool `AskUserQuestion` is off (18.4). Claude asks in the reply text. | `reply` event |
 
 Only a real hang remains silent for `claude.silence_restart_s`.
 
@@ -905,7 +949,7 @@ Install everything with pip. The only external program is Claude Code, and the S
 | `llama-cpp-python` | Client | Repair | Not on PyPI. A CPU wheel index has one. It can fail on a CPU without AVX. |
 | `piper-tts` | Client | Speech | Yes (with `onnxruntime`) |
 | `aiohttp` | Both | HTTPS client and server, SSE | Yes |
-| Language detector | Server | Language of replies | See O20. `lingua-language-detector` has a Windows wheel. |
+| `lingua-language-detector` | Server | Language of replies | Yes |
 | `claude-agent-sdk` | Server | Claude Code | Pinned to 0.2.159, the newest version with a Windows wheel (section 18.1). |
 | `ruamel.yaml` | Both | Configuration | Yes |
 | `cryptography` | Both | Vault (`credstore`) | Yes |
@@ -939,7 +983,7 @@ Estimates. Measure each on zotac1 in implementation step 2.
 
 | Item | Reason |
 | --- | --- |
-| NPU transcription backend | Not necessary. Removed from code, configuration and documents. |
+| NPU transcription backend | Not necessary. |
 | Remote transcription backend | Not local. Removed everywhere. |
 | Remote Control | All remote control is through the command channel. |
 | One-shot `claude -p` runner | All commands go to the persistent session. |
@@ -979,11 +1023,11 @@ Facts from 3 October 2026:
    - The memory and the time of each stage.
 3. Project `common`: configuration loader and writer, vault provider, logging.
 4. Claude server: session, permissions, watchdog, HTTPS API, SSE with replay. Test it without the bot.
-5. Voice client: connection to the server (commands, event stream, reconnect).
+5. Voice client: server layer (commands, event stream, reconnect) and the command-line mode, with CI tests against a fake server (11.7).
 6. Voice client: model downloader.
 7. Voice client: transcription and guard, with a WAV test harness.
-8. Voice client: repair and its prompt, with tests on noisy transcripts.
+8. Voice client: repair and its prompt, with tests by hand on noisy transcripts.
 9. Voice client: segmenter (packet gap and speech pause).
 10. Voice client: speech output, sounds and status cues.
-11. Voice client: command channel and menus.
+11. Voice client: command channel, menus and typed commands (11.5).
 12. Bring-up on zotac1, including the scripts for the scheduled tasks (section 17.3). Show the exact commands before you change Windows settings.

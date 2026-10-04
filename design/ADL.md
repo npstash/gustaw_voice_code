@@ -125,3 +125,21 @@
 - 20261004-135953-02 generated Opus-5.5 2ae4a7a68781 The server remembers the ID of the last command to detect a duplicate
 - 20261004-135953-03 generated Opus-5.5 2ae4a7a68781 Notice kinds are lifecycle, command_failed and command_dropped
 - 20261004-135953-04 generated Opus-5.5 2ae4a7a68781 The message schemas use JSON Schema draft 2020-12, and SSE events carry no event ID
+- 20261004-141800-00 authored Nestor 3f0d00024525 Claude does not use the tool AskUserQuestion; it asks clarifying questions in the reply text
+- 20261004-141800-01 authored Nestor 3f0d00024525 The server detects the language of replies with lingua-language-detector
+- 20261004-141800-02 authored Nestor 3f0d00024525 The repair prompt gets a configurable window of recent conversation turns, default 3
+- 20261004-141800-03 authored Nestor 3f0d00024525 The vault holds only secrets; Discord IDs and other values that are not secret are committed in the configuration
+- 20261004-141800-04 authored Nestor 3f0d00024525 The voice client has an audio layer and a server layer; each can be tested by hand without the other
+- 20261004-141800-05 authored Nestor 3f0d00024525 Text typed in the text chat of the voice channel is a command that skips all audio processing, including repair
+- 20261004-141800-06 authored Nestor 3f0d00024525 Typed commands in the voice channel are a permanent feature, always on
+- 20261004-141800-07 authored Nestor 3f0d00024525 The voice client has a command-line mode: the same client with another entry point, without Discord and audio, that reads commands from standard input and prints the server responses
+- 20261004-141800-08 authored Nestor 3f0d00024525 The command-line mode has no maintenance channels, no configuration changes and no log output
+- 20261004-141800-09 authored Nestor 3f0d00024525 The command-line mode can talk to a live server
+- 20261004-141800-10 authored Nestor 3f0d00024525 CI tests only the server layer of the voice client, through the command-line mode; CI does not test voice processing
+- 20261004-141800-11 authored Nestor 3f0d00024525 Nothing from the earlier prototype code is used in the design or in the implementation
+- 20261004-142310-00 generated Opus-5.5 3f0d00024525 The bot accepts a typed command only in the Listening state; it logs and discards other typed text
+- 20261004-142310-01 generated Opus-5.5 3f0d00024525 A typed command has the mode voice, and the bot speaks the reply
+- 20261004-142310-02 generated Opus-5.5 3f0d00024525 The command-line mode sends its commands with the mode text and prints all server events
+- 20261004-142310-03 generated Opus-5.5 3f0d00024525 In CI the command-line mode talks to a fake server that follows the message schemas; CI uses no secrets
+- 20261004-142310-04 generated Opus-5.5 3f0d00024525 The requirements of the voice client are in two files; the test path installs no Discord or model library
+- 20261004-142310-05 generated Opus-5.5 3f0d00024525 A repair-context turn is one command that the client sent and its reply, kept in memory

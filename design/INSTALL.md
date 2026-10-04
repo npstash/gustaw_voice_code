@@ -116,10 +116,10 @@ These change Windows settings. Run them in an administrator Command Prompt, afte
    icacls vault-home\master.key /inheritance:r /grant:r "%USERNAME%:R"
    ```
 
-4. Make sure that the vault has the four entries in DESIGN.md, section 16.
+4. Make sure that the vault has the entries in DESIGN.md, section 16.
 5. Write the configuration of each part:
    - `projects\voice_code\claude_code_server\config\config.yaml`: `claude.repo_path` and the listen address.
-   - `projects\voice_code\discord_voice_code\config\config.yaml`: the Discord IDs and `server.url`.
+   - `projects\voice_code\discord_voice_code\config\config.yaml`: `server.url`. The Discord IDs are already in the committed file.
 6. Start the Claude server with its `run.bat`. It reads its TLS key from the vault. The certificate is already in the clone.
 7. Start the voice client with its `run.bat`. The downloader gets the models at the first start.
 
@@ -130,3 +130,12 @@ Task Scheduler starts the Claude server and the voice client at boot, also when 
 - To register the two tasks, run the install script of the project `common`. It shows the tasks before it registers them.
 - To remove the tasks, run the uninstall script of the project `common`.
 - Run both scripts by hand, only when you decide.
+
+## 8. Test the server connection
+
+The command-line mode of the voice client tests the connection to the server without Discord and without audio (DESIGN.md, section 11.6).
+
+1. In `projects\voice_code\discord_voice_code`, run `run.bat cli`.
+2. Type a command and push Enter. The tool prints the events of the server.
+
+You can also type a command in the text chat of the voice channel in Discord (DESIGN.md, section 11.5).
