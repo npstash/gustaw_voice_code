@@ -1,6 +1,6 @@
 # Voice Code — design
 
-Status: draft for review. Do not implement items marked **OPEN**. The open items are in [OPEN_DECISIONS.md](OPEN_DECISIONS.md).
+Status: draft for review. There are no open decisions. One item is deferred (section 22).
 
 Sources:
 
@@ -1003,11 +1003,13 @@ Estimates. Measure each on zotac1 in implementation step 2.
 | Language detection in the voice client | The server detects the language of each reply (section 18.6a). |
 | A Claude Code mod for language detection | It gives no advantage over detection in the server. |
 
-## 22. OPEN items
+## 22. Deferred
 
-The open items are in [OPEN_DECISIONS.md](OPEN_DECISIONS.md).
+### 22.1 Access from outside the home network
 
-### 22.1 Notes for O13 (Tailscale)
+Not in the first release. Decide when the phone app starts. The notes below help that decision.
+
+Notes (Tailscale)
 
 Facts from 3 October 2026:
 
