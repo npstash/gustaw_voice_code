@@ -104,3 +104,24 @@
 - 20261004-125800-03 authored Nestor 23941363a689 The server gives the mode to the agent with each voice command; it does not rely on the agent to remember the mode
 - 20261004-125923-00 generated Opus-5.5 23941363a689 A command without a mode is a text command
 - 20261004-125923-01 generated Opus-5.5 23941363a689 For Claude Code, the server puts a configurable voice-mode line before the text of each voice command
+- 20261004-135100-00 authored Nestor 2ae4a7a68781 Voice-mode behaviour of the agent is a shared rule, voice-mode, in the shared container
+- 20261004-135100-01 authored Nestor 2ae4a7a68781 In voice mode, the agent does not speak the list of generated decisions
+- 20261004-135100-02 authored Nestor 2ae4a7a68781 In voice mode, the agent does not repeat a decision after the user confirms it
+- 20261004-135100-03 authored Nestor 2ae4a7a68781 The voice-mode rule applies both to the voice mode of the app and to voice mode given in the prompt
+- 20261004-135100-04 authored Nestor 2ae4a7a68781 The voice client speaks the full reply and never shortens it; the voice-mode rule keeps replies short
+- 20261004-135100-05 authored Nestor 2ae4a7a68781 The maximum utterance length is 90 seconds, a safety limit
+- 20261004-135100-06 authored Nestor 2ae4a7a68781 The utterance timer starts at the first speech after a pause, and each end of an utterance resets the segmenter
+- 20261004-135100-07 authored Nestor 2ae4a7a68781 A command has no time limit
+- 20261004-135100-08 authored Nestor 2ae4a7a68781 If an open command gets no SDK event for one hour (configurable), the server notifies the client, writes an ERROR log line, then exits for a restart
+- 20261004-135100-09 authored Nestor 2ae4a7a68781 A command dropped by the silence restart is not sent again
+- 20261004-135100-10 authored Nestor 2ae4a7a68781 Stop Claude interrupts the running command, then closes the session
+- 20261004-135100-11 authored Nestor 2ae4a7a68781 Status and notice events are live only; the server keeps no event history
+- 20261004-135100-12 authored Nestor 2ae4a7a68781 The server sends the last reply again to a client that connects, if the reply is not older than a configurable window, default 10 minutes
+- 20261004-135100-13 authored Nestor 2ae4a7a68781 The server only reports facts; the client decides which events it speaks
+- 20261004-135100-14 authored Nestor 2ae4a7a68781 The reply is a separate event type, distinct from status and notice events
+- 20261004-135100-15 authored Nestor 2ae4a7a68781 A JSON Schema defines each message between client and server, in both directions
+- 20261004-135953-00 generated Opus-5.5 2ae4a7a68781 A command that ends with an error result, including a usage limit, makes a notice of kind command_failed
+- 20261004-135953-01 generated Opus-5.5 2ae4a7a68781 The server sends the current state at the start of each event-stream connection
+- 20261004-135953-02 generated Opus-5.5 2ae4a7a68781 The server remembers the ID of the last command to detect a duplicate
+- 20261004-135953-03 generated Opus-5.5 2ae4a7a68781 Notice kinds are lifecycle, command_failed and command_dropped
+- 20261004-135953-04 generated Opus-5.5 2ae4a7a68781 The message schemas use JSON Schema draft 2020-12, and SSE events carry no event ID

@@ -38,7 +38,7 @@ Consequences of this reason:
 
 - The Claude server contains nothing specific to Discord.
 - A command sent two times runs only one time (section 11.3).
-- A client that connects again gets the events that it missed (section 11.4).
+- A client that connects again gets the last reply, if the reply is recent (section 11.4).
 - The HTTPS API is the boundary between the parts. Keep it stable.
 
 The two parts can run on the same machine or on different machines. In the first release, both run on zotac1.
@@ -62,14 +62,12 @@ Facts read on `zotac1` on 3 October 2026:
 | CPU | Intel Celeron N4100, 4 cores, 1.1–2.4 GHz. No AVX instructions. |
 | Memory | 4 GB installed, 3.83 GB usable, 1.43 GB free with the Claude desktop app open |
 | Memory slots | 2 × DDR4-2400 SO-DIMM, 8 GB maximum (ZOTAC specification) |
-| OS | Windows 10 Pro, version 21H2, build 19044. Not activated. |
-| Security | Secure Boot off. TPM not usable, so device encryption is not available. |
+| OS | Windows 10 Pro, version 21H2, build 19044 |
 
 Consequences:
 
 - Memory is tight. See section 20.
 - The CPU has no AVX. Prebuilt model libraries can fail on it, and models run slower. See sections 19 and 20.
-- Windows 10 21H2 gets no security updates. The vault key is on this disk (section 16). See OPEN item O8.
 
 # Part A — Voice client (Discord bot)
 
@@ -125,7 +123,9 @@ Two signals are necessary. Usually Discord stops the packets when you stop to sp
 Other rules:
 
 - Trailing non-speech frames do not count toward `segmenter.min_utterance_ms`. A shorter utterance is noise. The bot discards it.
-- At `segmenter.max_utterance_ms` the bot ends the utterance. See OPEN item O6 for the default.
+- At `segmenter.max_utterance_ms` (default 90000) the bot ends the utterance. This is only a safety limit, for example for a microphone that does not stop.
+- The timer of the maximum length starts at the first speech after a pause.
+- Each end of an utterance resets the segmenter: a speech pause, a packet gap, the maximum length, or input that the guard discards. The next speech starts a new utterance with a new timer.
 - The end-of-utterance logic is fixed. It is not a replaceable strategy.
 - Use `webrtcvad-wheels`, not `webrtcvad`. It has the same API and has prebuilt Windows wheels.
 - Test the real packet behaviour on zotac1 in implementation step 2.
@@ -221,9 +221,10 @@ Make or replace the certificate:
 
 - The bot keeps one open Server-Sent Events (SSE) connection to the server.
 - Each event has a type and a JSON body (section 18.7).
-- When the connection breaks, the bot connects again with the ID of the last event that it got. The server sends the events that the bot missed.
+- When the connection breaks, the bot connects again. Status and notices from the time without a connection are lost. They are never sent again.
+- At each new connection, the server first sends its current `state`. If the last reply is not older than `server.reply_replay_s` and was not sent yet, the server then sends it one time (section 18.7).
 - The bot keeps the latest status event in memory. It speaks it on demand and on the timer (section 12.4).
-- The bot speaks each `reply` event and each `notice` event (section 13.4).
+- The bot speaks each `reply` event. It decides which other events it speaks (section 13.4).
 
 # Part B — Spoken output and maintenance (voice client)
 
@@ -260,7 +261,7 @@ The bot records speech only in the Listening state.
 - Error events from the server are status events (kind `error`). All rules of this section apply to them.
 - Each status cue, automatic or on demand, resets the automatic timer. The next automatic cue comes a full interval later.
 - The bot always speaks the final reply. A status cue is short, so the reply waits for it to end.
-- Long replies: see OPEN item O2.
+- The bot speaks the full reply. It never shortens a reply. The voice-mode rule of the working repository keeps spoken replies short.
 
 ### 12.5 Other spoken messages
 
@@ -311,7 +312,11 @@ Each ERROR line of the server also goes to the clients as a `status` event of ki
 
 ### 13.4 Server events that the bot speaks
 
-The server sends `notice` events for facts that you must hear, for example the Claude Code lifecycle: crash, start, stop, restart. Examples: "New Claude session. Earlier context is lost.", "That command timed out", "Claude login expired", "Claude is stopped". The bot speaks each notice and logs it.
+The server sends `notice` events for facts about the Claude session, for example the Claude Code lifecycle: crash, start, stop, restart, and commands that failed. Examples: "New Claude session. Earlier context is lost.", "Claude login expired", "Claude is stopped", "You've hit your session limit · resets 3:45pm".
+
+- The server only reports facts. The voice client decides which events it speaks. A later version can make this configurable.
+- The first voice client speaks each `notice` and logs it.
+- A `reply` is a separate event type. The client never has to read the text to know if an event is a reply.
 
 ## 14. Command channel
 
@@ -329,7 +334,7 @@ The server sends `notice` events for facts that you must hear, for example the C
 | --- | --- | --- |
 | 1 | Status | Shows the status of the bot and of the server now. See 14.3. |
 | 2 | Start Claude | The server opens the Claude session (resume). |
-| 3 | Stop Claude | The server closes the Claude session. |
+| 3 | Stop Claude | If a command runs, the server interrupts it with the SDK `interrupt()`. Then it closes the Claude session. |
 | 4 | Restart Claude | Stop Claude, then Start Claude. |
 | 5 | Restart bot | Full restart of the bot. Its launcher gets the latest `main` first (section 17). |
 | 6 | Restart server | Full restart of the server. Its launcher gets the latest `main` first. |
@@ -400,7 +405,7 @@ segmenter:
   packet_gap_ms: 2000
   silence_timeout_ms: 2000
   min_utterance_ms: 1000
-  max_utterance_ms: 8000       # OPEN item O6
+  max_utterance_ms: 90000      # safety limit
 
 guard:
   enabled: false
@@ -496,7 +501,7 @@ The downloader is a component of the voice client (`downloader`). The server nee
 - Each part sets `credentials.vault_home` in its own configuration. The two locations can differ. Each part opens its vault at start, before it needs a secret.
 - There is no environment-variable fallback. Tests use an in-memory fake provider.
 - The decrypted key `master.key` is on the disk of each machine that runs a part. Only the account that runs the part can read it.
-- Risk: a person with the disk gets all secrets. Mitigation: disk encryption. See OPEN item O8.
+- Risk: a person with the disk gets all secrets.
 
 Vault entries:
 
@@ -616,8 +621,8 @@ All endpoints need basic authentication.
 | Method and path | Effect |
 | --- | --- |
 | `POST /commands` | Body: `{"id": "<uuid>", "text": "...", "mode": "voice"}`. `mode` is `voice` or `text`; without it, `text`. Starts a command. A known ID returns the earlier answer and runs nothing. In a state other than `idle`: `409`. |
-| `GET /events` | SSE stream. The header `Last-Event-ID` replays the missed events. |
-| `GET /status` | Server uptime, git commit, session state and ID, current command. |
+| `GET /events` | SSE stream. Only live events, and at the start of each connection the current state and the last recent reply (11.4). |
+| `GET /status` | Server uptime, git commit, session state and ID, current command, current reply language. |
 | `POST /session/start` | Opens the Claude session (resume). |
 | `POST /session/stop` | Closes the Claude session. |
 | `POST /session/restart` | Stop, then start. |
@@ -628,28 +633,209 @@ All endpoints need basic authentication.
 
 All operations except `GET /events` are stateless REST requests. The Claude session and its event stream are the only state of the server.
 
-Events in the stream:
-
-Each event has a type and a JSON body:
+Events in the stream. Each event has a type and a JSON body. Section 18.7a gives the schema of each message.
 
 | Event | Body |
 | --- | --- |
 | `state` | `{"state": "idle"}`: `idle`, `working` or `stopped`. |
 | `status` | `{"kind": "activity", "text": "..."}`. The kind is `activity` or `error`. |
 | `reply` | `{"command_id": "...", "message": "...", "language": "pl"}`. |
-| `notice` | `{"text": "..."}`: a short text that the client must speak. |
+| `notice` | `{"kind": "command_failed", "command_id": "...", "text": "..."}`. The kind is `lifecycle`, `command_failed` or `command_dropped`. |
 
-- Each event has a number. The server keeps the latest `server.event_buffer` events (default 500) for replay.
-- The `reply` of each command also stays available after the buffer moves on: `GET /commands/<id>` returns it.
+- The server keeps no history of events. It keeps only the last `reply`, the time when it was ready, and a flag that tells if it was sent.
+- `server.reply_replay_s` (default 600) sets how long the last reply stays available for a client that connects again.
+- The server remembers the ID of the last command. A command sent again with that ID runs nothing and gets the earlier answer.
+
+### 18.7a Message schemas
+
+The schemas below define each message between a client and the server (JSON Schema, draft 2020-12). They are the contract of the API. A message that does not agree with its schema is an error.
+
+How the messages are carried:
+
+| Message | Direction | Carrier |
+| --- | --- | --- |
+| `CommandRequest` | client → server | Body of `POST /commands` |
+| `CommandAccepted` | server → client | Answer to `POST /commands` (`202`) |
+| `ConfigSetRequest` | client → server | Body of `PUT /config/<key>` |
+| `ConfigValue` | server → client | Answer to `GET /config/<key>` |
+| `ConfigValues` | server → client | Answer to `GET /config` |
+| `ConfigSetResult` | server → client | Answer to `PUT /config/<key>` |
+| `ServerStatus` | server → client | Answer to `GET /status` |
+| `SessionResult` | server → client | Answer to `POST /session/start`, `/stop`, `/restart` |
+| `RestartResult` | server → client | Answer to `POST /server/restart` |
+| `ErrorResponse` | server → client | Answer with status `400`, `401`, `404` or `409` |
+| `StateEvent`, `StatusEvent`, `ReplyEvent`, `NoticeEvent` | server → client | SSE `GET /events`: the SSE field `event` holds the type (`state`, `status`, `reply`, `notice`), the field `data` holds the JSON body. SSE events have no `id`. |
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "voice_code/messages",
+  "$defs": {
+    "SessionState": { "enum": ["idle", "working", "stopped"] },
+    "Language": { "type": "string", "pattern": "^[a-z]{2}$", "description": "ISO 639-1 code, for example en or pl" },
+
+    "CommandRequest": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "format": "uuid", "description": "Made by the client. A repeated ID runs nothing." },
+        "text": { "type": "string", "minLength": 1 },
+        "mode": { "enum": ["voice", "text"], "default": "text" }
+      },
+      "required": ["id", "text"],
+      "additionalProperties": false
+    },
+    "CommandAccepted": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "status": { "enum": ["accepted", "duplicate"] }
+      },
+      "required": ["id", "status"],
+      "additionalProperties": false
+    },
+
+    "ConfigSetRequest": {
+      "type": "object",
+      "properties": { "value": {} },
+      "required": ["value"],
+      "additionalProperties": false
+    },
+    "ConfigValue": {
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "description": "Dotted path, for example claude.permission_mode" },
+        "value": {}
+      },
+      "required": ["key", "value"],
+      "additionalProperties": false
+    },
+    "ConfigValues": {
+      "type": "object",
+      "properties": {
+        "values": { "type": "array", "items": { "$ref": "#/$defs/ConfigValue" } }
+      },
+      "required": ["values"],
+      "additionalProperties": false
+    },
+    "ConfigSetResult": {
+      "type": "object",
+      "properties": {
+        "key": { "type": "string" },
+        "value": {},
+        "applied": { "enum": ["now", "at_restart"] }
+      },
+      "required": ["key", "value", "applied"],
+      "additionalProperties": false
+    },
+
+    "ServerStatus": {
+      "type": "object",
+      "properties": {
+        "uptime_s": { "type": "integer", "minimum": 0 },
+        "git_commit": { "type": "string" },
+        "session_state": { "$ref": "#/$defs/SessionState" },
+        "session_id": { "type": ["string", "null"] },
+        "current_command": { "type": ["string", "null"], "format": "uuid" },
+        "language": { "$ref": "#/$defs/Language" }
+      },
+      "required": ["uptime_s", "git_commit", "session_state", "session_id", "current_command", "language"],
+      "additionalProperties": false
+    },
+    "SessionResult": {
+      "type": "object",
+      "properties": { "session_state": { "$ref": "#/$defs/SessionState" } },
+      "required": ["session_state"],
+      "additionalProperties": false
+    },
+    "RestartResult": {
+      "type": "object",
+      "properties": { "status": { "const": "restarting" } },
+      "required": ["status"],
+      "additionalProperties": false
+    },
+    "ErrorResponse": {
+      "type": "object",
+      "properties": {
+        "error": { "enum": ["bad_request", "unauthorized", "not_found", "busy"] },
+        "message": { "type": "string" }
+      },
+      "required": ["error", "message"],
+      "additionalProperties": false
+    },
+
+    "StateEvent": {
+      "type": "object",
+      "properties": { "state": { "$ref": "#/$defs/SessionState" } },
+      "required": ["state"],
+      "additionalProperties": false
+    },
+    "StatusEvent": {
+      "type": "object",
+      "properties": {
+        "kind": { "enum": ["activity", "error"] },
+        "text": { "type": "string" }
+      },
+      "required": ["kind", "text"],
+      "additionalProperties": false
+    },
+    "ReplyEvent": {
+      "type": "object",
+      "properties": {
+        "command_id": { "type": "string", "format": "uuid" },
+        "message": { "type": "string" },
+        "language": { "$ref": "#/$defs/Language" }
+      },
+      "required": ["command_id", "message", "language"],
+      "additionalProperties": false
+    },
+    "NoticeEvent": {
+      "type": "object",
+      "properties": {
+        "kind": { "enum": ["lifecycle", "command_failed", "command_dropped"] },
+        "command_id": { "type": ["string", "null"], "format": "uuid" },
+        "text": { "type": "string" }
+      },
+      "required": ["kind", "command_id", "text"],
+      "additionalProperties": false
+    }
+  }
+}
+```
+
+Notice kinds:
+
+| Kind | Meaning |
+| --- | --- |
+| `lifecycle` | The Claude session started, was resumed, is new, stopped, crashed, or was interrupted. |
+| `command_failed` | A command ended with an error result (section 18.8a). `text` holds the error text of Claude Code. |
+| `command_dropped` | The silence check restarts the server. The open command is dropped (section 18.8). |
 
 ### 18.8 Server watchdog
 
 | Item | Failure | Action |
 | --- | --- | --- |
 | Claude session | Process ends | Resume after 1, 5, then 30 seconds. After 3 failures in 10 minutes: stop the retries, log ERROR, send a `notice`. |
-| Claude command | No result after `claude.command_timeout_s` | Interrupt (`interrupt()`). After `claude.interrupt_grace_s`: end the process tree and resume. Send the `notice` "That command timed out". |
+| Claude command | A command is open (sent, and no result yet), and no SDK event comes for `claude.silence_restart_s` (default 3600) | 1. Send a `notice`, kind `command_dropped`, to the client. 2. Write an ERROR line to the log. 3. End the server with exit code 3. The launcher starts it again, and the server resumes the saved session. The dropped command is not sent again. |
 
-Windows has no SIGINT or SIGTERM. Use the SDK interrupt, then end the process tree.
+There is no time limit for a command. A long command that sends events (tool use, text, retries) runs until it ends. When a result comes, the command is closed and the silence check stops until the next command.
+
+### 18.8a How a command ends
+
+Facts from the Claude Code and Agent SDK documentation, 4 October 2026:
+
+| Condition | How the server sees it | Server action |
+| --- | --- | --- |
+| Normal end | `ResultMessage`, subtype `success` | `reply` event |
+| Usage limit (session, weekly, model) or spend limit | The run ends with an error result, for example "You've hit your session limit · resets 3:45pm". No wait, no retry. | `notice`, kind `command_failed`, with the text |
+| Authentication failure, low credit, context too long, failed compaction | Error result | `notice`, kind `command_failed` |
+| API errors (5xx, 529, timeouts) | Retries with back-off, up to 10. Each retry sends a `system` event `api_retry`. Then an error result. | Status while retrying; then `notice`, kind `command_failed` |
+| Connection lost during a response | Up to 3 automatic continuations, then an incomplete result | `reply` or `notice`, kind `command_failed` |
+| Interrupt (Stop Claude) | Result with `terminal_reason` `aborted_streaming` or `aborted_tools` | `notice`, kind `lifecycle` |
+| Claude Code process ends | `ProcessError` or `ResultError`, the message stream ends | Watchdog: resume the session |
+| Long tool run | No events while the tool runs. Bash stops a command after at most 10 minutes. Subagents have a stall limit of 10 minutes. | Nothing. Below the silence limit. |
+| `AskUserQuestion` | `can_use_tool` gets the questions. It must return answers. | See OPEN item O21. |
+
+Only a real hang remains silent for `claude.silence_restart_s`.
 
 ### 18.9 Bot watchdog
 
@@ -669,15 +855,14 @@ listen:
   cert_file: ../common/tls/server.crt
 
 server:
-  event_buffer: 500
+  reply_replay_s: 600
 
 claude:
   repo_path: "C:/Users/Ignacy/repos/target-repository"
   git_credentials: {entry: "GitHub npstash/all 01", key: token}   # an example
   permission_mode: auto
   voice_mode_prefix: "[Voice mode] This command was spoken. The reply will be spoken."
-  command_timeout_s: 180       # OPEN item O7
-  interrupt_grace_s: 15
+  silence_restart_s: 3600
 
 language:
   supported: [en, pl]

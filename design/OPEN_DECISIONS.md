@@ -7,47 +7,16 @@ How to use this file:
 - Each item has an ID, the options and their consequences, and a recommendation.
 - An item is decided only when the owner gives the answer. A recommendation is not a decision.
 - When an item is decided, write the decision into DESIGN.md. Then remove the item from this file.
-- DESIGN.md refers to an open item by its ID, for example "OPEN item O6".
-
-## Operation
-
-
-
-
-
-### O17. The bot restarts while Claude works
-
-After a restart, the bot does not know the last event that it got. It does not speak the reply of the command that was open.
-
-- a) The bot saves the last event ID and the open command ID in `.local_assets/state/`. After a restart it gets the missed events and the reply.
-- b) Accept the loss of that reply. The reply is still in the logs.
-
-Recommendation: a.
-
-### O18. Claude usage limit
-
-Claude can stop because the usage limit of the subscription is reached.
-
-- a) The server sends a `notice` event, for example "Claude usage limit reached, try again at 14:00". The bot speaks it.
-- b) Treat it as a usual failure.
-
-Recommendation: a.
+- DESIGN.md refers to an open item by its ID, for example "OPEN item O21".
 
 ## Conversation
 
+### O21. Clarifying questions of Claude (`AskUserQuestion`)
 
-### O2. Long replies
+Claude can ask clarifying questions with the tool `AskUserQuestion`. The SDK gives the questions to `can_use_tool`, and the callback must return the answers. The server answers each prompt with "allow" and has no answers. The result of that is not documented.
 
-- a) Speak the full reply.
-- b) Speak only the first part.
-
-Recommendation: a. A voice command that stops the reply can come later.
-
-
-### O16. "Stop Claude" while a command runs
-
-- a) Interrupt the command, then close the session.
-- b) Refuse the command while Claude works.
+- a) Remove the tool for the session (`disallowed_tools`). Claude then asks its questions in the reply text. The client speaks them, and you answer with the next command. No protocol change.
+- b) Send the questions to the client as a new event, and add a request for the answers. The client speaks the questions and sends your spoken answer back. This adds messages, and the command stays open while it waits.
 
 Recommendation: a.
 
@@ -67,28 +36,6 @@ The server detects the language of each reply (DESIGN.md, section 18.6a). It nee
 - a) `lingua-language-detector`. It has a Windows wheel and no dependencies. It can know only English and Polish, and it gives a confidence value. It is good on short text.
 - b) `fast-langdetect` (fastText). It is fast. It downloads a model file at first use.
 - c) `py3langid`. Pure Python with numpy. It is less accurate on short text.
-
-Recommendation: a.
-
-## Defaults
-
-### O6. Maximum length of an utterance
-
-`segmenter.max_utterance_ms` ends a long utterance. 8 seconds can cut a long command.
-
-- a) 30000 ms.
-- b) 8000 ms (the original design).
-- c) Another value.
-
-Recommendation: a.
-
-### O7. Command timeout
-
-`claude.command_timeout_s` stops a command that takes too long. 180 seconds can stop a long task.
-
-- a) 900 s. Status cues tell you that Claude works.
-- b) 180 s (the original design).
-- c) Another value.
 
 Recommendation: a.
 
@@ -117,14 +64,6 @@ Recommendation: a.
 
 Recommendation: a.
 
-## Outside the code
-
-### O8. Security of zotac1
-
-Windows 10 21H2 gets no security updates. Device encryption is not available. The vault key and the TLS key are on this disk.
-
-This is your decision. Recommendation: upgrade Windows, and turn on BitLocker with a startup password.
-
 ## Deferred
 
 ### O13. Access from outside the home network
@@ -133,7 +72,7 @@ Not in the first release. Decide when the phone app starts. See DESIGN.md, secti
 
 ## Decided on 4 October 2026
 
-These items are in DESIGN.md and ADL.md now: O1 (Task Scheduler and scripts; both parts start at boot), O3 (log level applies at once), O4 (git credential helper), O5 (SDK pinned to 0.2.159), O15 (English and Polish), O19 (mode of each command).
+These items are in DESIGN.md and ADL.md now: O1 (Task Scheduler and scripts; both parts start at boot), O3 (log level applies at once), O4 (git credential helper), O5 (SDK pinned to 0.2.159), O15 (English and Polish), O19 (mode of each command), O2 (the client speaks full replies), O6 (maximum utterance 90 s), O7 (no command time limit; silence check), O16 (Stop Claude interrupts), O17 (only the last recent reply is sent again), O18 (failed commands are notices).
 
 ## Closed on 4 October 2026
 
