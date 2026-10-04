@@ -11,32 +11,8 @@ How to use this file:
 
 ## Operation
 
-### O1. Start at boot
 
-Both launchers (Claude server and voice client) must start at boot, without a login.
 
-- a) A Task Scheduler task for each launcher. It is part of Windows. The launcher loops restart the parts after a crash.
-- b) A Windows service for each launcher, with WinSW. This is an extra program. It needs the Windows password of the account.
-
-Recommendation: a.
-
-### O3. When a new log level takes effect
-
-The log level menu writes the new level to the bot configuration.
-
-- a) The level applies at once and is saved to the file.
-- b) The level applies only after Restart bot, as for the other settings.
-
-Recommendation: a.
-
-### O4. Push credentials for the working repository
-
-Claude works on a repository that `claude.repo_path` sets. To push, git needs credentials.
-
-- a) A git credential helper in that repository. It reads the token from the vault.
-- b) Another method that you choose.
-
-Recommendation: a.
 
 ### O5. Claude Agent SDK version on Windows
 
@@ -67,6 +43,15 @@ Recommendation: a.
 
 ## Conversation
 
+### O19. How Claude knows that a command is spoken
+
+The rules of the working repository can have rules for voice mode. Claude Code does not know if a command came by voice. The same session can also get typed commands from a PC.
+
+- a) One fixed mode for the session. The working repository states that all commands come by voice. This is wrong for typed commands from a PC.
+- b) Each command carries its mode (`voice` or `text`). The client that sends the command sets it. The server gives it to Claude with the command.
+
+No recommendation yet. The owner reviews this item later.
+
 ### O2. Long replies
 
 - a) Speak the full reply.
@@ -74,15 +59,6 @@ Recommendation: a.
 
 Recommendation: a. A voice command that stops the reply can come later.
 
-### O15. Spoken language
-
-The design uses English models: Whisper `tiny.en`, an English Piper voice and an English repair prompt.
-
-- a) English only. This is the fastest option. The design stays as it is.
-- b) Polish only. Use the multilingual Whisper `tiny`, a Polish Piper voice and a Polish repair prompt.
-- c) English and Polish, with language detection. This is slower on the N4100. The repair model is weaker in Polish.
-
-Recommendation: a if you speak English to Claude, else b.
 
 ### O16. "Stop Claude" while a command runs
 
@@ -97,6 +73,16 @@ The repair model runs in the voice client. The client does not know the git bran
 
 - a) Give it the last instruction and the last reply.
 - b) Give it no context.
+
+Recommendation: a.
+
+### O20. Language detector of the server
+
+The server detects the language of each reply (DESIGN.md, section 18.6a). It needs a library that pip installs on Windows.
+
+- a) `lingua-language-detector`. It has a Windows wheel and no dependencies. It can know only English and Polish, and it gives a confidence value. It is good on short text.
+- b) `fast-langdetect` (fastText). It is fast. It downloads a model file at first use.
+- c) `py3langid`. Pure Python with numpy. It is less accurate on short text.
 
 Recommendation: a.
 
@@ -160,6 +146,10 @@ This is your decision. Recommendation: upgrade Windows, and turn on BitLocker wi
 ### O13. Access from outside the home network
 
 Not in the first release. Decide when the phone app starts. See DESIGN.md, section 22.1.
+
+## Decided on 4 October 2026
+
+These items are in DESIGN.md and ADL.md now: O1 (Task Scheduler and scripts), O3 (log level applies at once), O4 (git credential helper), O15 (English and Polish).
 
 ## Closed on 4 October 2026
 

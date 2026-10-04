@@ -161,6 +161,22 @@ Repair is optional: `repair.enabled`. To change it, edit the configuration and r
 - When repair is off, the bot sends the raw text (after the guard) to the Claude server. The repair model is not loaded.
 - Empty repair output: the bot speaks "I did not get a command" and listens again.
 
+## 10a. Languages
+
+- The system supports English and Polish.
+- The voice client does not detect the language and does not interpret language commands. Claude changes the language of its replies by itself.
+- `language.mode` selects the models:
+  - `single`: the models of one language are in memory at a time. English: Whisper `tiny.en` and an English Piper voice. Polish: the multilingual Whisper `tiny` with the language set to Polish, and a Polish Piper voice. Whisper has no Polish-only model.
+  - `multilingual`: the multilingual Whisper `tiny` with automatic language detection, and a Piper voice for each language.
+- Each `reply` event carries the language of the reply (section 18.7).
+- If the loaded models do not cover that language, the client unloads them and loads the correct models. Then it speaks the reply.
+- The client does not listen during the reload. The next utterance uses the new language.
+- In `multilingual` mode, a change of language needs no reload.
+- In `single` mode, to change the language, ask Claude in the current language. Claude then replies in the new language.
+- At start, the client loads the models of `language.default`.
+- The repair prompt is in the active language.
+- A change of `language.mode` needs no change in the server or in the API.
+
 ## 11. Connection to the Claude server
 
 ### 11.1 Transport
@@ -202,6 +218,7 @@ Make or replace the certificate:
 ### 11.4 Event stream
 
 - The bot keeps one open Server-Sent Events (SSE) connection to the server.
+- Each event has a type and a JSON body (section 18.7).
 - When the connection breaks, the bot connects again with the ID of the last event that it got. The server sends the events that the bot missed.
 - The bot keeps the latest status event in memory. It speaks it on demand and on the timer (section 12.4).
 - The bot speaks each `reply` event and each `notice` event (section 13.4).
@@ -238,6 +255,7 @@ The bot records speech only in the Listening state.
 - The bot speaks the status at that moment. There is no queue. Older statuses are not spoken.
 - If you speak while Claude works, the bot speaks the latest status at once. It does not play sound 1.
 - This on-demand cue comes at most once in `feedback.status_cooldown_s` seconds (default 10).
+- Error events from the server are status events (kind `error`). All rules of this section apply to them.
 - Each status cue, automatic or on demand, resets the automatic timer. The next automatic cue comes a full interval later.
 - The bot always speaks the final reply. A status cue is short, so the reply waits for it to end.
 - Long replies: see OPEN item O2.
@@ -268,7 +286,7 @@ Components:
 | `segmenter` | Start and end of utterances, discarded noise. |
 | `transcription` | Raw text (INFO). Inputs that the guard discarded (INFO). |
 | `repair` | Text before and after a change (INFO). |
-| `server_client` | Commands sent, replies and notices received (INFO), connection state. |
+| `server_client` | Commands sent, replies, status and notices received (INFO), server errors (ERROR), connection state. |
 | `feedback` | Spoken messages, status cues. |
 | `downloader` | Download progress and checks. |
 
@@ -279,7 +297,9 @@ Components:
 
 ### 13.3 Claude server log
 
-Destination: a local log file only, in `.local_assets/logs/` of the server. The server never writes to Discord.
+Destination: a local log file, in `.local_assets/logs/` of the server. The server never writes to Discord.
+
+Each ERROR line of the server also goes to the clients as a `status` event of kind `error`. The `server_client` component of the voice client logs it in the voice client log.
 
 | Component | Examples of log lines |
 | --- | --- |
@@ -289,7 +309,7 @@ Destination: a local log file only, in `.local_assets/logs/` of the server. The 
 
 ### 13.4 Server events that the bot speaks
 
-The server sends `notice` events for facts that you must hear. Examples: "New Claude session. Earlier context is lost.", "That command timed out", "Claude login expired", "Claude is stopped". The bot speaks each notice and logs it.
+The server sends `notice` events for facts that you must hear, for example the Claude Code lifecycle: crash, start, stop, restart. Examples: "New Claude session. Earlier context is lost.", "That command timed out", "Claude login expired", "Claude is stopped". The bot speaks each notice and logs it.
 
 ## 14. Command channel
 
@@ -313,6 +333,7 @@ The server sends `notice` events for facts that you must hear. Examples: "New Cl
 | 6 | Restart server | Full restart of the server. Its launcher gets the latest `main` first. |
 | 7 | Log levels | Opens the log level menu of the bot (14.4). |
 | 8 | Edit configuration | Opens the configuration menu of the bot (14.5). |
+| 9 | Server configuration | Opens the configuration menu of the server (14.6). |
 
 ### 14.3 Status
 
@@ -325,9 +346,8 @@ The Status command shows:
 
 - The menu shows each bot component with a number, and one entry for all components.
 - Send `<number> <level>`, for example `1 debug`.
-- The bot writes the new level to its configuration file.
-- When the change takes effect: see OPEN item O3.
-- Edit the log levels of the server by hand in the server configuration.
+- The new level applies at once. The bot also writes it to its configuration file.
+- The log levels of the server are in the server configuration (14.6).
 
 ### 14.5 Configuration menu
 
@@ -338,7 +358,15 @@ The Status command shows:
 - The change takes effect after Restart bot.
 - `0` goes back to the main menu.
 - The configuration holds no secrets, so the menu shows no secrets.
-- The server configuration is not in this menu. Edit it by hand.
+- The server configuration is in its own menu (14.6).
+
+### 14.6 Server configuration menu
+
+- The bot gets the server parameters from `GET /config` and shows each with a number and its current value.
+- Send `<number> <new value>`. The bot sends `PUT /config/<key>`.
+- The server applies the value at once and saves it to its configuration file.
+- A value that needs a restart (for example the port or TLS) gets the answer "applies at restart".
+- The bot never writes the server configuration file.
 
 ## 15. Bot configuration and model downloader
 
@@ -376,10 +404,16 @@ guard:
   enabled: false
   phrase: "do it"
 
+language:
+  mode: single                 # single or multilingual
+  default: en                  # en or pl
+
 transcription:
-  model: whisper_tiny_en       # a name in "models"
+  models:                      # names in "models"
+    en: whisper_tiny_en
+    pl: whisper_tiny
+    multilingual: whisper_tiny
   threads: 4
-  language: en
 
 repair:
   enabled: true
@@ -388,7 +422,9 @@ repair:
   temperature: 0.1
 
 feedback:
-  voice: piper_amy
+  voices:
+    en: piper_amy
+    pl: piper_gosia
   narration_interval_s: 15
   status_cooldown_s: 10
 
@@ -411,6 +447,9 @@ models:
   whisper_tiny_en:
     files:
       - url: https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin
+  whisper_tiny:
+    files:
+      - url: https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin
   qwen25_1_5b:
     files:
       - url: https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf
@@ -418,6 +457,10 @@ models:
     files:
       - url: https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx
       - url: https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx.json
+  piper_gosia:
+    files:
+      - url: https://huggingface.co/rhasspy/piper-voices/resolve/main/pl/pl_PL/gosia/medium/pl_PL-gosia-medium.onnx
+      - url: https://huggingface.co/rhasspy/piper-voices/resolve/main/pl/pl_PL/gosia/medium/pl_PL-gosia-medium.onnx.json
 
 credentials:
   vault_home: ../../../vault-home
@@ -435,7 +478,7 @@ The downloader is a component of the voice client (`downloader`). The server nee
 
 - Each model has one or more files. Each file has a URL. An optional `sha256` checks the file.
 - The downloader saves files in `.local_assets/models/` of the voice client. This folder is ignored by git, so model files are never committed.
-- At start, the downloader checks each model that the configuration uses.
+- At start, the downloader checks each model that the configuration uses. In `single` mode it gets the models of both languages, so a change of language needs no download.
 - A complete file is not downloaded again. The log shows that the file is present.
 - A missing or incomplete file is downloaded. The download goes to a `.part` file. When it is complete, the downloader renames it.
 - The log shows the progress of each download.
@@ -462,7 +505,7 @@ Vault entries:
 | `Claude Code voice_code 01` | `token` (from `claude setup-token`) | Claude server |
 | `Voice Code server TLS 01` | `private_key` (PEM text) | Claude server |
 
-Push credentials for the working repository: see OPEN item O4.
+| Entry that `claude.git_credentials` names | `token` (GitHub) | Claude server |
 
 ## 17. Process control (both parts)
 
@@ -490,7 +533,11 @@ Each part has `run.bat` (zotac1) and `run.sh` (CI and Linux). Each launcher does
 
 ### 17.3 Start at boot
 
-Both launchers must start at boot, without a login. See OPEN item O1.
+- Windows Task Scheduler starts the launchers: the Claude server at boot, the voice client at login.
+- The launchers do not register tasks.
+- One script installs the two tasks. Another script removes them. You run them by hand, when you decide.
+- The install script shows the tasks before it registers them.
+- The scripts are in the project `common`.
 
 ## 18. Claude server
 
@@ -515,6 +562,9 @@ Both launchers must start at boot, without a login. See OPEN item O1.
 - Claude does not work in the clone of the server or of the bot.
 - Claude can change the code of the system in a different clone and push it to `main`. A part gets the change at its next restart.
 - Claude loads the rules (CLAUDE.md and others) of the working repository. Do not use bare mode.
+- To push, git uses a credential helper in the working repository. The helper reads a GitHub token from the vault.
+- `claude.git_credentials` names the vault entry. The helper logs the entry name, never the value.
+- The system does not check that a token is valid.
 
 ### 18.4 Permissions
 
@@ -536,6 +586,15 @@ Both launchers must start at boot, without a login. See OPEN item O1.
 - If a tool runs, the status names the tool action. Else it is a short cut of the current thinking text.
 - The server sends a `status` event each time the status text changes.
 
+### 18.6a Language of replies
+
+- When a reply is complete, the server detects the language of the reply text. The detector knows only the languages in `language.supported`.
+- If the confidence is equal to or more than `language.threshold` (default 0.70), the server uses the detected language.
+- Else the server keeps the current language.
+- The current language is session state. At session start it is `language.default`.
+- Claude gets no instruction to tag its language.
+- The detector library: see OPEN item O20.
+
 ### 18.7 HTTPS API
 
 All endpoints need basic authentication.
@@ -549,15 +608,22 @@ All endpoints need basic authentication.
 | `POST /session/stop` | Closes the Claude session. |
 | `POST /session/restart` | Stop, then start. |
 | `POST /server/restart` | The server ends with exit code 3. |
+| `GET /config` | All server configuration values. Secrets are not in the configuration. |
+| `GET /config/<key>` | One value. |
+| `PUT /config/<key>` | Body: `{"value": ...}`. Applies the value at once and saves it to the configuration file. A value that needs a restart: the answer says "applies at restart". |
+
+All operations except `GET /events` are stateless REST requests. The Claude session and its event stream are the only state of the server.
 
 Events in the stream:
 
-| Event | Data |
+Each event has a type and a JSON body:
+
+| Event | Body |
 | --- | --- |
-| `state` | `idle`, `working` or `stopped`. |
-| `status` | The current activity text. |
-| `reply` | The command ID and the final text of Claude. |
-| `notice` | A short text that the client must speak. |
+| `state` | `{"state": "idle"}`: `idle`, `working` or `stopped`. |
+| `status` | `{"kind": "activity", "text": "..."}`. The kind is `activity` or `error`. |
+| `reply` | `{"command_id": "...", "message": "...", "language": "pl"}`. |
+| `notice` | `{"text": "..."}`: a short text that the client must speak. |
 
 - Each event has a number. The server keeps the latest `server.event_buffer` events (default 500) for replay.
 - The `reply` of each command also stays available after the buffer moves on: `GET /commands/<id>` returns it.
@@ -580,7 +646,7 @@ Windows has no SIGINT or SIGTERM. Use the SDK interrupt, then end the process tr
 
 ### 18.10 Server configuration
 
-One file, `config/config.yaml` in the Claude server. Edit it by hand. Example:
+One file, `config/config.yaml` in the Claude server. Edit it by hand, or use the server configuration menu (14.6). Changes by hand take effect after Restart server. Example:
 
 ```yaml
 listen:
@@ -593,9 +659,15 @@ server:
 
 claude:
   repo_path: "C:/Users/Ignacy/repos/target-repository"
+  git_credentials: {entry: "GitHub npstash/all 01", key: token}   # an example
   permission_mode: auto
   command_timeout_s: 180       # OPEN item O7
   interrupt_grace_s: 15
+
+language:
+  supported: [en, pl]
+  default: en
+  threshold: 0.70
 
 watchdog:
   heartbeat_s: 60
@@ -633,6 +705,7 @@ Install everything with pip. The only external program is Claude Code, and the S
 | `llama-cpp-python` | Client | Repair | Not on PyPI. A CPU wheel index has one. It can fail on a CPU without AVX. |
 | `piper-tts` | Client | Speech | Yes (with `onnxruntime`) |
 | `aiohttp` | Both | HTTPS client and server, SSE | Yes |
+| Language detector | Server | Language of replies | See O20. `lingua-language-detector` has a Windows wheel. |
 | `claude-agent-sdk` | Server | Claude Code | Versions 0.2.154–0.2.159 only. See O5. |
 | `ruamel.yaml` | Both | Configuration | Yes |
 | `cryptography` | Both | Vault (`credstore`) | Yes |
@@ -678,6 +751,8 @@ Estimates. Measure each on zotac1 in implementation step 2.
 | Replaceable end-of-utterance strategy | One fixed method (section 7). |
 | Claude session inside the bot | The Claude server owns it (section 2). |
 | systemd, Linux paths | The target is Windows. |
+| Language detection in the voice client | The server detects the language of each reply (section 18.6a). |
+| A Claude Code mod for language detection | It gives no advantage over detection in the server. |
 
 ## 22. OPEN items
 
@@ -711,4 +786,4 @@ Facts from 3 October 2026:
 9. Voice client: segmenter (packet gap and speech pause).
 10. Voice client: speech output, sounds and status cues.
 11. Voice client: command channel and menus.
-12. Bring-up on zotac1, including start at boot (O1). Show the exact commands before you change Windows settings.
+12. Bring-up on zotac1, including the scripts for the scheduled tasks (section 17.3). Show the exact commands before you change Windows settings.

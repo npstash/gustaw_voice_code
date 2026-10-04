@@ -128,4 +128,8 @@ These change Windows settings. Run them in an administrator Command Prompt, afte
 
 ## 7. Start at boot
 
-Both parts must start at boot. Not decided. See DESIGN.md, OPEN item O1.
+Task Scheduler starts the Claude server at boot and the voice client at login (DESIGN.md, section 17.3).
+
+- To register the two tasks, run the install script of the project `common`. It shows the tasks before it registers them.
+- To remove the tasks, run the uninstall script of the project `common`.
+- Run both scripts by hand, only when you decide.

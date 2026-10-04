@@ -72,3 +72,27 @@
 - 20261003-213600-00 generated Opus-5.5 6b5539282b88 The server writes the TLS key to a file that only its account can read, loads it and deletes the file
 - 20261003-214300-00 authored Nestor d0cfe7bc74a7 The client trusts only the committed certificate and does not check the host name
 - 20261003-214600-00 authored Nestor 4ec0e3404521 The server listens on all network interfaces
+- 20261004-105300-00 authored Nestor 82254bc90085 Support English and Polish
+- 20261004-105300-01 authored Nestor 82254bc90085 The voice client does not detect or interpret the language; Claude changes the language of its replies by itself
+- 20261004-105300-02 authored Nestor 82254bc90085 Each server event has a type and a JSON body
+- 20261004-105300-03 authored Nestor 82254bc90085 A reply event carries the message and its language
+- 20261004-105300-04 authored Nestor 82254bc90085 The server detects the language of each reply text; Claude gets no instruction to tag the language
+- 20261004-105300-05 authored Nestor 82254bc90085 Below a confidence threshold the server keeps the current language; a configured default applies at session start
+- 20261004-105300-06 authored Nestor 82254bc90085 A configuration option selects one-language models or multilingual models; with one-language models one language is in memory at a time
+- 20261004-105300-07 authored Nestor 82254bc90085 The voice client loads other models only when the loaded models do not cover the language of a reply, before it speaks the reply
+- 20261004-105300-08 authored Nestor 82254bc90085 The multilingual mode needs no change in the server or in the API
+- 20261004-105300-09 authored Nestor 82254bc90085 Task Scheduler starts the server at boot and the voice client at login
+- 20261004-105300-10 authored Nestor 82254bc90085 Separate scripts, run by hand, install and remove the scheduled tasks
+- 20261004-105300-11 authored Nestor 82254bc90085 The server gives a stateless REST API for its lifecycle and for reading and setting its configuration
+- 20261004-105300-12 authored Nestor 82254bc90085 The voice client is the front end of the server API; it never writes the server configuration file
+- 20261004-105300-13 authored Nestor 82254bc90085 A server configuration value set through the API applies at once and is saved; a value that needs a restart is reported as applied at restart
+- 20261004-105300-14 authored Nestor 82254bc90085 The Claude session and its event stream are the only state of the server
+- 20261004-105300-15 authored Nestor 82254bc90085 The server sends its error messages as status events; they follow all rules of status messages
+- 20261004-105300-16 authored Nestor 82254bc90085 The client component that reads server events logs them through the logging of the voice client
+- 20261004-105300-17 authored Nestor 82254bc90085 Claude Code lifecycle events are spoken
+- 20261004-105300-18 authored Nestor 82254bc90085 A new log level applies at once and is saved in the configuration
+- 20261004-105300-19 authored Nestor 82254bc90085 Git in the working repository authenticates through a credential helper that reads a GitHub token from the vault
+- 20261004-105300-20 authored Nestor 82254bc90085 The configuration names the vault entry of the Git token; the helper logs the entry name, never the value
+- 20261004-105300-21 authored Nestor 82254bc90085 The system does not check the validity of tokens
+- 20261004-105621-00 generated Opus-5.5 82254bc90085 With one-language models, Polish uses the multilingual Whisper model with the language set to Polish
+- 20261004-105621-01 generated Opus-5.5 82254bc90085 A status event has the kind activity or error
