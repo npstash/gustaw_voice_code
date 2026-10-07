@@ -105,7 +105,7 @@ pip install pywhispercpp --no-binary pywhispercpp --no-cache-dir
 
 ## 5. Machine settings
 
-These change Windows settings. Run them in an administrator Command Prompt, after approval.
+These change Windows settings. Run them in an administrator Command Prompt, after approval. Record each change in [os_changes.md](../deployment/os_changes.md). [recovery.md](../deployment/recovery.md) tells how to undo it.
 
 - Never sleep on AC power: `powercfg /change standby-timeout-ac 0`
 - No hibernation: `powercfg /hibernate off`

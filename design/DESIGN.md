@@ -25,7 +25,7 @@ The system has two parts. Each part is a separate process with its own launcher,
 - The HTTPS API (section 20.9) is the only interface between the parts.
 - The parts can run on the same machine or on different machines. Both run on zotac1.
 
-Repository layout: the group `projects/voice_code/` holds four projects.
+Repository layout: the group `projects/voice_code/` holds five projects.
 
 | Project | Contents |
 | --- | --- |
@@ -33,6 +33,7 @@ Repository layout: the group `projects/voice_code/` holds four projects.
 | `projects/voice_code/claude_code_server/` | The Claude server. Its own `run.bat`, `run.sh`, venv, requirements, configuration and tests. |
 | `projects/voice_code/discord_voice_code/` | The voice client for Discord. Its own `run.bat`, `run.sh`, venv, requirements, configuration and tests. |
 | `projects/voice_code/common/` | Code that both parts need: configuration, vault provider, logging. The TLS certificate and its tool. The scheduled-task scripts. Each part installs it in its venv with `pip install -e`. |
+| `projects/voice_code/deployment/` | The changes to the OS of zotac1, the scripts that make them and the recovery steps. |
 
 ## 3. Target machine
 
