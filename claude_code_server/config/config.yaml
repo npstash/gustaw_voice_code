@@ -10,7 +10,7 @@ server:
   reply_replay_s: 600        # how long a client that connects again gets the last reply
 
 claude:
-  repo_path: "C:/storage/repo/personal_workspace"   # the repository that Claude works on
+  repo_path: "C:/storage/repo/personal_workspace-claude-code-01"   # the repository that Claude works on
   git_credentials: {entry: "GitHub npstash/all 01", key: token}   # an example
   permission_mode: auto
   voice_mode_prefix: "[Voice mode] This command was spoken. The reply will be spoken."
