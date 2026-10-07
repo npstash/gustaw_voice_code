@@ -34,7 +34,7 @@ The speech engine Piper uses `onnxruntime`. Its DLL needs the latest Visual C++ 
 
 - Install: `winget install -e --id Microsoft.VCRedist.2015+.x64`
 
-### 2.4 Microsoft C++ Build Tools (only if necessary)
+### 2.4 Microsoft C++ Build Tools (necessary on zotac1)
 
 Two packages of the voice client contain native code: `pywhispercpp` and `llama-cpp-python`. If no wheel works on the N4100, pip must build them. A build needs the C++ compiler and the Windows SDK. pip gets CMake itself.
 
