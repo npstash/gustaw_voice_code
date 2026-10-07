@@ -28,7 +28,13 @@ The launcher uses git to get the latest `main` before each start. Claude Code al
 - Check: `git --version`
 - Install: `winget install -e --id Git.Git`
 
-### 2.3 Microsoft C++ Build Tools (only if necessary)
+### 2.3 Microsoft Visual C++ Redistributable (always necessary)
+
+The speech engine Piper uses `onnxruntime`. Its DLL needs the latest Visual C++ runtime. Without it, the bot stops with `DLL load failed while importing onnxruntime_pybind11_state`.
+
+- Install: `winget install -e --id Microsoft.VCRedist.2015+.x64`
+
+### 2.4 Microsoft C++ Build Tools (only if necessary)
 
 Two packages of the voice client contain native code: `pywhispercpp` and `llama-cpp-python`. If no wheel works on the N4100, pip must build them. A build needs the C++ compiler and the Windows SDK. pip gets CMake itself.
 
@@ -47,11 +53,11 @@ The workload "Desktop development with C++" contains the compiler (MSVC) and the
 
 **Confirm on zotac1**: whether the Build Tools are necessary at all.
 
-### 2.4 Claude Code
+### 2.5 Claude Code
 
 Not necessary. The requirements pin `claude-agent-sdk` to 0.2.159. Its Windows wheel bundles Claude Code (DESIGN.md, section 20.1).
 
-### 2.5 Not necessary
+### 2.6 Not necessary
 
 Node.js, npm, ffmpeg, CMake, Ollama, whisper-cli.
 
