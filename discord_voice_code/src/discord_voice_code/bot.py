@@ -358,7 +358,12 @@ class VoiceBot:
             return
         self._ready = True
         log_watchdog.info("Discord connected as %s", self.bot.user)
-        channel = self.bot.get_channel(int(self.get("discord.log_channel_id")))
+        guilds = ", ".join(f"{g.name} ({g.id})" for g in self.bot.guilds) or "none"
+        log_watchdog.info("Discord servers of the bot: %s", guilds)
+        if int(self.get("discord.guild_id")) not in {g.id for g in self.bot.guilds}:
+            log_watchdog.error("The bot is not a member of the server %s. Invite it with the OAuth2 URL "
+                               "of the Discord Developer Portal", self.get("discord.guild_id"))
+        channel = await self._channel("discord.log_channel_id")
         if channel is not None:
             async def send_log(text: str) -> None:
                 await channel.send(text, allowed_mentions=self.discord.AllowedMentions.none())
@@ -374,7 +379,7 @@ class VoiceBot:
     async def _join_voice(self) -> bool:
         from .capture import ForwardSink
 
-        channel = self.bot.get_channel(int(self.get("discord.voice_channel_id")))
+        channel = await self._channel("discord.voice_channel_id")
         if channel is None:
             log_watchdog.error("The voice channel %s is not available", self.get("discord.voice_channel_id"))
             return False
@@ -391,6 +396,22 @@ class VoiceBot:
         self._update_state()
         await self._listen_sound()
         return True
+
+    async def _channel(self, key: str):
+        """Find a channel of the configuration. Log the reason if the bot cannot use it."""
+        channel_id = int(self.get(key))
+        channel = self.bot.get_channel(channel_id)
+        if channel is not None:
+            return channel
+        try:
+            return await self.bot.fetch_channel(channel_id)
+        except self.discord.Forbidden:
+            log_watchdog.error("%s %s: the bot has no permission to view this channel", key, channel_id)
+        except self.discord.NotFound:
+            log_watchdog.error("%s %s: no such channel, or the bot is not a member of its server", key, channel_id)
+        except self.discord.HTTPException as exc:
+            log_watchdog.error("%s %s: Discord error: %s", key, channel_id, exc)
+        return None
 
     async def _voice_watchdog(self) -> None:
         while True:
