@@ -4,3 +4,4 @@
 - 20261004-193951-03 generated Opus-5.5 d5d1e1431cec Log files rotate at 5 MB and keep 5 old files
 - 20261004-193951-04 generated Opus-5.5 d5d1e1431cec PowerShell scripts register the two tasks at system start for the current account, with a stored password and no time limit
 - 20261004-193951-05 generated Opus-5.5 d5d1e1431cec A relative path in a configuration file starts at the project folder
+- 20261007-174203-00 generated Opus-5.5 fd8323a7b75f TLS to public services (Discord, Hugging Face) uses the certificate check of the OS through truststore

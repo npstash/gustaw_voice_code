@@ -20,6 +20,17 @@ def client_context(ca_file: Path) -> ssl.SSLContext:
     return context
 
 
+def public_context() -> ssl.SSLContext:
+    """TLS for public services (Discord, Hugging Face): the certificate check of the OS.
+
+    On Windows, Python cannot get a root certificate that the OS has not loaded
+    yet. The verifier of the OS gets it. truststore gives Python that verifier.
+    """
+    import truststore
+
+    return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
+
 def _restrict_to_owner(path: Path) -> None:
     """Give access to the file only to the account that runs this process."""
     if sys.platform == "win32":

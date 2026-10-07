@@ -293,3 +293,8 @@ def test_git_commit_and_memory():
     assert gitinfo.uptime_s() >= 0
     mem = gitinfo.free_memory_mb()
     assert mem is None or mem > 0
+
+
+def test_public_context_checks_certificates():
+    context = tls.public_context()
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname

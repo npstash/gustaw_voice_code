@@ -99,7 +99,11 @@ class VoiceBot:
         intents = discord.Intents.default()
         intents.message_content = True
         intents.voice_states = True
-        self.bot = discord.Bot(intents=intents)
+        import aiohttp
+
+        # Discord REST and both gateways use this connector: the certificate check of the OS.
+        self.bot = discord.Bot(intents=intents,
+                               connector=aiohttp.TCPConnector(ssl=tls.public_context()))
         self.bot.add_listener(self._on_ready, "on_ready")
         self.bot.add_listener(self._on_message, "on_message")
 

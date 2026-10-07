@@ -11,3 +11,4 @@
 - 20261004-193951-10 generated Opus-5.5 d5d1e1431cec The log channel keeps up to 500 lines from before the Discord connection and sends them after it
 - 20261004-193951-11 generated Opus-5.5 d5d1e1431cec Piper voices stay in memory; Whisper and the repair model load and unload at each use
 - 20261004-193951-12 generated Opus-5.5 d5d1e1431cec A status cue that plays when the work ends plays to its end; the reply waits for it
+- 20261007-174203-00 generated Opus-5.5 fd8323a7b75f The model downloader and the Discord connection use the certificate check of the OS

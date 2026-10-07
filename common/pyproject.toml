@@ -12,6 +12,7 @@ dependencies = [
     "ruamel.yaml==0.19.1",
     "cryptography==50.0.2",
     "jsonschema==4.26.0",
+    "truststore==0.10.4",
 ]
 
 [tool.setuptools.packages.find]

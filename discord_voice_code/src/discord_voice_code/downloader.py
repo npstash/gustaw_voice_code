@@ -10,7 +10,7 @@ from urllib.parse import unquote, urlparse
 
 import aiohttp
 
-from voice_code_common import logs
+from voice_code_common import logs, tls
 
 log = logs.get("downloader")
 CHUNK = 1024 * 1024
@@ -114,7 +114,8 @@ async def fetch_all(files: list[ModelFile], folder: Path, attempts: int = 3) -> 
     """Make sure that all files are complete. Try each download up to ``attempts`` times."""
     timeout = aiohttp.ClientTimeout(total=None, sock_connect=30, sock_read=120)
     result: dict[ModelFile, Path] = {}
-    async with aiohttp.ClientSession(timeout=timeout) as http:
+    connector = aiohttp.TCPConnector(ssl=tls.public_context())
+    async with aiohttp.ClientSession(timeout=timeout, connector=connector) as http:
         for model_file in files:
             for attempt in range(1, attempts + 1):
                 try:
