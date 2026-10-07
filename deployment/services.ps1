@@ -1,6 +1,6 @@
 # The services that reduce_memory.ps1 disables, and the start type of each before the change.
 # The values were read on zotac1 on 2026-10-07. Start: 2 = automatic, 3 = manual, 4 = disabled.
-# reduce_memory.ps1 and recovery.ps1 both read this file. Keep them in sync through this file only.
+# Do not run this file. reduce_memory.ps1 and recovery.ps1 load it. To change the list, edit only this file.
 
 $VoiceCodeServices = [ordered]@{
     'WSearch'               = 2   # Windows Search

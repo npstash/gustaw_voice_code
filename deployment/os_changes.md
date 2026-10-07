@@ -21,7 +21,7 @@ Update this file when you make a change. Write the date.
 | --- | --- | --- | --- |
 | D1 | Tamper Protection off | Done. Seen off on 2026-10-07. | Windows Security, Virus and threat protection settings |
 | D2 | Real-time protection off | Done. Seen off on 2026-10-07. Windows can turn it on again after some time or after a restart. | Windows Security, or `Set-MpPreference -DisableRealtimeMonitoring $true` |
-| D3 | Defender services off (`MsMpEng.exe` does not start) | Optional | In Safe Mode, set `Start` = 4 for `WinDefend`, `WdNisSvc`, `WdNisDrv`, `WdFilter` and `WdBoot` in `HKLM\SYSTEM\CurrentControlSet\Services`. Write the old values here first. A Defender platform update can undo this. |
+| D3 | Defender services off (`MsMpEng.exe` does not start) | Not planned. It needs Safe Mode, and NoMachine and the Claude link do not work in Safe Mode. | In Safe Mode, set `Start` = 4 for `WinDefend`, `WdNisSvc`, `WdNisDrv`, `WdFilter` and `WdBoot` in `HKLM\SYSTEM\CurrentControlSet\Services`. Write the old values here first. A Defender platform update can undo this. |
 
 ## Memory
 
