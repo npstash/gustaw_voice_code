@@ -16,3 +16,4 @@
 - 20261007-193207-00 generated Opus-5.5 86ea38ac7b45 Other bots in the voice channel do not count as users
 - 20261007-193207-01 generated Opus-5.5 86ea38ac7b45 A reply that comes while the bot is not in the voice channel is logged and not spoken
 - 20261007-193207-02 generated Opus-5.5 86ea38ac7b45 The launcher installs the Celeron wheels only when the list of wheel files changes, and only wheels that agree with the Python version and the pins
+- 20261007-201019-00 generated Opus-5.5 61a56315e6ea On Windows the launcher loop runs from a copy of run.bat in .local_assets, so that git pull can change run.bat while the loop runs

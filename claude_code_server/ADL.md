@@ -11,3 +11,4 @@
 - 20261004-193951-10 generated Opus-5.5 d5d1e1431cec The event stream sends a keep-alive comment every 15 seconds
 - 20261004-193951-11 generated Opus-5.5 d5d1e1431cec Changes to listen, credentials, claude.repo_path, claude.git_credentials and claude.permission_mode apply at restart; other changes apply at once
 - 20261004-193951-12 generated Opus-5.5 d5d1e1431cec The last reply counts as sent when the server writes it to an event stream
+- 20261007-201019-00 generated Opus-5.5 61a56315e6ea On Windows the launcher loop runs from a copy of run.bat in .local_assets, so that git pull can change run.bat while the loop runs

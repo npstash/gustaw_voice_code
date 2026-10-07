@@ -7,11 +7,14 @@ rem   run.bat native               build whisper.cpp and llama.cpp from source, 
 rem The loop: get the latest main, update the venv, start the bot, then read the exit code:
 rem 0 stops the launcher, 3 restarts at once, another code restarts after 10 seconds.
 setlocal EnableExtensions
-cd /d "%~dp0"
-set "LOG=%~dp0.local_assets\logs\launcher.log"
-if not exist "%~dp0.local_assets\logs" mkdir "%~dp0.local_assets\logs"
+rem The loop runs from a copy of this file, so that git pull can change run.bat safely.
+set "HERE=%~dp0"
+if /i "%~1"=="__loop" set "HERE=%~2"
+cd /d "%HERE%"
+set "LOG=%HERE%.local_assets\logs\launcher.log"
+if not exist "%HERE%.local_assets\logs" mkdir "%HERE%.local_assets\logs"
 
-if not "%~1"=="" if /i not "%~1"=="test" if /i not "%~1"=="cli" if /i not "%~1"=="native" (
+if not "%~1"=="" if /i not "%~1"=="__loop" if /i not "%~1"=="test" if /i not "%~1"=="cli" if /i not "%~1"=="native" (
     echo usage: run.bat [cli ^| native ^| test [pytest args]] 1>&2
     exit /b 2
 )
@@ -34,7 +37,12 @@ if /i "%~1"=="cli" (
     exit /b %errorlevel%
 )
 
-call :note the launcher log is %LOG%; the bot log is %~dp0.local_assets\logs\voice_client.log
+if /i not "%~1"=="__loop" (
+    if not exist .local_assets\launcher mkdir .local_assets\launcher
+    copy /y "%~f0" .local_assets\launcher\run.bat >nul
+    call .local_assets\launcher\run.bat __loop "%HERE%" & exit /b
+)
+call :note the launcher log is %LOG%; the bot log is %HERE%.local_assets\logs\voice_client.log
 :loop
 git pull --ff-only >>"%LOG%" 2>&1
 if errorlevel 1 (
@@ -117,7 +125,7 @@ for /f "tokens=1,2 delims==" %%a in ('findstr /b /i "pywhispercpp== llama-cpp-py
     .venv\Scripts\python.exe -m pip wheel --no-deps --no-cache-dir --no-binary %%a -w .local_assets\wheels "%%a==%%b" || exit /b 1
     .venv\Scripts\python.exe -m pip install --force-reinstall --no-deps --no-index --find-links .local_assets\wheels "%%a==%%b" || exit /b 1
 )
-echo Native builds are complete. The wheels are in %~dp0.local_assets\wheels
+echo Native builds are complete. The wheels are in %HERE%.local_assets\wheels
 exit /b 0
 
 :celeron

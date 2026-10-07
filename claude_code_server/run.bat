@@ -5,11 +5,14 @@ rem   run.bat test [pytest args]   install the dev requirements and run the test
 rem The loop: get the latest main, update the venv, start the server, then read the exit code:
 rem 0 stops the launcher, 3 restarts at once, another code restarts after 10 seconds.
 setlocal EnableExtensions
-cd /d "%~dp0"
-set "LOG=%~dp0.local_assets\logs\launcher.log"
-if not exist "%~dp0.local_assets\logs" mkdir "%~dp0.local_assets\logs"
+rem The loop runs from a copy of this file, so that git pull can change run.bat safely.
+set "HERE=%~dp0"
+if /i "%~1"=="__loop" set "HERE=%~2"
+cd /d "%HERE%"
+set "LOG=%HERE%.local_assets\logs\launcher.log"
+if not exist "%HERE%.local_assets\logs" mkdir "%HERE%.local_assets\logs"
 
-if not "%~1"=="" if /i not "%~1"=="test" (
+if not "%~1"=="" if /i not "%~1"=="__loop" if /i not "%~1"=="test" (
     echo usage: run.bat [test [pytest args]] 1>&2
     exit /b 2
 )
@@ -22,7 +25,12 @@ if /i "%~1"=="test" (
     exit /b %errorlevel%
 )
 
-call :note the launcher log is %LOG%; the server log is %~dp0.local_assets\logs\server.log
+if /i not "%~1"=="__loop" (
+    if not exist .local_assets\launcher mkdir .local_assets\launcher
+    copy /y "%~f0" .local_assets\launcher\run.bat >nul
+    call .local_assets\launcher\run.bat __loop "%HERE%" & exit /b
+)
+call :note the launcher log is %LOG%; the server log is %HERE%.local_assets\logs\server.log
 :loop
 git pull --ff-only >>"%LOG%" 2>&1
 if errorlevel 1 (
