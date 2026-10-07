@@ -223,3 +223,62 @@ def test_audio_conversion_and_sounds():
     assert len(pcm) % 3840 == 0 and len(pcm) >= 48000 * 4
     assert sounds.listen_sound() != sounds.work_sound()
     assert len(sounds.listen_sound()) % 3840 == 0
+
+
+class FakeVoiceChannel:
+    def __init__(self, users, bots=()):
+        self.id = VOICE_CHANNEL
+        self.name = "voice-code"
+        self.voice_states = {u: object() for u in [*users, *bots]}
+        bot_ids = set(bots)
+        self.guild = SimpleNamespace(get_member=lambda uid: SimpleNamespace(bot=uid in bot_ids))
+
+
+def test_voice_presence_joins_for_allowed_users_and_leaves_when_empty(tmp_path):
+    async def scenario():
+        bot, server, spoken = await make(tmp_path)
+        actions = []
+
+        class FakeVc:
+            def is_connected(self):
+                return True
+
+        async def join(channel):
+            actions.append("join")
+            bot._vc = FakeVc()
+            return True
+
+        async def leave(reason):
+            actions.append("leave")
+            bot._vc = None
+
+        bot._join_voice, bot._leave_voice = join, leave
+        bot.bot = SimpleNamespace(user=SimpleNamespace(id=999))
+        try:
+            await bot._voice_presence(FakeVoiceChannel([], bots=[999]))        # nobody: stay out
+            await bot._voice_presence(FakeVoiceChannel([8]))                  # user not allowed: stay out
+            await bot._voice_presence(FakeVoiceChannel([7]))                  # allowed user: join
+            await bot._voice_presence(FakeVoiceChannel([7, 8], bots=[999]))   # still users: stay
+            await bot._voice_presence(FakeVoiceChannel([8], bots=[999]))      # a user is left: stay
+            await bot._voice_presence(FakeVoiceChannel([], bots=[999, 5]))    # only bots: leave
+            bot.conf.set("discord.allowed_user_ids", ["*"], save=False)
+            await bot._voice_presence(FakeVoiceChannel([8]))                  # wildcard: join
+            return actions
+        finally:
+            await finish(bot, server)
+
+    assert asyncio.run(scenario()) == ["join", "leave", "join"]
+
+
+def test_noise_is_logged_at_debug(caplog):
+    import logging
+
+    from discord_voice_code.segmenter import Segmenter
+
+    seg = Segmenter(lambda f: f[0] == 1, frame_ms=20, packet_gap_ms=2000, silence_timeout_ms=200,
+                    min_utterance_ms=500, max_utterance_ms=90000)
+    with caplog.at_level(logging.DEBUG, logger="voice_code.segmenter"):
+        for frame in [b"\x01" * 640] * 5 + [b"\x00" * 640] * 20:
+            seg.feed(frame, 0.0)
+    noise = [r for r in caplog.records if "Noise discarded" in r.getMessage()]
+    assert noise and all(r.levelno == logging.DEBUG for r in noise)

@@ -64,6 +64,8 @@ One Discord server (guild) with three channels. The bot gets their IDs from its 
 
 The bot writes text only in the log channel and the command channel.
 
+The bot joins the voice channel when an allowed user is in it. It leaves the voice channel when no user is in it. Other bots do not count as users.
+
 `discord.allowed_user_ids` is a list of user IDs. The bot accepts speech and commands only from these users. The value `"*"` accepts all users. The Claude server does not check users. It accepts each client that authenticates (section 12.2).
 
 ## 5. Pipeline
@@ -293,7 +295,7 @@ Components:
 | --- | --- |
 | `watchdog` | Voice reconnects, server reconnects. At DEBUG: a periodic health line. |
 | `voice_capture` | Voice connection, speakers, packets. |
-| `segmenter` | Start and end of utterances, discarded noise. |
+| `segmenter` | End of utterances (INFO). Start of utterances and discarded noise (DEBUG). |
 | `transcription` | Raw text (INFO). Inputs that the guard discarded (INFO). |
 | `repair` | Text before and after a change (INFO). |
 | `server_client` | Commands sent, replies, status and notices received (INFO), server errors (ERROR), connection state. |
@@ -328,7 +330,7 @@ The server sends `notice` events for facts about the Claude session: the Claude 
 
 | Item | Failure | Action |
 | --- | --- | --- |
-| Voice connection | Bot disconnected | Join again every `watchdog.voice_rejoin_s` seconds. Log each try. |
+| Voice connection | Bot disconnected while an allowed user is in the voice channel | Join again every `watchdog.voice_rejoin_s` seconds. Log each try. |
 | Server connection | No connection | Connect again every `server.reconnect_s` seconds. Speak "Server not reachable" one time. |
 
 ## 16. Command channel

@@ -13,3 +13,6 @@
 - 20261004-193951-12 generated Opus-5.5 d5d1e1431cec A status cue that plays when the work ends plays to its end; the reply waits for it
 - 20261007-174203-00 generated Opus-5.5 fd8323a7b75f The model downloader and the Discord connection use the certificate check of the OS
 - 20261007-192204-00 generated Opus-5.5 ee1d54655cc3 On a CPU without AVX, run.bat native builds whisper.cpp and llama.cpp from source for SSE 4.2 only
+- 20261007-193207-00 generated Opus-5.5 86ea38ac7b45 Other bots in the voice channel do not count as users
+- 20261007-193207-01 generated Opus-5.5 86ea38ac7b45 A reply that comes while the bot is not in the voice channel is logged and not spoken
+- 20261007-193207-02 generated Opus-5.5 86ea38ac7b45 The launcher installs the Celeron wheels only when the list of wheel files changes, and only wheels that agree with the Python version and the pins

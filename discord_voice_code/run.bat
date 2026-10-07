@@ -95,12 +95,14 @@ if errorlevel 1 (
     copy /y requirements-audio.txt .venv\requirements-audio.txt >nul
 )
 .venv\Scripts\python.exe src\discord_voice_code\install_pycord.py || exit /b 1
+call :celeron
 exit /b 0
 
 :native
 rem The prebuilt wheels use AVX. The N4100 has no AVX, so they stop with an illegal instruction.
 rem Build both libraries for SSE 4.2 only. This needs the Microsoft C++ Build Tools (INSTALL.md, section 2.4).
-rem The versions are the pins of requirements-audio.txt. pip keeps these builds while the pins stay the same.
+rem The versions are the pins of requirements-audio.txt. The wheels go to .local_assets\wheels.
+rem To keep them for other installations, copy them to ..\deployment\celeron and commit them.
 set "GGML_NATIVE=OFF"
 set "GGML_AVX=OFF"
 set "GGML_AVX2=OFF"
@@ -108,9 +110,25 @@ set "GGML_AVX512=OFF"
 set "GGML_FMA=OFF"
 set "GGML_F16C=OFF"
 set "CMAKE_ARGS=-DGGML_NATIVE=OFF -DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_AVX512=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF"
+if not exist .local_assets\wheels mkdir .local_assets\wheels
 for /f "tokens=1,2 delims==" %%a in ('findstr /b /i "pywhispercpp== llama-cpp-python==" requirements-audio.txt') do (
     echo Build of %%a %%b from source; this takes a long time on the N4100
-    .venv\Scripts\python.exe -m pip install --force-reinstall --no-deps --no-cache-dir --no-binary %%a "%%a==%%b" || exit /b 1
+    .venv\Scripts\python.exe -m pip wheel --no-deps --no-cache-dir --no-binary %%a -w .local_assets\wheels "%%a==%%b" || exit /b 1
+    .venv\Scripts\python.exe -m pip install --force-reinstall --no-deps --no-index --find-links .local_assets\wheels "%%a==%%b" || exit /b 1
 )
-echo Native builds are complete.
+echo Native builds are complete. The wheels are in %~dp0.local_assets\wheels
+exit /b 0
+
+:celeron
+rem Install the wheels for the Celeron N4100 (no AVX) from ..\deployment\celeron, if the repository has them.
+rem Do it again only when the list of wheels changes. A wheel for another Python version or pin is not used.
+if not exist ..\deployment\celeron\*.whl exit /b 0
+dir /b ..\deployment\celeron\*.whl > .venv\celeron-now.txt
+fc /b .venv\celeron-now.txt .venv\celeron.txt >nul 2>&1
+if not errorlevel 1 exit /b 0
+for /f "tokens=1,2 delims==" %%a in ('findstr /b /i "pywhispercpp== llama-cpp-python==" requirements-audio.txt') do (
+    .venv\Scripts\python.exe -m pip install --quiet --force-reinstall --no-deps --no-index --find-links ..\deployment\celeron "%%a==%%b"
+    if errorlevel 1 echo No Celeron wheel of %%a %%b for this Python; the PyPI wheel stays
+)
+copy /y .venv\celeron-now.txt .venv\celeron.txt >nul
 exit /b 0

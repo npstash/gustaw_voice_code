@@ -76,12 +76,15 @@ Both must show a version.
 
 The prebuilt wheels of `pywhispercpp` and `llama-cpp-python` use AVX. The N4100 has no AVX, so the bot stops with exit code `-1073741795` (illegal instruction) at the first transcription. This was seen on zotac1 on 2026-10-07.
 
-Build both libraries from source, for SSE 4.2 only:
+If `projects\voice_code\deployment\celeron` has wheels for the Python version of the machine, the launcher installs them. Then no build is necessary.
+
+Else, build both libraries from source, for SSE 4.2 only:
 
 1. Install the Microsoft C++ Build Tools (section 2.4).
 2. Stop the voice client.
 3. In `projects\voice_code\discord_voice_code`, run `run.bat native`. The build of both libraries takes a long time on the N4100.
-4. Start the voice client again.
+4. Copy the wheels from `discord_voice_code\.local_assets\wheels` to `deployment\celeron`, and commit them.
+5. Start the voice client again.
 
 pip keeps these builds while the pins in `requirements-audio.txt` stay the same. After a change of a pin, or a new venv, run `run.bat native` again.
 

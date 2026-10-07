@@ -93,6 +93,7 @@ class VoiceBot:
         self._command_done: asyncio.Event = asyncio.Event()
         self._unreachable_spoken = False
         self._vc = None
+        self._voice_lock = asyncio.Lock()
         self._tasks: list[asyncio.Task] = []
         self._ready = False
 
@@ -106,6 +107,7 @@ class VoiceBot:
                                connector=aiohttp.TCPConnector(ssl=tls.public_context()))
         self.bot.add_listener(self._on_ready, "on_ready")
         self.bot.add_listener(self._on_message, "on_message")
+        self.bot.add_listener(self._on_voice_state_update, "on_voice_state_update")
 
     # --- state -------------------------------------------------------------------------
 
@@ -374,15 +376,54 @@ class VoiceBot:
         loop = asyncio.get_running_loop()
         self._tasks += [loop.create_task(self._pipeline()), loop.create_task(self._segment_timer()),
                         loop.create_task(self._voice_watchdog()), loop.create_task(self._heartbeat())]
-        await self._join_voice()
-
-    async def _join_voice(self) -> bool:
-        from .capture import ForwardSink
-
         channel = await self._channel("discord.voice_channel_id")
         if channel is None:
             log_watchdog.error("The voice channel %s is not available", self.get("discord.voice_channel_id"))
-            return False
+        else:
+            await self._voice_presence(channel)
+
+    # --- voice presence: join when an allowed user is in the channel, leave when no user is ---
+
+    def _users_in(self, channel) -> list[int]:
+        """The IDs of the users (not bots) in the voice channel."""
+        users = []
+        for user_id in channel.voice_states:
+            if self.bot.user is not None and user_id == self.bot.user.id:
+                continue
+            member = channel.guild.get_member(user_id)
+            if member is not None and member.bot:
+                continue
+            users.append(user_id)
+        return users
+
+    def _connected(self) -> bool:
+        return self._vc is not None and self._vc.is_connected()
+
+    async def _voice_presence(self, channel) -> None:
+        """Join or leave the voice channel to match the users in it."""
+        async with self._voice_lock:
+            users = self._users_in(channel)
+            allowed = [u for u in users if settings.user_allowed(self.get("discord.allowed_user_ids"), u)]
+            if not self._connected() and allowed:
+                await self._join_voice(channel)
+            elif self._connected() and not users:
+                await self._leave_voice("no user is in the channel")
+
+    async def _on_voice_state_update(self, member, before, after) -> None:
+        if member.bot:
+            return
+        target = int(self.get("discord.voice_channel_id"))
+        changed = {c.id for c in (before.channel, after.channel) if c is not None}
+        if target not in changed:
+            return
+        channel = after.channel if after.channel is not None and after.channel.id == target else before.channel
+        log_capture.info("User %s %s the voice channel", member.id,
+                         "joined" if after.channel is not None and after.channel.id == target else "left")
+        await self._voice_presence(channel)
+
+    async def _join_voice(self, channel) -> bool:
+        from .capture import ForwardSink
+
         try:
             if self._vc is not None:
                 with contextlib.suppress(Exception):
@@ -396,6 +437,17 @@ class VoiceBot:
         self._update_state()
         await self._listen_sound()
         return True
+
+    async def _leave_voice(self, reason: str) -> None:
+        vc, self._vc = self._vc, None
+        if vc is not None:
+            with contextlib.suppress(Exception):
+                vc.stop_recording()
+            with contextlib.suppress(Exception):
+                await vc.disconnect(force=True)
+        for segmenter in self._segmenters.values():
+            segmenter.reset()
+        log_capture.info("Voice left: %s", reason)
 
     async def _channel(self, key: str):
         """Find a channel of the configuration. Log the reason if the bot cannot use it."""
@@ -414,13 +466,18 @@ class VoiceBot:
         return None
 
     async def _voice_watchdog(self) -> None:
+        """Join again after a lost connection, if an allowed user is still in the channel."""
         while True:
             await asyncio.sleep(float(self.get("watchdog.voice_rejoin_s")))
+            channel = self.bot.get_channel(int(self.get("discord.voice_channel_id")))
+            if channel is None:
+                continue
+            was_connected = self._connected()
+            await self._voice_presence(channel)
             vc = self._vc
-            if vc is None or not vc.is_connected():
-                log_watchdog.info("Voice not connected; join again")
-                await self._join_voice()
-            elif not vc.is_recording():
+            if not was_connected and self._connected():
+                log_watchdog.info("Voice joined again")
+            elif vc is not None and vc.is_connected() and not vc.is_recording():
                 log_watchdog.info("Voice recording stopped; start again")
                 from .capture import ForwardSink
                 with contextlib.suppress(Exception):

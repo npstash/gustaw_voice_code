@@ -106,7 +106,7 @@ class Segmenter:
         speech_ms = self._speech_ms
         self.reset()
         if speech_ms < self.min_utterance_ms:
-            log.info("Noise discarded %s: %d ms of speech (%s)", self.name, speech_ms, reason)
+            log.debug("Noise discarded %s: %d ms of speech (%s)", self.name, speech_ms, reason)
             return None
         log.info("End of utterance %s: %d ms of speech (%s)", self.name, speech_ms, reason)
         return Utterance(b"".join(frames), speech_ms, reason)

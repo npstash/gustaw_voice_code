@@ -9,6 +9,7 @@ The changes to Windows on zotac1 for Voice Code, and how to undo them. For the i
 | [services.ps1](services.ps1) | The services to disable, and their start type before the change. |
 | [reduce_memory.ps1](reduce_memory.ps1) | Disable the services and group the rest into fewer `svchost` processes. |
 | [recovery.ps1](recovery.ps1) | Undo `reduce_memory.ps1`. |
+| [celeron/](celeron/README.md) | Model library wheels built for the Celeron N4100, without AVX. |
 
 Run the scripts by hand in an elevated PowerShell:
 
