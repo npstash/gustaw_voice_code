@@ -3,6 +3,7 @@
 #   run.sh                      run the bot in a loop
 #   run.sh cli                  the command-line mode: commands from standard input
 #   run.sh test [pytest args]   install the dev requirements and run the tests
+#   run.sh native               build whisper.cpp and llama.cpp from source, without AVX
 # The loop: get the latest main, update the venv, start the bot, then read the exit code:
 # 0 stops the launcher, 3 restarts at once, another code restarts after 10 seconds.
 set -uo pipefail
@@ -42,6 +43,17 @@ case "${1:-}" in
         venv
         .venv/bin/python -m pip install --quiet -r requirements-dev.txt
         exec .venv/bin/python -m pytest tests "$@"
+        ;;
+    native)
+        venv_audio || exit 1
+        # The same flags as run.bat native: SSE 4.2 only, for a CPU without AVX.
+        export GGML_NATIVE=OFF GGML_AVX=OFF GGML_AVX2=OFF GGML_AVX512=OFF GGML_FMA=OFF GGML_F16C=OFF
+        export CMAKE_ARGS="-DGGML_NATIVE=OFF -DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_AVX512=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF"
+        for pin in $(grep -E '^(pywhispercpp|llama-cpp-python)==' requirements-audio.txt); do
+            name=${pin%%==*}
+            .venv/bin/python -m pip install --force-reinstall --no-deps --no-cache-dir --no-binary "$name" "$pin" || exit 1
+        done
+        exit 0
         ;;
     cli)
         venv || exit 1

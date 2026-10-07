@@ -13,7 +13,7 @@ Update this file when you make a change. Write the date.
 | I1 | Python 3.12 or later on the `PATH` | Done. Python 3.14 is at `C:\Program Files\Python314`. The `py` launcher is not installed. | Python installer or `winget install -e --id Python.Python.3.12` |
 | I2 | Git for Windows | Done | `winget install -e --id Git.Git` |
 | I3 | Microsoft Visual C++ Redistributable x64 | Requested 2026-10-07. Confirm it, and change the status to Done. | `winget install -e --id Microsoft.VCRedist.2015+.x64`, in an administrator prompt. `onnxruntime` (Piper) needs it. |
-| I4 | Microsoft C++ Build Tools | Not planned. Do it only if a model library fails on the N4100. | [INSTALL.md](../design/INSTALL.md), section 2.4 |
+| I4 | Microsoft C++ Build Tools | Planned. Necessary: the prebuilt Whisper library stops with an illegal instruction on the N4100 (2026-10-07). | [INSTALL.md](../design/INSTALL.md), sections 2.4 and 4 |
 
 ## Microsoft Defender
 

@@ -51,7 +51,7 @@ winget install -e --id Microsoft.VisualStudio.2022.BuildTools --override "--quie
 
 The workload "Desktop development with C++" contains the compiler (MSVC) and the Windows SDK.
 
-**Confirm on zotac1**: whether the Build Tools are necessary at all.
+They are necessary on zotac1: see section 4.
 
 ### 2.5 Claude Code
 
@@ -74,34 +74,16 @@ Both must show a version.
 
 ## 4. Native model libraries
 
-`run.bat` installs the requirements. Do these steps only if a model library fails.
+The prebuilt wheels of `pywhispercpp` and `llama-cpp-python` use AVX. The N4100 has no AVX, so the bot stops with exit code `-1073741795` (illegal instruction) at the first transcription. This was seen on zotac1 on 2026-10-07.
 
-### 4.1 llama-cpp-python
+Build both libraries from source, for SSE 4.2 only:
 
-First try the prebuilt CPU wheel:
+1. Install the Microsoft C++ Build Tools (section 2.4).
+2. Stop the voice client.
+3. In `projects\voice_code\discord_voice_code`, run `run.bat native`. The build of both libraries takes a long time on the N4100.
+4. Start the voice client again.
 
-```bat
-pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
-```
-
-If it fails, or the repair stage stops with an illegal-instruction error, build it for this CPU:
-
-```bat
-set CMAKE_ARGS=-DGGML_NATIVE=ON
-pip install llama-cpp-python --no-binary llama-cpp-python --no-cache-dir
-```
-
-**Confirm on zotac1**: which of the two works, and the time for one repair.
-
-### 4.2 pywhispercpp
-
-The PyPI wheel is the first choice. If transcription stops with an illegal-instruction error, build from source:
-
-```bat
-pip install pywhispercpp --no-binary pywhispercpp --no-cache-dir
-```
-
-**Confirm on zotac1**: the build flags for a CPU without AVX, and the time for one transcription.
+pip keeps these builds while the pins in `requirements-audio.txt` stay the same. After a change of a pin, or a new venv, run `run.bat native` again.
 
 ## 5. Machine settings
 

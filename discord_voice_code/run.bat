@@ -3,6 +3,7 @@ rem Launcher of the voice client (DESIGN.md, sections 12.6, 12.7 and 19.1).
 rem   run.bat                      run the bot in a loop
 rem   run.bat cli                  the command-line mode: commands from standard input
 rem   run.bat test [pytest args]   install the dev requirements and run the tests
+rem   run.bat native               build whisper.cpp and llama.cpp from source, without AVX (CPU N4100)
 rem The loop: get the latest main, update the venv, start the bot, then read the exit code:
 rem 0 stops the launcher, 3 restarts at once, another code restarts after 10 seconds.
 setlocal EnableExtensions
@@ -10,8 +11,8 @@ cd /d "%~dp0"
 set "LOG=%~dp0.local_assets\logs\launcher.log"
 if not exist "%~dp0.local_assets\logs" mkdir "%~dp0.local_assets\logs"
 
-if not "%~1"=="" if /i not "%~1"=="test" if /i not "%~1"=="cli" (
-    echo usage: run.bat [cli ^| test [pytest args]] 1>&2
+if not "%~1"=="" if /i not "%~1"=="test" if /i not "%~1"=="cli" if /i not "%~1"=="native" (
+    echo usage: run.bat [cli ^| native ^| test [pytest args]] 1>&2
     exit /b 2
 )
 call :findpython || exit /b 1
@@ -20,6 +21,11 @@ if /i "%~1"=="test" (
     call :venv || exit /b 1
     .venv\Scripts\python.exe -m pip install --quiet -r requirements-dev.txt || exit /b 1
     .venv\Scripts\python.exe -m pytest tests %2 %3 %4 %5 %6 %7 %8 %9
+    exit /b %errorlevel%
+)
+if /i "%~1"=="native" (
+    call :venv_audio || exit /b 1
+    call :native
     exit /b %errorlevel%
 )
 if /i "%~1"=="cli" (
@@ -89,4 +95,22 @@ if errorlevel 1 (
     copy /y requirements-audio.txt .venv\requirements-audio.txt >nul
 )
 .venv\Scripts\python.exe src\discord_voice_code\install_pycord.py || exit /b 1
+exit /b 0
+
+:native
+rem The prebuilt wheels use AVX. The N4100 has no AVX, so they stop with an illegal instruction.
+rem Build both libraries for SSE 4.2 only. This needs the Microsoft C++ Build Tools (INSTALL.md, section 2.4).
+rem The versions are the pins of requirements-audio.txt. pip keeps these builds while the pins stay the same.
+set "GGML_NATIVE=OFF"
+set "GGML_AVX=OFF"
+set "GGML_AVX2=OFF"
+set "GGML_AVX512=OFF"
+set "GGML_FMA=OFF"
+set "GGML_F16C=OFF"
+set "CMAKE_ARGS=-DGGML_NATIVE=OFF -DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_AVX512=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF"
+for /f "tokens=1,2 delims==" %%a in ('findstr /b /i "pywhispercpp== llama-cpp-python==" requirements-audio.txt') do (
+    echo Build of %%a %%b from source; this takes a long time on the N4100
+    .venv\Scripts\python.exe -m pip install --force-reinstall --no-deps --no-cache-dir --no-binary %%a "%%a==%%b" || exit /b 1
+)
+echo Native builds are complete.
 exit /b 0

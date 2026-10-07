@@ -55,4 +55,4 @@ Remove-NetFirewallRule -DisplayName "Voice Code server"
 
 ## Software (I1 to I4)
 
-Keep the software. If necessary, remove it in Settings, Apps. Without the Visual C++ Redistributable (I3), the bot cannot speak.
+Keep the software. If necessary, remove it in Settings, Apps. Without the Visual C++ Redistributable (I3), the bot cannot speak. Without the Build Tools (I4), `run.bat native` cannot build the model libraries.
