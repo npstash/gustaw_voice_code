@@ -159,7 +159,7 @@ Repair is optional: `repair.enabled`.
 - The client trusts only this certificate and does not check the host name. In Python: load `server.crt` as the only trusted certificate, set `check_hostname = False` and keep `verify_mode = CERT_REQUIRED`.
 - Python `ssl` reads a key only from a file. At start, the server writes the key to `.local_assets/tls/` with access for its own account only. It loads the key and deletes the file at once.
 - The server listens on `0.0.0.0` (all network interfaces), port `listen.port`.
-- `server.url` in the bot configuration sets the address of the server, for example `https://127.0.0.1:8443`.
+- `server.url` in the bot configuration sets the address of the server, for example `https://127.0.0.1:38443`.
 - A client on another machine needs a Windows Firewall rule for the port.
 
 Make or replace the certificate:
@@ -406,7 +406,7 @@ discord:
   allowed_user_ids: ["000000000000000000"]   # "*" accepts all users
 
 server:
-  url: https://127.0.0.1:8443
+  url: https://127.0.0.1:38443
   ca_file: ../common/tls/server.crt   # the committed server certificate
   reconnect_s: 5
 
@@ -842,7 +842,7 @@ One file, `config/config.yaml` in the Claude server. Edit it by hand, or use the
 ```yaml
 listen:
   host: 0.0.0.0              # all network interfaces
-  port: 8443
+  port: 38443
   cert_file: ../common/tls/server.crt
 
 server:

@@ -38,7 +38,7 @@ class FakeServer:
         self.commands: list[dict] = []
         self.last_id: str | None = None
         self.queues: list[asyncio.Queue] = []
-        self.config = {"server.reply_replay_s": 600, "listen.port": 8443, "logging.levels.api": "INFO"}
+        self.config = {"server.reply_replay_s": 600, "listen.port": 38443, "logging.levels.api": "INFO"}
         self.drop_next_answers = 0
         self.port: int | None = None
         self._runner: web.AppRunner | None = None

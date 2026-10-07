@@ -230,7 +230,7 @@ def test_stopped_server_refuses_commands_and_other_calls(tmp_path):
     stopped, started, status, values, one, changed, restart = asyncio.run(scenario())
     assert stopped == {"session_state": "stopped"} and started == {"session_state": "idle"}
     assert status["git_commit"] == "0123456789ab"
-    assert {"key": "listen.port", "value": 8443} in values
+    assert {"key": "listen.port", "value": 38443} in values
     assert one == 600
     assert changed == {"key": "listen.port", "value": 9000, "applied": "at_restart"}
     assert restart == {"status": "restarting"}

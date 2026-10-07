@@ -445,6 +445,6 @@ def test_git_credential_helper(tmp_path):
 
 def test_committed_configuration_loads():
     conf = settings.load()
-    assert conf.get("listen.port") == 8443
+    assert conf.get("listen.port") == 38443
     assert settings.applies_at_restart("listen.port")
     assert not settings.applies_at_restart("server.reply_replay_s")

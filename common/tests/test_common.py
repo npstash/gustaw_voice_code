@@ -17,7 +17,7 @@ from voice_code_common import certtool, logs, messages, sse, tls, vault, gitinfo
 SAMPLE = """\
 # top comment
 server:
-  url: https://127.0.0.1:8443   # the server
+  url: https://127.0.0.1:38443   # the server
   reconnect_s: 5
 guard:
   enabled: false

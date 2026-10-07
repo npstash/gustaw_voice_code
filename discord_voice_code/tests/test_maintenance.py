@@ -92,7 +92,7 @@ def test_menus(tmp_path):
     assert "guard.enabled = true" in out["set_guard"] and conf.get("guard.enabled") is True
     assert conf.get("discord.allowed_user_ids") == ["111", "222"]
     assert "not true or false" in out["bad_value"]
-    assert "listen.port = 8443" in out["server"]
+    assert "listen.port = 38443" in out["server"]
     assert out["server_set"].startswith("listen.port = 9000: applies at restart.")
     assert server_config["listen.port"] == 9000
     assert out["server_bad"].startswith("listen.port: 'x' is not an integer")
