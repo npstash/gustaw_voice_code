@@ -488,7 +488,7 @@ def main() -> int:
     plan = ModelPlan(conf.get, settings.MODELS_DIR)
     try:
         asyncio.run(downloader.fetch_all(plan.files(), settings.MODELS_DIR))
-    except downloader.DownloadError as exc:
+    except (downloader.DownloadError, OSError) as exc:
         log_watchdog.error("Models not available: %s", exc)
         return 1
 
@@ -501,3 +501,6 @@ def main() -> int:
         return asyncio.run(start())
     except KeyboardInterrupt:
         return 0
+    except Exception:  # noqa: BLE001 - write the cause to the log, then let the launcher restart
+        log_watchdog.exception("The bot stopped with an error")
+        return 1

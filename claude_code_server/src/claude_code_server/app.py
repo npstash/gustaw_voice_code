@@ -162,5 +162,8 @@ def main() -> int:
         code = asyncio.run(server.run())
     except KeyboardInterrupt:
         code = 0
+    except Exception:  # noqa: BLE001 - write the cause to the log, then let the launcher restart
+        log.exception("The server stopped with an error")
+        code = 1
     log.info("Claude server ends with exit code %s", code)
     return code
