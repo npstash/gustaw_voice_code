@@ -72,7 +72,7 @@ async def fetch(http: aiohttp.ClientSession, model_file: ModelFile, folder: Path
         raise DownloadError(f"{target.name}: {exc}") from None
     if target.is_file() and (size is None or target.stat().st_size == size):
         if model_file.sha256 is None or _sha256(target) == model_file.sha256.lower():
-            log.info("%s is present", target.name)
+            log.debug("%s is present", target.name)
             return target
         log.warning("%s has a wrong SHA-256; download again", target.name)
     part = target.with_name(target.name + ".part")

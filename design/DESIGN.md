@@ -282,6 +282,11 @@ The bot speaks a short message for each failure that you must know about. Exampl
 
 Each line has the time, the level, the component and the message. Levels: `ERROR`, `WARNING`, `INFO`, `DEBUG`. Each component has its own level.
 
+Use these levels:
+
+- `INFO`: the results that you see as a user: commands that the bot sends, replies, notices, status texts of Claude. Also lifecycle changes: start, stop, connections, joins and leaves of the voice channel.
+- `DEBUG`: frequent lines that only show that the system is active: utterances, discarded noise, transcriptions, inputs that the guard discards, spoken messages, status cues, model files that are present, health lines.
+
 ### 14.2 Voice client log
 
 Destinations: the log channel and a local log file in `.local_assets/logs/`. Both get the same lines.
@@ -294,15 +299,15 @@ Components:
 | Component | Examples of log lines |
 | --- | --- |
 | `watchdog` | Voice reconnects, server reconnects. At DEBUG: a periodic health line. |
-| `voice_capture` | Voice connection, speakers, packets. |
-| `segmenter` | End of utterances (INFO). Start of utterances and discarded noise (DEBUG). |
-| `transcription` | Raw text (INFO). Inputs that the guard discarded (INFO). |
+| `voice_capture` | Voice connection, users that join and leave the voice channel (INFO). New speakers and packets (DEBUG). |
+| `segmenter` | Start and end of utterances, discarded noise (DEBUG). |
+| `transcription` | Raw text and inputs that the guard discarded (DEBUG). |
 | `repair` | Text before and after a change (INFO). |
 | `server_client` | Commands sent, replies, status and notices received (INFO), server errors (ERROR), connection state. |
-| `feedback` | Spoken messages, status cues. |
-| `downloader` | Download progress and checks. |
+| `feedback` | Changes of the language models (INFO). Spoken messages and status cues (DEBUG). |
+| `downloader` | Download progress (INFO). Files that are present (DEBUG). |
 
-- At INFO, the bot log holds the full conversation: your text and the replies of Claude.
+- At INFO, the bot log holds the full conversation: the commands that the bot sends and the replies of Claude.
 - The default level of all components is INFO.
 - At DEBUG, the watchdog writes a health line every `watchdog.heartbeat_s` seconds.
 - The health line shows the voice connection, the server connection, the bot state and free memory.

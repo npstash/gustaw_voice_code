@@ -150,3 +150,4 @@
 - 20261007-193207-01 authored Nestor 86ea38ac7b45 The bot joins the voice channel when an allowed user, or any user with the wildcard, enters it
 - 20261007-193207-02 authored Nestor 86ea38ac7b45 Discarded noise is logged at DEBUG level
 - 20261007-193207-03 authored Nestor 86ea38ac7b45 Model library wheels built for the Celeron N4100 are committed in deployment/celeron, and the launcher installs them when they exist
+- 20261007-202206-00 authored Nestor 28e7c99aa07b INFO logs show user-visible results and lifecycle and status changes; frequent lines that only show activity are DEBUG

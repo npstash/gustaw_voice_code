@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import re
 import time
 from collections.abc import Callable
@@ -336,7 +337,8 @@ class ClaudeSession:
                 log.info("API retry %s of %s", data.get("attempt"), data.get("max_retries"))
         elif isinstance(message, RateLimitEvent):
             info = message.rate_limit_info
-            log.info("Rate limit: %s %s", info.status, info.rate_limit_type or "")
+            level = logging.DEBUG if info.status == "allowed" else logging.WARNING
+            log.log(level, "Rate limit: %s %s", info.status, info.rate_limit_type or "")
         elif isinstance(message, ResultMessage):
             self._save_session_id(message.session_id)
             self._result(message)

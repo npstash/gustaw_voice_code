@@ -203,7 +203,7 @@ class VoiceBot:
                 max_utterance_ms=int(self.get("segmenter.max_utterance_ms")),
                 name=str(user_id))
             self._downmixers[user_id] = self.Downmixer()
-            log_capture.info("New speaker %s", user_id)
+            log_capture.debug("New speaker %s", user_id)
         return self._segmenters[user_id]
 
     def on_audio(self, user_id: int, pcm: bytes, now: float) -> None:
@@ -265,12 +265,12 @@ class VoiceBot:
         model = self.plan.first_path(self.plan.whisper_name(self.language))
         raw = await asyncio.to_thread(self.transcriber.transcribe, job.utterance.audio, model,
                                       self.plan.whisper_language(self.language))
-        log_transcription.info("Raw text: %s", raw)
+        log_transcription.debug("Raw text: %s", raw)
         text = raw
         if self.get("guard.enabled"):
             guarded = guard.apply(raw, self.get("guard.phrase"))
             if guarded is None:
-                log_transcription.info("Discarded, no guard phrase: %s", raw)
+                log_transcription.debug("Discarded, no guard phrase: %s", raw)
                 await self.feedback.say_key("incomplete")
                 return
             text = guarded
@@ -374,10 +374,10 @@ class VoiceBot:
         if int(self.get("discord.guild_id")) not in {g.id for g in self.bot.guilds}:
             log_watchdog.error("The bot is not a member of the server %s. Invite it with the OAuth2 URL "
                                "of the Discord Developer Portal", self.get("discord.guild_id"))
-        channel = await self._channel("discord.log_channel_id")
-        if channel is not None:
+        log_channel = await self._channel("discord.log_channel_id")
+        if log_channel is not None:
             async def send_log(text: str) -> None:
-                await channel.send(text, allowed_mentions=self.discord.AllowedMentions.none())
+                await log_channel.send(text, allowed_mentions=self.discord.AllowedMentions.none())
             self.channel_log.attach(send_log)
         else:
             log_watchdog.error("The log channel %s is not available", self.get("discord.log_channel_id"))

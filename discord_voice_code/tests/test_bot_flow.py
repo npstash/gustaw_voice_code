@@ -271,19 +271,6 @@ def test_voice_presence_joins_for_allowed_users_and_leaves_when_empty(tmp_path):
     assert asyncio.run(scenario()) == ["join", "leave", "join"]
 
 
-def test_noise_is_logged_at_debug(caplog):
-    import logging
-
-    from discord_voice_code.segmenter import Segmenter
-
-    seg = Segmenter(lambda f: f[0] == 1, frame_ms=20, packet_gap_ms=2000, silence_timeout_ms=200,
-                    min_utterance_ms=500, max_utterance_ms=90000)
-    with caplog.at_level(logging.DEBUG, logger="voice_code.segmenter"):
-        for frame in [b"\x01" * 640] * 5 + [b"\x00" * 640] * 20:
-            seg.feed(frame, 0.0)
-    noise = [r for r in caplog.records if "Noise discarded" in r.getMessage()]
-    assert noise and all(r.levelno == logging.DEBUG for r in noise)
-
 
 def test_restart_sends_the_reply_then_ends_with_exit_code_3(tmp_path):
     async def scenario():
@@ -314,3 +301,72 @@ def test_restart_sends_the_reply_then_ends_with_exit_code_3(tmp_path):
     events, code = asyncio.run(scenario())
     assert events == [("sent", "The bot restarts."), ("closed", None)]
     assert code == 3
+
+
+def test_log_lines_go_to_the_log_channel_only(tmp_path):
+    async def scenario():
+        bot, server, spoken = await make(tmp_path)
+        bot.conf.set("discord.log_channel_id", 444, save=False)
+        sent = {444: [], VOICE_CHANNEL: []}
+
+        def channel(cid):
+            async def send(text, **kwargs):
+                sent[cid].append(text)
+            return SimpleNamespace(id=cid, send=send, voice_states={}, name=str(cid),
+                                   guild=SimpleNamespace(get_member=lambda uid: None))
+
+        channels = {444: channel(444), VOICE_CHANNEL: channel(VOICE_CHANNEL)}
+        bot.bot = SimpleNamespace(user="Voice Code#1", guilds=[], get_channel=channels.get)
+
+        async def no_start():
+            return None
+
+        bot.server.start = no_start
+        logs.add_handler(bot.channel_log)
+        try:
+            await bot._on_ready()
+            logs.get("watchdog").info("a line for the log channel")
+            await bot.channel_log.flush_once()
+            return sent
+        finally:
+            logs.remove_handler(bot.channel_log)
+            await bot.channel_log.close_async()
+            await finish(bot, server)
+
+    sent = asyncio.run(scenario())
+    assert sent[VOICE_CHANNEL] == []
+    assert any("a line for the log channel" in m for m in sent[444])
+
+
+def _segmenter_records(frames, min_ms):
+    import logging
+
+    from discord_voice_code.segmenter import Segmenter
+
+    records = []
+    handler = logging.Handler()
+    handler.emit = records.append
+    logger = logging.getLogger("voice_code.segmenter")
+    old = logger.level
+    logger.setLevel(logging.DEBUG)
+    logger.addHandler(handler)
+    try:
+        seg = Segmenter(lambda f: f[0] == 1, frame_ms=20, packet_gap_ms=2000, silence_timeout_ms=200,
+                        min_utterance_ms=min_ms, max_utterance_ms=90000)
+        for frame in frames:
+            seg.feed(frame, 0.0)
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(old)
+    return records
+
+
+def test_noise_and_end_of_utterance_are_debug():
+    import logging
+
+    speech, silence = b"\x01" * 640, b"\x00" * 640
+    noise = _segmenter_records([speech] * 5 + [silence] * 20, 500)
+    ends = _segmenter_records([speech] * 20 + [silence] * 20, 100)
+    assert any("Noise discarded" in r.getMessage() for r in noise)
+    assert any("End of utterance" in r.getMessage() for r in ends)
+    assert all(r.levelno == logging.DEBUG for r in noise + ends)

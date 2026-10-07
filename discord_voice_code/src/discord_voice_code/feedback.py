@@ -70,7 +70,7 @@ class Feedback:
         language = language or self.language
         pcm = await self._speak(text, language)
         async with self._output:
-            log.info("Spoken (%s): %s", language, text)
+            log.debug("Spoken (%s): %s", language, text)
             await self._play(pcm)
 
     async def sound(self, pcm: bytes) -> None:
@@ -118,7 +118,7 @@ class Feedback:
         status = self.latest_status
         if status is None:
             return
-        log.info("Status cue (%s): %s", why, status["text"])
+        log.debug("Status cue (%s): %s", why, status["text"])
         self._cueing = True
         try:
             await self.say(status["text"])
