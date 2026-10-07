@@ -18,7 +18,7 @@ These are global installs. Install them only with the approval of the owner (rul
 
 Use Python 3.12 or later, 64-bit. numpy needs 3.12 or later. CI uses 3.12.
 
-- Check: `py -3.12 --version`
+- Check: `python --version`. It must show 3.12 or later. The `py` launcher is optional: the launchers also use `python` on the `PATH`.
 - Install: `winget install -e --id Python.Python.3.12`
 
 ### 2.2 Git for Windows (always necessary)
@@ -113,6 +113,7 @@ These change Windows settings. Run them in an administrator Command Prompt, afte
    - `Claude Code voice_code 01`, secret `token`: the output of `claude setup-token`.
 
    In the Discord Developer Portal, turn on the Message Content intent of the bot.
+   Invite the bot to the Discord server. Open `https://discord.com/oauth2/authorize?client_id=<application ID>&scope=bot&permissions=3214336` and select the server. The permissions are View Channels, Send Messages, Read Message History, Connect and Speak. If the channels are private, give the bot access to them.
 5. Write the configuration of each part:
    - `projects\voice_code\claude_code_server\config\config.yaml`: `claude.repo_path` and the listen address.
    - `projects\voice_code\discord_voice_code\config\config.yaml`: `server.url`. The Discord IDs are already in the committed file.

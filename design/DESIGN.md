@@ -44,11 +44,13 @@ Repository layout: the group `projects/voice_code/` holds five projects.
 | CPU | Intel Celeron N4100, 4 cores, 1.1–2.4 GHz. No AVX instructions. |
 | Memory | 4 GB installed, 3.83 GB usable |
 | OS | Windows 10 Pro, version 21H2, build 19044 |
+| Python | 3.14, in `C:\Program Files\Python314`. No `py` launcher. |
 
 Constraints:
 
 - Memory is tight. See section 23.
-- The CPU has no AVX. Prebuilt model libraries can fail on it. See section 22.
+- The CPU has no AVX. The prebuilt wheels of `pywhispercpp` and `llama-cpp-python` stop with an illegal instruction on it (seen on 2026-10-07). The launcher installs wheels built without AVX. See section 22.
+- The OS changes for Voice Code are in `projects/voice_code/deployment/os_changes.md`.
 
 # Part A — Voice client
 
@@ -88,6 +90,7 @@ Only one heavy model is in memory at a time. The order is: load Whisper, transcr
 
 - Library: Pycord (`py-cord`), pinned to the commit of pull request #3159. That commit adds DAVE voice receive.
 - Install Pycord from a GitHub archive URL, not from a git URL.
+- The archive at this commit does not install as it is. It has no version, and its package list does not include three voice packages. `install_pycord.py` gives the version and adds the packages.
 - Convert each audio chunk to mono: use the average of L and R.
 - Then resample it from 48 kHz to 16 kHz with soxr.
 - Keep one segmenter for each allowed speaker.
@@ -128,6 +131,8 @@ The guard is optional. It detects input that the network cut short.
 
 Repair is optional: `repair.enabled`.
 
+On zotac1, repair is off. One repair took 64 seconds and changed the meaning of the command (2026-10-07).
+
 - Engine: llama.cpp through the Python binding `llama-cpp-python`.
 - Model: Qwen2.5-0.5B-Instruct, 4-bit GGUF (Q4_K_M), from the downloader. About 0.5–0.6 GB in memory.
 - The prompt asks for one cleaned instruction on one line. It fixes misheard technical and git words. It must never add intent. Empty or unusable input gives empty output.
@@ -164,6 +169,7 @@ Repair is optional: `repair.enabled`.
 - The server listens on `0.0.0.0` (all network interfaces), port `listen.port`.
 - `server.url` in the bot configuration sets the address of the server, for example `https://127.0.0.1:38443`.
 - A client on another machine needs a Windows Firewall rule for the port.
+- Connections to public services (Discord, Hugging Face) use the certificate check of the OS, through `truststore`. On Windows, Python alone cannot get a root certificate that the OS did not load yet.
 
 Make or replace the certificate:
 
@@ -285,6 +291,7 @@ Each line has the time, the level, the component and the message. Levels: `ERROR
 Use these levels:
 
 - `INFO`: the results that you see as a user: commands that the bot sends, replies, notices, status texts of Claude. Also lifecycle changes: start, stop, connections, joins and leaves of the voice channel.
+- `ERROR`: also each unexpected error. Each part writes it with its traceback to its log file before it stops.
 - `DEBUG`: frequent lines that only show that the system is active: utterances, discarded noise, transcriptions, inputs that the guard discards, spoken messages, status cues, model files that are present, health lines.
 
 ### 14.2 Voice client log
@@ -356,7 +363,7 @@ The server sends `notice` events for facts about the Claude session: the Claude 
 | 2 | Start Claude | The server opens the Claude session (resume). |
 | 3 | Stop Claude | If a command runs, the server interrupts it with the SDK `interrupt()`. Then it closes the Claude session. |
 | 4 | Restart Claude | Stop Claude, then Start Claude. |
-| 5 | Restart bot | Full restart of the bot. Its launcher gets the latest `main` first (section 19). |
+| 5 | Restart bot | Full restart of the bot. The bot sends its answer first, then ends with exit code 3. Its launcher gets the latest `main` first (section 19). |
 | 6 | Restart server | Full restart of the server. Its launcher gets the latest `main` first. |
 | 7 | Log levels | Opens the log level menu of the bot (16.4). |
 | 8 | Edit configuration | Opens the configuration menu of the bot (16.5). |
@@ -442,7 +449,7 @@ transcription:
   threads: 4
 
 repair:
-  enabled: true
+  enabled: false               # off on zotac1 (section 10)
   model: qwen25_0_5b           # a name in "models"
   max_tokens: 640
   temperature: 0.0             # 0.0-0.2
@@ -546,6 +553,12 @@ Each part has `run.bat` (zotac1) and `run.sh` (CI and Linux). Each launcher does
    - `0`: stop. The launcher ends.
    - `3`: restart requested. Go to step 1 at once.
    - Other: crash. Wait 10 seconds. Go to step 1.
+
+- The launcher uses Python 3.12 or later: the `py` launcher, else `python` on the `PATH`.
+- The launcher shows its steps and the commit of the code on the console and in the launcher log. The output of git and pip goes only to the launcher log.
+- On Windows, the loop runs from a copy of `run.bat` in `.local_assets\launcher\`. Thus a pull can change `run.bat` while the loop runs. A change of `run.bat` applies at the next manual start.
+- The launcher of the voice client also installs Pycord (section 6) and the Celeron wheels (section 22).
+- Other verbs of the voice client launcher: `cli` (section 12.6), `test` (section 12.7) and `native` (section 22).
 
 No script changes a dependency version. The owner changes a pin by hand.
 
@@ -900,17 +913,24 @@ Install everything with pip. The SDK wheel bundles Claude Code (section 20.1).
 | `davey` | Client | DAVE encryption | Yes |
 | `webrtcvad-wheels` | Client | Voice activity detection | Yes |
 | `soxr`, `numpy` | Client | Resampling | Yes. numpy needs Python 3.12 or later. |
-| `pywhispercpp` | Client | Whisper | Yes. It can fail on a CPU without AVX. |
-| `llama-cpp-python` | Client | Repair | Not on PyPI. A CPU wheel index has one. It can fail on a CPU without AVX. |
+| `pywhispercpp` | Client | Whisper | Yes, but it stops on the N4100 (no AVX). Use the Celeron wheel. |
+| `llama-cpp-python` | Client | Repair | Not on PyPI. A CPU wheel index has one. It can stop on the N4100 (no AVX). Use the Celeron wheel. |
 | `piper-tts` | Client | Speech | Yes (with `onnxruntime`) |
 | `aiohttp` | Both | HTTPS client and server, SSE | Yes |
 | `lingua-language-detector` | Server | Language of replies | Yes |
 | `claude-agent-sdk` | Server | Claude Code | Yes, pinned to 0.2.159 (section 20.1) |
 | `ruamel.yaml` | Both | Configuration | Yes |
-| `cryptography` | Both | Vault (`credstore`) | Yes |
+| `cryptography` | Both | Vault (`credstore`), certificate tool | Yes |
+| `jsonschema` | Both | Check of the messages (section 20.10) | Yes |
+| `truststore` | Both | Certificate check of the OS for public services (section 12.1) | Yes |
 | `pytest` | Both | Tests | Yes |
 
-If a model library fails on the N4100, build it from source on zotac1. That needs the Microsoft C++ Build Tools. See `INSTALL.md`.
+On the N4100, the prebuilt wheels of `pywhispercpp` and `llama-cpp-python` stop with an illegal instruction.
+
+- `run.bat native` of the voice client builds both for SSE 4.2 only. This needs the Microsoft C++ Build Tools.
+- The wheels are committed in `projects/voice_code/deployment/celeron/`.
+- At each start, the launcher of the voice client installs the wheels of that folder that agree with its Python version and with the pins.
+- After a change of a pin or of the Python version, build the wheels again. See `INSTALL.md`, section 4.
 
 ## 23. Memory
 
@@ -927,6 +947,21 @@ Estimates:
 
 - The peak is during repair.
 - If memory is too small, first set `repair.enabled: false`.
+
+Measured on zotac1 on 2026-10-07:
+
+| Item | Value |
+| --- | --- |
+| Free memory, with the Claude desktop app open and the bot stopped | 725 MB of 3.9 GB |
+| Claude desktop app | about 0.6 GB |
+| TeamViewer | about 0.2 GB |
+| Defender (`MsMpEng.exe`), real-time protection off | 114 MB |
+| Claude Code process | 65 MB in RAM, 290 MB private |
+| Transcription of an utterance with 1 s of speech | 15 s, from the end of the utterance to the text |
+| Repair of that text | 64 s |
+
+- Repair is off on zotac1 (section 10).
+- `projects/voice_code/deployment/` holds the OS changes that free memory, and how to undo them.
 
 ## 24. Implementation order
 
@@ -945,3 +980,9 @@ Estimates:
 10. Voice client: speech output, sounds and status cues.
 11. Voice client: command channel, menus and typed commands (12.5).
 12. Bring-up on zotac1, including the scripts for the scheduled tasks (section 19.3).
+
+Status on 2026-10-07:
+
+- Steps 1 and 3 to 11 are done. The tests of all projects pass.
+- Step 2: DAVE voice receive and playback work. The model libraries work with the Celeron wheels. Section 23 gives the times.
+- Step 12 is in progress. Both parts run on zotac1 from their launchers. The scheduled tasks are not installed yet.
