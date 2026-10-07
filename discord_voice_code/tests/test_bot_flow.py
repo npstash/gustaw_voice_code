@@ -56,6 +56,7 @@ async def make(tmp_path, **changes):
     conf.set("server.ca_file", server.cert.as_posix())
     conf.set("discord.voice_channel_id", VOICE_CHANNEL)
     conf.set("discord.allowed_user_ids", ["7"])
+    conf.set("repair.enabled", True)    # the tests cover repair; the committed file can have it off
     for key, value in changes.items():
         conf.set(key.replace("__", "."), value)
     bot = bot_module.VoiceBot(conf, FakeSecrets({"server_user": USER, "server_password": PASSWORD,
@@ -282,3 +283,34 @@ def test_noise_is_logged_at_debug(caplog):
             seg.feed(frame, 0.0)
     noise = [r for r in caplog.records if "Noise discarded" in r.getMessage()]
     assert noise and all(r.levelno == logging.DEBUG for r in noise)
+
+
+def test_restart_sends_the_reply_then_ends_with_exit_code_3(tmp_path):
+    async def scenario():
+        bot, server, spoken = await make(tmp_path)
+        bot.conf.set("discord.command_channel_id", 333, save=False)
+        events = []
+
+        async def send(text, **kwargs):
+            events.append(("sent", text.splitlines()[0]))
+
+        async def close():
+            events.append(("closed", None))
+
+        async def start(token):
+            await asyncio.sleep(0)
+            raise RuntimeError("Session is closed")
+
+        bot.bot = SimpleNamespace(close=close, start=start, user=None)
+        msg = SimpleNamespace(author=SimpleNamespace(bot=False, id=7), channel=SimpleNamespace(id=333, send=send),
+                              content="5")
+        try:
+            await bot._on_message(msg)
+            code = await bot.run()
+            return events, code
+        finally:
+            await server.stop()
+
+    events, code = asyncio.run(scenario())
+    assert events == [("sent", "The bot restarts."), ("closed", None)]
+    assert code == 3

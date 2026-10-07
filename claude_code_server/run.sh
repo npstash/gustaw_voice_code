@@ -37,6 +37,7 @@ while true; do
     if ! out=$(git pull --ff-only 2>&1 && git -C "$(git rev-parse --show-toplevel)" submodule update --init 2>&1); then
         note "git pull failed; the current code starts: $out"
     fi
+    note "the code is at commit $(git rev-parse --short HEAD)"
     if ! venv >>"$log" 2>&1; then
         note "the venv update failed; retry in 10 seconds"
         sleep 10

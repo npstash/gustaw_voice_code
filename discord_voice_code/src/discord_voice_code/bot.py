@@ -69,6 +69,7 @@ class VoiceBot:
         self.started = time.monotonic()
         self.commit = gitinfo.git_commit(settings.PROJECT)
         self.exit_code = 0
+        self._restart_pending = False
 
         self.server = ServerClient(
             self.get("server.url"), tls.client_context(settings.resolve(self.get("server.ca_file"))),
@@ -131,9 +132,17 @@ class VoiceBot:
         await self.feedback.sound(sounds.listen_sound())
 
     def restart(self) -> None:
-        """Restart bot: end with exit code 3. The launcher starts the bot again."""
+        """Restart bot: end with exit code 3. The launcher starts the bot again.
+
+        The bot closes only after it sent the reply of the command channel (_on_message).
+        """
         self.exit_code = RESTART
-        asyncio.get_running_loop().create_task(self.bot.close())
+        self._restart_pending = True
+
+    async def _close_for_restart(self) -> None:
+        log_watchdog.info("Restart of the bot")
+        await self.channel_log.flush_once()
+        await self.bot.close()
 
     # --- audio output ------------------------------------------------------------------
 
@@ -503,6 +512,8 @@ class VoiceBot:
             output = await self.menu.handle(msg.content)
             for part in pack(output.splitlines()):
                 await msg.channel.send(part, allowed_mentions=self.discord.AllowedMentions.none())
+            if self._restart_pending:
+                await self._close_for_restart()
         elif channel_id == int(self.get("discord.voice_channel_id")):
             if not allowed:
                 return
@@ -540,6 +551,10 @@ class VoiceBot:
         await self._load_language(self.language)
         try:
             await self.bot.start(self.secrets.get("discord_bot_token"))
+        except Exception:  # noqa: BLE001
+            # After close() for a restart, Pycord can fail on its closed session. That is not an error.
+            if self.exit_code != RESTART:
+                raise
         finally:
             for task in self._tasks:
                 task.cancel()

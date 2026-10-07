@@ -42,6 +42,7 @@ if errorlevel 1 (
 ) else (
     for /f "delims=" %%r in ('git rev-parse --show-toplevel') do git -C "%%r" submodule update --init >>"%LOG%" 2>&1
 )
+for /f %%c in ('git rev-parse --short HEAD') do call :note the code is at commit %%c
 call :note update of the venv; the first time this takes several minutes
 call :venv_audio >>"%LOG%" 2>&1
 if errorlevel 1 (

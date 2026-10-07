@@ -229,10 +229,14 @@ def test_downloader(tmp_path):
     assert not (folder / "model.bin.part").exists()
 
 
-def test_model_plan():
-    conf = settings.load()
+def test_model_plan(tmp_path):
+    conf = copy_config(tmp_path)
     plan = ModelPlan(conf.get, settings.MODELS_DIR)
+    conf.set("repair.enabled", True, save=False)
     assert plan.names() == ["whisper_tiny_en", "whisper_tiny", "piper_en", "piper_gosia", "qwen25_0_5b"]
+    conf.set("repair.enabled", False, save=False)
+    assert "qwen25_0_5b" not in plan.names()
+    conf.set("repair.enabled", True, save=False)
     assert plan.whisper_name("pl") == "whisper_tiny" and plan.whisper_language("pl") == "pl"
     assert plan.first_path("piper_en", ".onnx").name == "en_US-lessac-medium.onnx"
     assert len(plan.files()) == 7
