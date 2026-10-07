@@ -38,7 +38,7 @@ transcription:
   threads: 4
 
 repair:
-  enabled: true
+  enabled: false               # off on zotac1: 64 s for each command, and it changed the meaning (2026-10-07)
   model: qwen25_0_5b           # a name in "models"
   max_tokens: 640
   temperature: 0.0             # 0.0-0.2
