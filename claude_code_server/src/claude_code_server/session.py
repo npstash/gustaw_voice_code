@@ -51,7 +51,8 @@ NOTICE_GAVE_UP = "Claude Code stopped too often. Claude is stopped. Use Start Cl
 NOTICE_LOGIN = "Claude login expired"
 REPLY_DONE = "Done."
 REPLY_UNKNOWN = "Unknown command /{name}"
-MODEL_SET = "Set model to"
+# A slash command whose confirmation starts with this text is kept in the configuration key.
+KEPT = {"model": ("Set model to", "claude.model"), "effort": ("Set effort level to", "claude.effort")}
 
 
 class Busy(RuntimeError):
@@ -168,6 +169,7 @@ class ClaudeSession:
             cwd=str(check_repo_path(self.get("claude.repo_path"))),
             resume=resume,
             model=self.get("claude.model") or None,
+            effort=self.get("claude.effort") or None,
             permission_mode=self.get("claude.permission_mode"),
             can_use_tool=self._approve,
             disallowed_tools=["AskUserQuestion"],
@@ -402,26 +404,27 @@ class ClaudeSession:
                 # The output of Claude Code commands is English.
                 reply = reply if reply.strip() else REPLY_DONE
                 language = "en"
-                self._keep_model(command.slash, reply)
+                self._keep_setting(command.slash, reply)
             else:
                 language = self.language.update(reply)
             log.info("Reply %s (%s): %s", command.id, language, reply)
             self.hub.reply(command.id, reply, language)
         self._set_state("idle")
 
-    def _keep_model(self, slash: Slash, reply: str) -> None:
-        """/model <name>: write the model into the configuration, so that it stays after a restart."""
-        if slash.name != "model" or not slash.args or not reply.startswith(MODEL_SET):
+    def _keep_setting(self, slash: Slash, reply: str) -> None:
+        """/model and /effort: write the value into the configuration, so that it stays after a restart."""
+        if slash.name not in KEPT or not slash.args or self._set_config is None:
             return
-        model = slash.args.split()[0]
-        if self._set_config is None:
+        confirmation, key = KEPT[slash.name]
+        if not reply.startswith(confirmation):
             return
+        value = slash.args.split()[0]
         try:
-            self._set_config("claude.model", model)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("claude.model was not saved: %s", exc)
+            self._set_config(key, value)
+        except Exception as exc:  # noqa: BLE001 - for example a value that the validator refuses
+            log.warning("%s was not saved: %s", key, exc)
             return
-        log.info("claude.model is now %s", model)
+        log.info("%s is now %s", key, value)
 
     # --- watchdog ---------------------------------------------------------------
 

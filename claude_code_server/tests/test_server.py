@@ -473,6 +473,8 @@ def test_slash_commands_have_no_prefix_done_and_unknown(tmp_path):
         sid = client.session_id
         if prompt == "/compact":
             return [init(sid), result(sid, "")]
+        if prompt.startswith("/effort"):
+            return [init(sid), result(sid, "Set effort level to high (this session only): more work")]
         return [init(sid), result(sid, "Set model to `Sonnet` for this session only")]
 
     behaviour.answer = answer
@@ -481,7 +483,7 @@ def test_slash_commands_have_no_prefix_done_and_unknown(tmp_path):
         async with Harness(tmp_path, behaviour) as h:
             await h.connect_events()
             replies = []
-            for text_ in ("/compact", "/claude model sonnet", "/status", "/claude reset"):
+            for text_ in ("/compact", "/claude model sonnet", "/status", "/claude reset", "/effort high"):
                 start = len(h.events)
                 cid, status, _ = await h.command(text_)
                 assert status == 202
@@ -492,11 +494,12 @@ def test_slash_commands_have_no_prefix_done_and_unknown(tmp_path):
                         break
                     await asyncio.sleep(0.01)
                 replies.append(reply[1])
-            return behaviour.clients[-1], replies, h.config.get("claude.model")
+            return behaviour.clients[-1], replies, h.config.get("claude.model"), h.config.get("claude.effort")
 
-    client, replies, model = run(scenario())
-    assert client.prompts == ["/compact", "/model sonnet", "/reset"]      # no voice-mode prefix
-    assert client.options.model == "opus"
+    client, replies, model, effort = run(scenario())
+    assert client.prompts == ["/compact", "/model sonnet", "/reset", "/effort high"]   # no voice-mode prefix
+    assert client.options.model == "opus" and client.options.effort == "medium"
+    assert effort == "high"
     assert [r["message"] for r in replies[:3]] == ["Done.", "Set model to `Sonnet` for this session only",
                                                   "Unknown command /status"]
     assert all(r["language"] == "en" for r in replies)

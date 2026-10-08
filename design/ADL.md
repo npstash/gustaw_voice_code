@@ -170,3 +170,4 @@
 - 20261008-170432-01 generated Opus-5.5 7f75ef829713 Slash command replies have the language en
 - 20261008-170432-02 generated Opus-5.5 7f75ef829713 /model is kept in claude.model only when Claude Code replies "Set model to"
 - 20261008-171000-00 authored Nestor 66d42d900761 The server implements no slash command that the SDK does not provide; such commands get "Unknown command /name"
+- 20261008-171100-00 authored Nestor cbaa083f6e1a The effort of the Claude session is claude.effort, default medium; /effort <level> writes it

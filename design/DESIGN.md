@@ -871,7 +871,7 @@ There is no time limit for a command. A long command that sends events (tool use
 - If the name is not in this list, the server does not send the command. The reply is "Unknown command /name". Commands such as `/status`, `/resume`, `/permissions`, `/memory`, `/rewind`, `/login` and `/help` are not available in the SDK.
 - If the list is not available, the server sends each slash command to Claude Code.
 - The reply is the output of the command, in English. If the command gives no output, the reply is "Done.".
-- `/model <name>`: when Claude Code confirms the change ("Set model to ..."), the server writes `<name>` into `claude.model`. The next session uses it.
+- `/model <name>` and `/effort <level>`: when Claude Code confirms the change ("Set model to ...", "Set effort level to ..."), the server writes the value into `claude.model` or `claude.effort`. The next session uses it.
 - After `/clear`, the server saves the new session ID as for each session (20.2).
 - The server logs each slash command at INFO.
 
@@ -893,6 +893,7 @@ claude:
   git_credentials: {entry: "GitHub npstash/all 01", key: token}   # an example
   permission_mode: auto
   model: opus                # an alias or a full model ID; /model <name> changes it (20.13)
+  effort: medium             # low, medium, high, xhigh or max; /effort <level> changes it (20.13)
   voice_mode_prefix: "[Voice mode] This command was spoken. The reply will be spoken."
   silence_restart_s: 3600
 

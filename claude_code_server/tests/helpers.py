@@ -62,7 +62,7 @@ class Behaviour:
         self.session_ids: list[str] = []
         self.clients: list["FakeClient"] = []
         # The slash commands that get_server_info reports, in the format of Claude Code.
-        self.commands: list[dict] = [{"name": "compact"}, {"name": "model"},
+        self.commands: list[dict] = [{"name": "compact"}, {"name": "model"}, {"name": "effort"},
                                      {"name": "clear", "aliases": ["reset", "new"]}]
 
     def new_session_id(self, resume: str | None) -> str:
@@ -143,6 +143,7 @@ claude:
   git_credentials: {{entry: "GitHub test 01", key: token}}
   permission_mode: auto
   model: opus
+  effort: medium
   voice_mode_prefix: "[Voice mode] This command was spoken. The reply will be spoken."
   silence_restart_s: 3600
 language:

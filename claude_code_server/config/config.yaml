@@ -14,6 +14,7 @@ claude:
   git_credentials: {entry: "GitHub npstash/all 01", key: token}   # an example
   permission_mode: auto
   model: opus                # an alias or a full model ID; /model <name> changes it
+  effort: medium             # low, medium, high, xhigh or max; /effort <level> changes it
   voice_mode_prefix: "[Voice mode] This command was spoken. The reply will be spoken."
   silence_restart_s: 3600    # an open command with no SDK event for this time restarts the server
 

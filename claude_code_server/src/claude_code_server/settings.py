@@ -21,6 +21,7 @@ RESTART_PREFIXES = (
     "claude.git_credentials",
     "claude.permission_mode",
     "claude.model",
+    "claude.effort",
 )
 
 
@@ -46,6 +47,7 @@ VALIDATORS = {
                                          "dontAsk", "auto"),
     "claude.voice_mode_prefix": lambda v: None,
     "claude.model": lambda v: None,
+    "claude.effort": cfg.one_of("low", "medium", "high", "xhigh", "max"),
     "claude.silence_restart_s": cfg.number_range(1),
     "language.supported": _languages,
     "language.default": cfg.one_of(*LANGUAGES),
