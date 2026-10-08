@@ -32,7 +32,7 @@ if /i not "%~1"=="__loop" (
 )
 call :note the launcher log is %LOG%; the server log is %HERE%.local_assets\logs\server.log
 :loop
-git pull --ff-only >>"%LOG%" 2>&1
+call :pull
 if errorlevel 1 (
     call :note git pull failed; the current code starts
 ) else (
@@ -54,6 +54,19 @@ if "%CODE%"=="0" exit /b 0
 if "%CODE%"=="3" goto loop
 ping -n 11 127.0.0.1 >nul
 goto loop
+
+:pull
+rem The server and the bot share the clone. When both restart together, one git pull can fail.
+rem Try again after a wait that differs between the two launchers.
+set "TRIES=0"
+:pull_again
+set /a TRIES+=1
+git pull --ff-only >>"%LOG%" 2>&1
+if not errorlevel 1 exit /b 0
+if %TRIES% geq 3 exit /b 1
+call :note git pull failed; try again in 3 seconds
+ping -n 4 127.0.0.1 >nul
+goto pull_again
 
 :note
 echo %date% %time% launcher %*

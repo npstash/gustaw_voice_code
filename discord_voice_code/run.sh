@@ -14,6 +14,17 @@ mkdir -p "$(dirname "$log")"
 
 note() { printf '%s launcher %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$log"; }
 
+# The server and the bot share the clone. When both restart together, one git pull can fail.
+# Try again after a wait that differs between the two launchers.
+pull() {
+    local i
+    for i in 1 2 3; do
+        git pull --ff-only 2>&1 && return 0
+        [ "$i" -lt 3 ] && sleep 7
+    done
+    return 1
+}
+
 venv() {
     local py=python3.12
     command -v "$py" >/dev/null 2>&1 || py=python3
@@ -62,7 +73,7 @@ case "${1:-}" in
 esac
 
 while true; do
-    if ! out=$(git pull --ff-only 2>&1 && git -C "$(git rev-parse --show-toplevel)" submodule update --init 2>&1); then
+    if ! out=$(pull && git -C "$(git rev-parse --show-toplevel)" submodule update --init 2>&1); then
         note "git pull failed; the current code starts: $out"
     fi
     note "the code is at commit $(git rev-parse --short HEAD)"
