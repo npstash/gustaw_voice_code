@@ -169,3 +169,4 @@
 - 20261008-170432-00 generated Opus-5.5 7f75ef829713 The server reads the slash command list from get_server_info at each session start and from the init and commands_changed events; without a list it sends each slash command
 - 20261008-170432-01 generated Opus-5.5 7f75ef829713 Slash command replies have the language en
 - 20261008-170432-02 generated Opus-5.5 7f75ef829713 /model is kept in claude.model only when Claude Code replies "Set model to"
+- 20261008-171000-00 authored Nestor 66d42d900761 The server implements no slash command that the SDK does not provide; such commands get "Unknown command /name"
