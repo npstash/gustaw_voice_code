@@ -62,12 +62,21 @@ async def make(tmp_path, **changes):
     bot = bot_module.VoiceBot(conf, FakeSecrets({"server_user": USER, "server_password": PASSWORD,
                                                  "discord_bot_token": "x"}))
     spoken = []
+    from discord_voice_code import sounds
+    names = {sounds.listen_sound(): "<listen>", sounds.work_sound(): "<work>", sounds.sent_sound(): "<sent>"}
 
     async def play(pcm):
-        spoken.append(pcm.decode() if pcm[:3] in (b"en|", b"pl|") else "<sound>")
+        spoken.append(pcm.decode() if pcm[:3] in (b"en|", b"pl|") else names[pcm])
         await asyncio.sleep(0.005)
 
     bot.feedback._play = play
+    bot.posted = []        # the text that the bot writes into the text chat of the voice channel
+
+    async def post(text, **kwargs):
+        bot.posted.append(text)
+
+    chat = SimpleNamespace(id=VOICE_CHANNEL, send=post)
+    bot.bot = SimpleNamespace(user=SimpleNamespace(id=999), guilds=[], get_channel={VOICE_CHANNEL: chat}.get)
     bot.voices = FakeVoices()
     bot.plan.first_path = lambda name, suffix="": tmp_path / f"{name}{suffix}"
     bot.raw_text = "git pusch the brunch"
@@ -105,14 +114,16 @@ def test_spoken_command_is_repaired_sent_and_the_reply_spoken(tmp_path):
             bot._utterance(7, Utterance(b"\x00" * 32000, 1000, "pause"))
             assert bot.state == bot_module.WORKING
             await wait_listening(bot)
-            return server.commands, spoken, bot.turns.recent()
+            return server.commands, spoken, bot.turns.recent(), bot.posted
         finally:
             await finish(bot, server)
 
-    commands, spoken, turns = asyncio.run(scenario())
+    commands, spoken, turns, posted = asyncio.run(scenario())
     assert [(c["text"], c["mode"]) for c in commands] == [("git push the branch", "voice")]
     assert "en|reply to git push the branch" in spoken
-    assert spoken[0] == "<sound>" and spoken[-1] == "<sound>"      # sound 2 first, sound 1 last
+    assert spoken[0] == "<work>" and spoken[-1] == "<listen>"      # sound 2 first, sound 1 last
+    assert spoken.count("<sent>") == 1 and spoken.index("<sent>") > 0   # sound 3 after the send
+    assert posted == ["reply to git push the branch"]
     assert [(t.command, t.reply) for t in turns] == [("git push the branch", "reply to git push the branch")]
 
 
@@ -151,6 +162,7 @@ def test_guard_discards_incomplete_input(tmp_path):
     commands, spoken = asyncio.run(scenario())
     assert "en|The input was incomplete. Say it again." in spoken
     assert [c["text"] for c in commands] == ["delete the branch"]
+    assert spoken.count("<sent>") == 1         # no sound 3 for discarded input
 
 
 def test_empty_repair_and_repair_off(tmp_path):
@@ -177,20 +189,55 @@ def test_typed_command_only_when_listening(tmp_path):
     async def scenario():
         bot, server, spoken = await make(tmp_path)
         try:
+            reactions = []
+
             def message(text, user=7):
-                return SimpleNamespace(author=SimpleNamespace(bot=False, id=user),
+                async def add_reaction(emoji):
+                    reactions.append((text, emoji))
+                return SimpleNamespace(author=SimpleNamespace(bot=False, id=user), add_reaction=add_reaction,
                                        channel=SimpleNamespace(id=VOICE_CHANNEL), content=text)
 
             await bot._on_message(message("run the tests", user=99))       # not allowed
             await bot._on_message(message("run the tests"))
             await bot._on_message(message("while working"))               # not Listening: discarded
             await wait_listening(bot)
-            return server.commands
+            return server.commands, reactions, bot.posted, spoken
         finally:
             await finish(bot, server)
 
-    commands = asyncio.run(scenario())
+    commands, reactions, posted, spoken = asyncio.run(scenario())
     assert [(c["text"], c["mode"]) for c in commands] == [("run the tests", "voice")]
+    assert reactions == [("run the tests", "\N{THUMBS UP SIGN}")]
+    assert posted == ["reply to run the tests"]       # also without a voice connection
+    assert "<sent>" not in spoken                      # sound 3 is only for speech
+
+
+def test_no_reaction_when_the_server_refuses_and_long_replies_are_split(tmp_path):
+    async def scenario():
+        bot, server, spoken = await make(tmp_path)
+        try:
+            reactions = []
+
+            async def add_reaction(emoji):
+                reactions.append(emoji)
+
+            async def refuse(text, mode):
+                raise bot_module.NotIdle("Claude is busy")
+
+            bot.server.send_command = refuse
+            await bot._on_message(SimpleNamespace(author=SimpleNamespace(bot=False, id=7), add_reaction=add_reaction,
+                                                  channel=SimpleNamespace(id=VOICE_CHANNEL), content="status"))
+            await wait_listening(bot)
+            await bot._post_reply({"command_id": "c1", "message": "\n".join(["x" * 900] * 5), "language": "en"})
+            await bot._post_reply({"command_id": "c2", "message": "", "language": "en"})
+            return reactions, bot.posted, spoken
+        finally:
+            await finish(bot, server)
+
+    reactions, posted, spoken = asyncio.run(scenario())
+    assert reactions == [] and "en|Claude is busy." in spoken
+    assert [len(p) for p in posted[:3]] == [1801, 1801, 900]
+    assert posted[3] == "Claude gave no answer."
 
 
 def test_server_not_reachable_is_spoken_once(tmp_path):
@@ -222,7 +269,8 @@ def test_audio_conversion_and_sounds():
     assert abs(len(out) // 2 - 16000) < 100
     pcm = audio.to_discord(np.zeros(22050, dtype=np.float32), 22050)
     assert len(pcm) % 3840 == 0 and len(pcm) >= 48000 * 4
-    assert sounds.listen_sound() != sounds.work_sound()
+    assert len({sounds.listen_sound(), sounds.work_sound(), sounds.sent_sound()}) == 3
+    assert len(sounds.sent_sound()) % 3840 == 0
     assert len(sounds.listen_sound()) % 3840 == 0
 
 

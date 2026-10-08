@@ -199,14 +199,17 @@ Make or replace the certificate:
 - At each new connection, the server first sends its current `state`. If the last reply is not older than `server.reply_replay_s` and was not sent yet, the server then sends it one time.
 - The bot keeps the latest status event in memory. It speaks it on demand and on the timer (section 13.4).
 - The bot speaks each `reply` and each `notice` event, and logs them (section 14.4).
+- The bot also writes each `reply` as text into the text chat of the voice channel. It does this also when it is not in the voice channel. A long reply goes into more than one message.
+- When the bot is not in the voice channel, it does not speak. The reply is then only in the text chat and in the log.
 
 ### 12.5 Typed commands in the voice channel
 
 - The Discord voice channel also has a text chat. The bot reads the messages of allowed users in this chat.
 - Each message is a command. It skips all audio work: segmentation, transcription, guard and repair.
-- The message goes directly to the server layer (12.3), with the mode `voice`. The bot speaks the reply.
+- The message goes directly to the server layer (12.3), with the mode `voice`. The bot speaks the reply and writes it into this chat (12.4).
 - The bot accepts a typed command only in the Listening state. It logs other typed text and discards it.
-- The bot writes no text into this chat.
+- When the server accepts a typed command, the bot adds the reaction 👍 to the message. When the server does not accept it, the bot adds no reaction and speaks the reason (13.5).
+- The bot writes only the replies into this chat.
 - This feature is always on.
 - The bot needs the Discord intent for message content.
 
@@ -265,7 +268,8 @@ The bot records speech only in the Listening state.
 
 - Sound 1: the bot starts to listen.
 - Sound 2: the bot ends the utterance and starts to work on it.
-- The two sounds are different. The bot makes them in code.
+- Sound 3: the bot sent the spoken command to the server, and the server accepted it. A typed command gets a reaction instead (12.5).
+- The three sounds are different. The bot makes them in code.
 
 ### 13.4 Status cues while Claude works
 

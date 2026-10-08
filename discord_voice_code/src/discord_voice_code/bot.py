@@ -43,6 +43,7 @@ class Job:
     user_id: int
     utterance: Utterance | None = None
     text: str | None = None          # a typed command
+    message: Any = None              # the Discord message of a typed command
 
 
 class VoiceBot:
@@ -251,8 +252,8 @@ class VoiceBot:
             try:
                 if job.utterance is not None:
                     await self._voice_job(job)
-                else:
-                    await self._send(job.text)
+                elif await self._send(job.text):
+                    await self._react(job.message)
             except Exception:  # noqa: BLE001 - one failure must not stop the bot
                 log_feedback.exception("The command failed in the bot")
                 await self.feedback.say(message("error", self.language))
@@ -285,27 +286,39 @@ class VoiceBot:
         if not text.strip():
             await self.feedback.say_key("no_command")
             return
-        await self._send(text)
+        if await self._send(text):
+            await self.feedback.sound(sounds.sent_sound())
 
-    async def _send(self, text: str) -> None:
+    async def _react(self, msg) -> None:
+        """Feedback for a typed command that the server accepted (DESIGN.md, section 12.5)."""
+        if msg is None:
+            return
+        try:
+            await msg.add_reaction("\N{THUMBS UP SIGN}")
+        except Exception as exc:  # noqa: BLE001 - for example no permission to add reactions
+            log_server.warning("The reaction was not added: %s", exc)
+
+    async def _send(self, text: str) -> bool:
+        """Send a command to the server. Return True if the server accepted it."""
         try:
             command_id = await self.server.send_command(text, "voice")
         except NotIdle as exc:
             log_server.warning("Command not sent: %s", exc)
             await self.feedback.say_key("stopped" if "stopped" in str(exc) else "busy")
-            return
+            return False
         except Unreachable as exc:
             log_server.error("Command not sent: %s", exc)
             await self.feedback.say_key("unreachable")
-            return
+            return False
         except ServerError as exc:
             log_server.error("Command not sent: %s", exc)
             await self.feedback.say_key("failed")
-            return
+            return False
         self._current = (command_id, text)
         self._command_done.clear()
         self._server_working = True
         # The pipeline ends here. The server state keeps the bot in Working until the reply.
+        return True
 
     # --- server events -------------------------------------------------------------------
 
@@ -332,6 +345,7 @@ class VoiceBot:
             self.feedback.on_status(body)
         elif event == "reply":
             asyncio.get_running_loop().create_task(self._speak_reply(body))
+            asyncio.get_running_loop().create_task(self._post_reply(body))
         elif event == "notice":
             asyncio.get_running_loop().create_task(self._speak(body["text"]))
             if self._current and body.get("command_id") == self._current[0] and body["kind"] in END_NOTICES:
@@ -361,6 +375,21 @@ class VoiceBot:
         finally:
             self._speaking -= 1
             self._update_state()
+
+    async def _post_reply(self, body: dict) -> None:
+        """Write the reply into the text chat of the voice channel (DESIGN.md, section 12.4).
+
+        Do this also when the bot is not in the voice channel.
+        """
+        text = body["message"] or message("empty_reply", body["language"])
+        try:
+            channel = await self._channel("discord.voice_channel_id")
+            if channel is None:
+                return
+            for part in pack(text.splitlines()):
+                await channel.send(part, allowed_mentions=self.discord.AllowedMentions.none())
+        except Exception as exc:  # noqa: BLE001 - the log has the reply
+            log_server.warning("The reply was not written to the voice channel chat: %s", exc)
 
     # --- Discord -------------------------------------------------------------------------
 
@@ -526,7 +555,7 @@ class VoiceBot:
             log_server.info("Typed command: %s", text)
             self._pipeline_busy = True
             self._update_state()
-            self._jobs.put_nowait(Job(msg.author.id, text=text))
+            self._jobs.put_nowait(Job(msg.author.id, text=text, message=msg))
 
     def _bot_status(self) -> list[str]:
         vc = self._vc

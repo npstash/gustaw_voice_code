@@ -1,7 +1,8 @@
-"""The two sounds of the bot, made in code (DESIGN.md, section 13.3).
+"""The three sounds of the bot, made in code (DESIGN.md, section 13.3).
 
 Sound 1: the bot starts to listen. Two rising tones.
 Sound 2: the bot ends the utterance and starts to work. One low falling tone.
+Sound 3: the bot sent the spoken command to the server. Two short high tones at the same pitch.
 """
 from __future__ import annotations
 
@@ -32,4 +33,9 @@ def listen_sound() -> bytes:
 
 def work_sound() -> bytes:
     samples = _tone(520, 330, 220)
+    return audio.to_discord(samples, audio.DISCORD_RATE)
+
+
+def sent_sound() -> bytes:
+    samples = np.concatenate([_tone(1175, 1175, 50), _silence(45), _tone(1175, 1175, 50)])
     return audio.to_discord(samples, audio.DISCORD_RATE)

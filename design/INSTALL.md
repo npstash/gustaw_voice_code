@@ -113,7 +113,7 @@ These change Windows settings. Run them in an administrator Command Prompt, afte
    - `Claude Code voice_code 01`, secret `token`: the output of `claude setup-token`.
 
    In the Discord Developer Portal, turn on the Message Content intent of the bot.
-   Invite the bot to the Discord server. Open `https://discord.com/oauth2/authorize?client_id=<application ID>&scope=bot&permissions=3214336` and select the server. The permissions are View Channels, Send Messages, Read Message History, Connect and Speak. If the channels are private, give the bot access to them.
+   Invite the bot to the Discord server. Open `https://discord.com/oauth2/authorize?client_id=<application ID>&scope=bot&permissions=3214400` and select the server. The permissions are View Channels, Send Messages, Add Reactions, Read Message History, Connect and Speak. If the channels are private, give the bot access to them.
 5. Write the configuration of each part:
    - `projects\voice_code\claude_code_server\config\config.yaml`: `claude.repo_path` and the listen address.
    - `projects\voice_code\discord_voice_code\config\config.yaml`: `server.url`. The Discord IDs are already in the committed file.

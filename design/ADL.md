@@ -151,3 +151,9 @@
 - 20261007-193207-02 authored Nestor 86ea38ac7b45 Discarded noise is logged at DEBUG level
 - 20261007-193207-03 authored Nestor 86ea38ac7b45 Model library wheels built for the Celeron N4100 are committed in deployment/celeron, and the launcher installs them when they exist
 - 20261007-202206-00 authored Nestor 28e7c99aa07b INFO logs show user-visible results and lifecycle and status changes; frequent lines that only show activity are DEBUG
+- 20261008-073000-00 authored Nestor c64f7f38597f The bot writes each reply as text into the text chat of the voice channel, also when it is not in the voice channel
+- 20261008-073000-01 authored Nestor c64f7f38597f When the bot is not in the voice channel, replies and notices are not spoken and not kept for later
+- 20261008-073000-02 authored Nestor c64f7f38597f The bot adds the reaction 👍 to a typed command in the voice channel chat as feedback
+- 20261008-073000-03 authored Nestor c64f7f38597f Sound 3 plays when the spoken command is processed and sent to the server
+- 20261008-073302-00 generated Opus-5.5 c64f7f38597f The reaction and sound 3 come only after the server accepts the command
+- 20261008-073302-01 generated Opus-5.5 c64f7f38597f Notices are not written into the voice channel chat
