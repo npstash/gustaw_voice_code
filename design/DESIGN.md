@@ -9,7 +9,7 @@ Speak to Claude Code while you drive. Hear the result.
 - Claude Code works on a git repository.
 - The bot speaks the result back into the voice channel.
 
-The conversation with Claude is in voice. You can also type a command in the text chat of the voice channel (section 12.5). Maintenance uses Discord text channels (sections 14 and 16).
+The conversation with Claude is in voice. You can also type a command in the text channel (section 12.5). Maintenance uses Discord text channels (sections 14 and 16).
 
 All parts are free and run on one mini PC, zotac1. Claude Code and Discord are the only remote services.
 
@@ -56,15 +56,16 @@ Constraints:
 
 ## 4. Discord layout
 
-One Discord server (guild) with three channels. The bot gets their IDs from its configuration:
+One Discord server (guild) with four channels. The bot gets their IDs from its configuration:
 
 | Channel | Use |
 | --- | --- |
-| Voice channel | The conversation with Claude, in voice. Its text chat accepts typed commands (section 12.5). |
+| Voice channel | The conversation with Claude, in voice. The bot ignores the text chat of this channel. |
+| Text channel | Text. Typed commands and the replies of Claude (section 12.5). |
 | Log channel | Text. The bot writes all its log lines here. |
 | Command channel | Text. You control the system with numbered commands (section 16). |
 
-The bot writes text only in the log channel and the command channel.
+The bot writes text only in the text channel, the log channel and the command channel.
 
 The bot joins the voice channel when an allowed user is in it. It leaves the voice channel when no user is in it. Other bots do not count as users.
 
@@ -199,17 +200,18 @@ Make or replace the certificate:
 - At each new connection, the server first sends its current `state`. If the last reply is not older than `server.reply_replay_s` and was not sent yet, the server then sends it one time.
 - The bot keeps the latest status event in memory. It speaks it on demand and on the timer (section 13.4).
 - The bot speaks each `reply` and each `notice` event, and logs them (section 14.4).
-- The bot also writes each `reply` as text into the text chat of the voice channel. It does this also when it is not in the voice channel. A long reply goes into more than one message.
-- When the bot is not in the voice channel, it does not speak. The reply is then only in the text chat and in the log.
+- The bot also writes each `reply` as text into the text channel (`discord.text_channel_id`). It does this also when it is not in the voice channel. A long reply goes into more than one message.
+- When the bot is not in the voice channel, it does not speak. The reply is then only in the text channel and in the log.
 
-### 12.5 Typed commands in the voice channel
+### 12.5 Typed commands in the text channel
 
-- The Discord voice channel also has a text chat. The bot reads the messages of allowed users in this chat.
+- The text channel (`discord.text_channel_id`) is a Discord text channel. The bot reads the messages of allowed users in this channel.
+- The bot ignores the text chat of the voice channel. It reads nothing there and writes nothing there.
 - Each message is a command. It skips all audio work: segmentation, transcription, guard and repair.
-- The message goes directly to the server layer (12.3), with the mode of `discord.typed_mode`: `text` (default) or `voice`. A change of this value applies to the next command. The bot speaks the reply and writes it into this chat (12.4).
+- The message goes directly to the server layer (12.3), with the mode of `discord.typed_mode`: `text` (default) or `voice`. A change of this value applies to the next command. The bot speaks the reply and writes it into this channel (12.4).
 - The bot accepts a typed command only in the Listening state. It logs other typed text and discards it.
 - When the server accepts a typed command, the bot adds the reaction 👍 to the message. When the server does not accept it, the bot adds no reaction and speaks the reason (13.5).
-- The bot writes only the replies into this chat.
+- The bot writes only the replies into this channel.
 - The bot does not read the text of a command. A slash command, for example `/model opus` or `/claude model opus`, is a typed command like each other. The server interprets it (20.13).
 - This feature is always on.
 - The bot needs the Discord intent for message content.
@@ -421,6 +423,7 @@ Example:
 discord:
   guild_id: 000000000000000000
   voice_channel_id: 000000000000000000
+  text_channel_id: 000000000000000000    # typed commands and replies (12.5)
   log_channel_id: 000000000000000000
   command_channel_id: 000000000000000000
   allowed_user_ids: ["000000000000000000"]   # "*" accepts all users

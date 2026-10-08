@@ -135,4 +135,4 @@ The command-line mode of the voice client tests the connection to the server wit
 1. In `projects\voice_code\discord_voice_code`, run `run.bat cli`.
 2. Type a command and push Enter. The tool prints the events of the server.
 
-You can also type a command in the text chat of the voice channel in Discord (DESIGN.md, section 12.5).
+You can also type a command in the text channel in Discord (DESIGN.md, section 12.5).

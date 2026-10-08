@@ -21,6 +21,7 @@ from voice_code_common.vault import FakeSecrets  # noqa: E402
 from fake_server import PASSWORD, USER, FakeServer  # noqa: E402
 
 VOICE_CHANNEL = 222
+TEXT_CHANNEL = 555
 
 
 class FakeVoices:
@@ -55,6 +56,7 @@ async def make(tmp_path, **changes):
     conf.set("server.url", server.url)
     conf.set("server.ca_file", server.cert.as_posix())
     conf.set("discord.voice_channel_id", VOICE_CHANNEL)
+    conf.set("discord.text_channel_id", TEXT_CHANNEL)
     conf.set("discord.allowed_user_ids", ["7"])
     conf.set("repair.enabled", True)    # the tests cover repair; the committed file can have it off
     for key, value in changes.items():
@@ -70,13 +72,13 @@ async def make(tmp_path, **changes):
         await asyncio.sleep(0.005)
 
     bot.feedback._play = play
-    bot.posted = []        # the text that the bot writes into the text chat of the voice channel
+    bot.posted = []        # the text that the bot writes into the text channel
 
     async def post(text, **kwargs):
         bot.posted.append(text)
 
-    chat = SimpleNamespace(id=VOICE_CHANNEL, send=post)
-    bot.bot = SimpleNamespace(user=SimpleNamespace(id=999), guilds=[], get_channel={VOICE_CHANNEL: chat}.get)
+    chat = SimpleNamespace(id=TEXT_CHANNEL, send=post)
+    bot.bot = SimpleNamespace(user=SimpleNamespace(id=999), guilds=[], get_channel={TEXT_CHANNEL: chat}.get)
     bot.voices = FakeVoices()
     bot.plan.first_path = lambda name, suffix="": tmp_path / f"{name}{suffix}"
     bot.raw_text = "git pusch the brunch"
@@ -191,13 +193,14 @@ def test_typed_command_only_when_listening(tmp_path):
         try:
             reactions = []
 
-            def message(text, user=7):
+            def message(text, user=7, channel=TEXT_CHANNEL):
                 async def add_reaction(emoji):
                     reactions.append((text, emoji))
                 return SimpleNamespace(author=SimpleNamespace(bot=False, id=user), add_reaction=add_reaction,
-                                       channel=SimpleNamespace(id=VOICE_CHANNEL), content=text)
+                                       channel=SimpleNamespace(id=channel), content=text)
 
             await bot._on_message(message("run the tests", user=99))       # not allowed
+            await bot._on_message(message("in the voice chat", channel=VOICE_CHANNEL))   # ignored
             await bot._on_message(message("run the tests"))
             await bot._on_message(message("while working"))               # not Listening: discarded
             await wait_listening(bot)
@@ -226,7 +229,7 @@ def test_no_reaction_when_the_server_refuses_and_long_replies_are_split(tmp_path
 
             bot.server.send_command = refuse
             await bot._on_message(SimpleNamespace(author=SimpleNamespace(bot=False, id=7), add_reaction=add_reaction,
-                                                  channel=SimpleNamespace(id=VOICE_CHANNEL), content="status"))
+                                                  channel=SimpleNamespace(id=TEXT_CHANNEL), content="status"))
             await wait_listening(bot)
             await bot._post_reply({"command_id": "c1", "message": "\n".join(["x" * 900] * 5), "language": "en"})
             await bot._post_reply({"command_id": "c2", "message": "", "language": "en"})
@@ -355,7 +358,7 @@ def test_log_lines_go_to_the_log_channel_only(tmp_path):
     async def scenario():
         bot, server, spoken = await make(tmp_path)
         bot.conf.set("discord.log_channel_id", 444, save=False)
-        sent = {444: [], VOICE_CHANNEL: []}
+        sent = {444: [], VOICE_CHANNEL: [], TEXT_CHANNEL: []}
 
         def channel(cid):
             async def send(text, **kwargs):
@@ -363,7 +366,7 @@ def test_log_lines_go_to_the_log_channel_only(tmp_path):
             return SimpleNamespace(id=cid, send=send, voice_states={}, name=str(cid),
                                    guild=SimpleNamespace(get_member=lambda uid: None))
 
-        channels = {444: channel(444), VOICE_CHANNEL: channel(VOICE_CHANNEL)}
+        channels = {444: channel(444), VOICE_CHANNEL: channel(VOICE_CHANNEL), TEXT_CHANNEL: channel(TEXT_CHANNEL)}
         bot.bot = SimpleNamespace(user="Voice Code#1", guilds=[], get_channel=channels.get)
 
         async def no_start():
@@ -382,7 +385,7 @@ def test_log_lines_go_to_the_log_channel_only(tmp_path):
             await finish(bot, server)
 
     sent = asyncio.run(scenario())
-    assert sent[VOICE_CHANNEL] == []
+    assert sent[VOICE_CHANNEL] == [] and sent[TEXT_CHANNEL] == []
     assert any("a line for the log channel" in m for m in sent[444])
 
 

@@ -377,19 +377,19 @@ class VoiceBot:
             self._update_state()
 
     async def _post_reply(self, body: dict) -> None:
-        """Write the reply into the text chat of the voice channel (DESIGN.md, section 12.4).
+        """Write the reply into the text channel (DESIGN.md, section 12.4).
 
         Do this also when the bot is not in the voice channel.
         """
         text = body["message"] or message("empty_reply", body["language"])
         try:
-            channel = await self._channel("discord.voice_channel_id")
+            channel = await self._channel("discord.text_channel_id")
             if channel is None:
                 return
             for part in pack(text.splitlines()):
                 await channel.send(part, allowed_mentions=self.discord.AllowedMentions.none())
         except Exception as exc:  # noqa: BLE001 - the log has the reply
-            log_server.warning("The reply was not written to the voice channel chat: %s", exc)
+            log_server.warning("The reply was not written to the text channel: %s", exc)
 
     # --- Discord -------------------------------------------------------------------------
 
@@ -410,6 +410,8 @@ class VoiceBot:
             self.channel_log.attach(send_log)
         else:
             log_watchdog.error("The log channel %s is not available", self.get("discord.log_channel_id"))
+        if await self._channel("discord.text_channel_id") is None:
+            log_watchdog.error("The text channel %s is not available", self.get("discord.text_channel_id"))
         await self.server.start()
         loop = asyncio.get_running_loop()
         self._tasks += [loop.create_task(self._pipeline()), loop.create_task(self._segment_timer()),
@@ -543,7 +545,8 @@ class VoiceBot:
                 await msg.channel.send(part, allowed_mentions=self.discord.AllowedMentions.none())
             if self._restart_pending:
                 await self._close_for_restart()
-        elif channel_id == int(self.get("discord.voice_channel_id")):
+        elif channel_id == int(self.get("discord.text_channel_id")):
+            # The text chat of the voice channel is not used: the bot ignores it.
             if not allowed:
                 return
             text = msg.content.strip()

@@ -5,6 +5,7 @@
 discord:
   guild_id: 630768654807728158
   voice_channel_id: 1557105709378703360
+  text_channel_id: 1557830589049208925   # typed commands and replies (DESIGN.md, section 12.5)
   log_channel_id: 1557105529812287539
   command_channel_id: 1557105577581092944
   allowed_user_ids: ["245090435301638146"]
