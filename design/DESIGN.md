@@ -187,7 +187,7 @@ Make or replace the certificate:
 
 - The bot sends each command as a JSON request: `{"id": "...", "text": "...", "mode": "voice"}` (section 20.10).
 - The bot makes a new ID (a UUID) for each command.
-- The bot sets `mode` to `voice`.
+- The bot sets `mode` to `voice` for a spoken command. For a typed command, `discord.typed_mode` sets it (12.5).
 - If the bot gets no answer, it sends the same command with the same ID again. The server runs it only one time.
 - The bot sends a command only when the server reports the state `idle`.
 
@@ -206,10 +206,11 @@ Make or replace the certificate:
 
 - The Discord voice channel also has a text chat. The bot reads the messages of allowed users in this chat.
 - Each message is a command. It skips all audio work: segmentation, transcription, guard and repair.
-- The message goes directly to the server layer (12.3), with the mode `voice`. The bot speaks the reply and writes it into this chat (12.4).
+- The message goes directly to the server layer (12.3), with the mode of `discord.typed_mode`: `text` (default) or `voice`. A change of this value applies to the next command. The bot speaks the reply and writes it into this chat (12.4).
 - The bot accepts a typed command only in the Listening state. It logs other typed text and discards it.
 - When the server accepts a typed command, the bot adds the reaction 👍 to the message. When the server does not accept it, the bot adds no reaction and speaks the reason (13.5).
 - The bot writes only the replies into this chat.
+- The bot does not read the text of a command. A slash command, for example `/model opus` or `/claude model opus`, is a typed command like each other. The server interprets it (20.13).
 - This feature is always on.
 - The bot needs the Discord intent for message content.
 
@@ -423,6 +424,7 @@ discord:
   log_channel_id: 000000000000000000
   command_channel_id: 000000000000000000
   allowed_user_ids: ["000000000000000000"]   # "*" accepts all users
+  typed_mode: text             # the mode of typed commands: text or voice (12.5)
 
 server:
   url: https://127.0.0.1:38443
@@ -636,7 +638,7 @@ No script changes a dependency version. The owner changes a pin by hand.
 
 - Each command carries its mode: `voice` or `text`. The client that sends the command sets it.
 - A command without a mode is a `text` command.
-- For Claude Code, the server puts the line `claude.voice_mode_prefix` before the text of each voice command.
+- For Claude Code, the server puts the line `claude.voice_mode_prefix` before the text of each voice command. A slash command gets no prefix (20.13).
 
 ### 20.9 HTTPS API
 
@@ -860,6 +862,19 @@ There is no time limit for a command. A long command that sends events (tool use
 | Claude Code process ends | `ProcessError` or `ResultError`, the message stream ends | Watchdog: resume the session |
 | Clarifying question of Claude | The tool `AskUserQuestion` is off (20.4). Claude asks in the reply text. | `reply` event |
 
+### 20.13 Slash commands
+
+- A slash command is `/name args` or `/claude name args` at the start of the text. The name has letters, digits, `_`, `-`, `:` or `.`, and no second `/`. Example: `/home/x is broken` is a normal prompt.
+- The prefix `/claude` prevents a collision with the Discord command picker. The server removes it: `/claude model opus` is `/model opus`.
+- The server sends the slash command to Claude Code without the voice-mode prefix, in each mode. Claude Code reads a slash command only at the start of the prompt.
+- The server keeps the names and aliases of the slash commands of the session. It reads them from the SDK (`get_server_info`) at each session start. The `init` and `commands_changed` system events update them.
+- If the name is not in this list, the server does not send the command. The reply is "Unknown command /name". Commands such as `/status`, `/resume`, `/permissions`, `/memory`, `/rewind`, `/login` and `/help` are not available in the SDK.
+- If the list is not available, the server sends each slash command to Claude Code.
+- The reply is the output of the command, in English. If the command gives no output, the reply is "Done.".
+- `/model <name>`: when Claude Code confirms the change ("Set model to ..."), the server writes `<name>` into `claude.model`. The next session uses it.
+- After `/clear`, the server saves the new session ID as for each session (20.2).
+- The server logs each slash command at INFO.
+
 ## 21. Server configuration
 
 One file, `config/config.yaml` in the Claude server. Edit it by hand, or use the server configuration menu (16.6). Changes by hand take effect after Restart server. Example:
@@ -877,6 +892,7 @@ claude:
   repo_path: "C:/Users/Ignacy/repos/target-repository"
   git_credentials: {entry: "GitHub npstash/all 01", key: token}   # an example
   permission_mode: auto
+  model: opus                # an alias or a full model ID; /model <name> changes it (20.13)
   voice_mode_prefix: "[Voice mode] This command was spoken. The reply will be spoken."
   silence_restart_s: 3600
 

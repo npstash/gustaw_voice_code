@@ -448,3 +448,56 @@ def test_committed_configuration_loads():
     assert conf.get("listen.port") == 38443
     assert settings.applies_at_restart("listen.port")
     assert not settings.applies_at_restart("server.reply_replay_s")
+
+
+# --- slash commands (DESIGN.md, section 20.13) ---------------------------------------------
+
+def test_slash_parse():
+    from claude_code_server.slash import Slash, names, parse
+
+    assert parse("/model opus") == Slash("model", "opus")
+    assert parse("  /claude model opus ") == Slash("model", "opus")
+    assert parse("/claude /compact keep the plan") == Slash("compact", "keep the plan")
+    assert parse("/create-adr 20261008-073000-00").text == "/create-adr 20261008-073000-00"
+    assert parse("/claude") == Slash("claude", "")
+    assert parse("/home/x is broken") is None
+    assert parse("fix /model") is None
+    assert parse("") is None
+    assert names([{"name": "clear", "aliases": ["reset"]}, "model", {"x": 1}]) == {"clear", "reset", "model"}
+
+
+def test_slash_commands_have_no_prefix_done_and_unknown(tmp_path):
+    behaviour = Behaviour()
+
+    def answer(client, prompt):
+        sid = client.session_id
+        if prompt == "/compact":
+            return [init(sid), result(sid, "")]
+        return [init(sid), result(sid, "Set model to `Sonnet` for this session only")]
+
+    behaviour.answer = answer
+
+    async def scenario():
+        async with Harness(tmp_path, behaviour) as h:
+            await h.connect_events()
+            replies = []
+            for text_ in ("/compact", "/claude model sonnet", "/status", "/claude reset"):
+                start = len(h.events)
+                cid, status, _ = await h.command(text_)
+                assert status == 202
+                reply = await h.wait_for(lambda e: e[0] == "reply" and e[1]["command_id"] == cid, start=start)
+                await h.wait_for(lambda e: True, start=start)
+                for _ in range(200):
+                    if h.server.session.state == "idle":
+                        break
+                    await asyncio.sleep(0.01)
+                replies.append(reply[1])
+            return behaviour.clients[-1], replies, h.config.get("claude.model")
+
+    client, replies, model = run(scenario())
+    assert client.prompts == ["/compact", "/model sonnet", "/reset"]      # no voice-mode prefix
+    assert client.options.model == "opus"
+    assert [r["message"] for r in replies[:3]] == ["Done.", "Set model to `Sonnet` for this session only",
+                                                  "Unknown command /status"]
+    assert all(r["language"] == "en" for r in replies)
+    assert model == "sonnet"                                              # /model is kept in the configuration

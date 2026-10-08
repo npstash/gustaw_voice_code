@@ -61,6 +61,9 @@ class Behaviour:
         self.connect_errors: list[Exception] = []   # one error for each connect, in order
         self.session_ids: list[str] = []
         self.clients: list["FakeClient"] = []
+        # The slash commands that get_server_info reports, in the format of Claude Code.
+        self.commands: list[dict] = [{"name": "compact"}, {"name": "model"},
+                                     {"name": "clear", "aliases": ["reset", "new"]}]
 
     def new_session_id(self, resume: str | None) -> str:
         if resume and resume not in getattr(self, "unknown_sessions", set()):
@@ -104,6 +107,9 @@ class FakeClient:
         for message in self.behaviour.answer(self, prompt):
             self.queue.put_nowait(message)
 
+    async def get_server_info(self) -> dict:
+        return {"commands": self.behaviour.commands}
+
     async def receive_messages(self):
         while True:
             item = await self.queue.get()
@@ -136,6 +142,7 @@ claude:
   repo_path: "{repo}"
   git_credentials: {{entry: "GitHub test 01", key: token}}
   permission_mode: auto
+  model: opus
   voice_mode_prefix: "[Voice mode] This command was spoken. The reply will be spoken."
   silence_restart_s: 3600
 language:

@@ -252,7 +252,7 @@ class VoiceBot:
             try:
                 if job.utterance is not None:
                     await self._voice_job(job)
-                elif await self._send(job.text):
+                elif await self._send(job.text, self.get("discord.typed_mode")):
                     await self._react(job.message)
             except Exception:  # noqa: BLE001 - one failure must not stop the bot
                 log_feedback.exception("The command failed in the bot")
@@ -298,10 +298,10 @@ class VoiceBot:
         except Exception as exc:  # noqa: BLE001 - for example no permission to add reactions
             log_server.warning("The reaction was not added: %s", exc)
 
-    async def _send(self, text: str) -> bool:
+    async def _send(self, text: str, mode: str = "voice") -> bool:
         """Send a command to the server. Return True if the server accepted it."""
         try:
-            command_id = await self.server.send_command(text, "voice")
+            command_id = await self.server.send_command(text, mode)
         except NotIdle as exc:
             log_server.warning("Command not sent: %s", exc)
             await self.feedback.say_key("stopped" if "stopped" in str(exc) else "busy")

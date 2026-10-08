@@ -40,6 +40,7 @@ VALIDATORS = {
     "discord.log_channel_id": _discord_id,
     "discord.command_channel_id": _discord_id,
     "discord.allowed_user_ids": _user_ids,
+    "discord.typed_mode": cfg.one_of("text", "voice"),
     "server.url": lambda v: None,
     "server.ca_file": lambda v: None,
     "server.reconnect_s": cfg.number_range(1),

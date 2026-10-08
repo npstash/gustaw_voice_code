@@ -157,3 +157,15 @@
 - 20261008-073000-03 authored Nestor c64f7f38597f Sound 3 plays when the spoken command is processed and sent to the server
 - 20261008-073302-00 generated Opus-5.5 c64f7f38597f The reaction and sound 3 come only after the server accepts the command
 - 20261008-073302-01 generated Opus-5.5 c64f7f38597f Notices are not written into the voice channel chat
+- 20261008-164100-00 authored Nestor 7f75ef829713 Slash commands typed as text work: /name args, and /claude name args with the prefix /claude
+- 20261008-164100-01 authored Nestor 7f75ef829713 The server refuses a slash command that the session does not know, with the reply "Unknown command /name"
+- 20261008-164100-02 authored Nestor 7f75ef829713 Slash commands are typed only, not spoken
+- 20261008-164100-03 authored Nestor 7f75ef829713 The mode of typed commands is a setting, discord.typed_mode, default text
+- 20261008-165100-00 authored Nestor 7f75ef829713 The server interprets slash commands; the bot does not read the command text and registers no Discord commands
+- 20261008-165100-01 authored Nestor 7f75ef829713 A slash command with no output gets the reply "Done." from the server
+- 20261008-165900-00 authored Nestor 7f75ef829713 /model <name> writes the model into claude.model, so that it stays after a restart
+- 20261008-165900-01 authored Nestor 7f75ef829713 The server sends a slash command without the voice-mode prefix; it keeps the command list of the session; /clear saves the new session ID; each slash command is logged at INFO
+- 20261008-165900-02 authored Nestor 7f75ef829713 The model of the Claude session is claude.model, set to opus
+- 20261008-170432-00 generated Opus-5.5 7f75ef829713 The server reads the slash command list from get_server_info at each session start and from the init and commands_changed events; without a list it sends each slash command
+- 20261008-170432-01 generated Opus-5.5 7f75ef829713 Slash command replies have the language en
+- 20261008-170432-02 generated Opus-5.5 7f75ef829713 /model is kept in claude.model only when Claude Code replies "Set model to"

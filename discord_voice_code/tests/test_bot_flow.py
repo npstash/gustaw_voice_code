@@ -206,7 +206,7 @@ def test_typed_command_only_when_listening(tmp_path):
             await finish(bot, server)
 
     commands, reactions, posted, spoken = asyncio.run(scenario())
-    assert [(c["text"], c["mode"]) for c in commands] == [("run the tests", "voice")]
+    assert [(c["text"], c["mode"]) for c in commands] == [("run the tests", "text")]    # discord.typed_mode
     assert reactions == [("run the tests", "\N{THUMBS UP SIGN}")]
     assert posted == ["reply to run the tests"]       # also without a voice connection
     assert "<sent>" not in spoken                      # sound 3 is only for speech

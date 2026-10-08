@@ -28,6 +28,7 @@ from voice_code_common import logs
 
 from .hub import EventHub
 from .language import ReplyLanguage
+from .slash import Slash, names, parse
 from .statefile import StateFile
 from .status import StatusTracker, approval_line
 
@@ -48,6 +49,9 @@ NOTICE_INTERRUPTED = "The command was interrupted."
 NOTICE_CRASHED = "Claude Code stopped. The session resumes."
 NOTICE_GAVE_UP = "Claude Code stopped too often. Claude is stopped. Use Start Claude."
 NOTICE_LOGIN = "Claude login expired"
+REPLY_DONE = "Done."
+REPLY_UNKNOWN = "Unknown command /{name}"
+MODEL_SET = "Set model to"
 
 
 class Busy(RuntimeError):
@@ -60,6 +64,7 @@ class Command:
     text: str
     mode: str
     prompt: str
+    slash: Slash | None = None
 
 
 def _git_root(path: Path) -> Path | None:
@@ -103,6 +108,7 @@ class ClaudeSession:
         client_factory: Callable[[ClaudeAgentOptions], Any] = ClaudeSDKClient,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Any] = asyncio.sleep,
+        set_config: Callable[[str, Any], Any] | None = None,
     ):
         self.hub = hub
         self.get = get
@@ -113,6 +119,8 @@ class ClaudeSession:
         self._factory = client_factory
         self._clock = clock
         self._sleep = sleep
+        self._set_config = set_config
+        self.commands: set[str] | None = None     # the slash commands of the session; None: not known
 
         self.session_id: str | None = state_file.read()
         self.current: Command | None = None
@@ -159,6 +167,7 @@ class ClaudeSession:
         return ClaudeAgentOptions(
             cwd=str(check_repo_path(self.get("claude.repo_path"))),
             resume=resume,
+            model=self.get("claude.model") or None,
             permission_mode=self.get("claude.permission_mode"),
             can_use_tool=self._approve,
             disallowed_tools=["AskUserQuestion"],
@@ -200,6 +209,7 @@ class ClaudeSession:
             log.error("Claude Code did not start: %s", exc)
             raise
         self._client = client
+        await self._read_commands(client)
         self._generation += 1
         self._resumed = bool(resume)
         self._seen_session = False
@@ -209,6 +219,18 @@ class ClaudeSession:
         log.info("Session %s", f"resumed: {resume}" if resume else "started")
         if announce:
             self.hub.notice("lifecycle", NOTICE_RESUMED if resume else NOTICE_STARTED)
+
+    async def _read_commands(self, client: Any) -> None:
+        """Read the slash commands that Claude Code knows (DESIGN.md, section 20.13)."""
+        self.commands = None
+        try:
+            info = await client.get_server_info()
+        except Exception as exc:  # noqa: BLE001 - without the list, all slash commands go to Claude Code
+            log.warning("The list of slash commands is not available: %s", exc)
+            return
+        if info and isinstance(info.get("commands"), list):
+            self.commands = names(info["commands"])
+            log.debug("Slash commands: %s", ", ".join(sorted(self.commands)))
 
     def _forget_session(self) -> None:
         self.session_id = None
@@ -268,6 +290,18 @@ class ClaudeSession:
         if self.state != "idle" or self._client is None:
             raise Busy(f"the session is {self.state}")
         self.last_command_id = command_id
+        slash = parse(text)
+        if slash is not None:
+            if self.commands is not None and slash.name not in self.commands:
+                reply = REPLY_UNKNOWN.format(name=slash.name)
+                log.info("Slash command %s (%s) refused: %s", command_id, mode, text)
+                log.info("Reply %s (en): %s", command_id, reply)
+                self.hub.reply(command_id, reply, "en")
+                return "accepted"
+            # A slash command must be the start of the prompt: no voice-mode prefix.
+            log.info("Slash command %s (%s): %s", command_id, mode, slash.text)
+            await self._send(Command(command_id, text, mode, slash.text, slash))
+            return "accepted"
         prompt = text
         if mode == "voice":
             prompt = f"{self.get('claude.voice_mode_prefix')}\n\n{text}"
@@ -332,6 +366,10 @@ class ClaudeSession:
         elif isinstance(message, SystemMessage):
             data = message.data or {}
             self._save_session_id(data.get("session_id"))
+            if message.subtype == "init" and isinstance(data.get("slash_commands"), list):
+                self.commands = names(data["slash_commands"])
+            elif message.subtype == "commands_changed" and isinstance(data.get("commands"), list):
+                self.commands = names(data["commands"])
             if message.subtype == "api_retry":
                 self._status(self._tracker.retry(data.get("attempt"), data.get("max_retries")))
                 log.info("API retry %s of %s", data.get("attempt"), data.get("max_retries"))
@@ -360,10 +398,30 @@ class ClaudeSession:
             self.hub.notice("command_failed", text, command.id)
         else:
             reply = message.result if message.result else self._last_text
-            language = self.language.update(reply)
+            if command.slash is not None:
+                # The output of Claude Code commands is English.
+                reply = reply if reply.strip() else REPLY_DONE
+                language = "en"
+                self._keep_model(command.slash, reply)
+            else:
+                language = self.language.update(reply)
             log.info("Reply %s (%s): %s", command.id, language, reply)
             self.hub.reply(command.id, reply, language)
         self._set_state("idle")
+
+    def _keep_model(self, slash: Slash, reply: str) -> None:
+        """/model <name>: write the model into the configuration, so that it stays after a restart."""
+        if slash.name != "model" or not slash.args or not reply.startswith(MODEL_SET):
+            return
+        model = slash.args.split()[0]
+        if self._set_config is None:
+            return
+        try:
+            self._set_config("claude.model", model)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("claude.model was not saved: %s", exc)
+            return
+        log.info("claude.model is now %s", model)
 
     # --- watchdog ---------------------------------------------------------------
 

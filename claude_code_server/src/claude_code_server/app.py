@@ -76,7 +76,8 @@ class Server:
         kwargs = {"client_factory": client_factory} if client_factory is not None else {}
         self.session = ClaudeSession(
             hub=self.hub, get=config.get, state_file=StateFile(state_dir), language=self.language,
-            env=self._claude_env, exit_request=self.request_exit, sleep=sleep, **kwargs)
+            env=self._claude_env, exit_request=self.request_exit, sleep=sleep,
+            set_config=lambda key, value: config.set(key, value), **kwargs)
         self.api = Api(self, secrets.get("api_user"), secrets.get("api_password"))
         self._exit: asyncio.Future | None = None
         self.port: int | None = None
