@@ -27,6 +27,11 @@ MAIN = [
 ]
 
 
+# Discord renders "0. Back" after "9. ..." as item 10 of a numbered list.
+# The escaped dot shows the text as it is. Back is the first line of each submenu.
+BACK = "0\\. Back"
+
+
 def _show(value: Any) -> str:
     if isinstance(value, str):
         return value
@@ -57,22 +62,19 @@ class CommandChannel:
 
     def _levels_list(self) -> list[str]:
         levels = logs.levels_now(self.components)
-        lines = [f"{i}. {c}: {levels[c]}" for i, c in enumerate(self.components, 1)]
+        lines = [BACK] + [f"{i}. {c}: {levels[c]}" for i, c in enumerate(self.components, 1)]
         lines.append(f"{len(self.components) + 1}. all components")
-        lines.append("0. Back")
         lines.append("Send <number> <level>, for example: 1 debug. Levels: error, warning, info, debug.")
         return lines
 
     def _config_list(self) -> list[str]:
-        lines = [f"{i}. {k} = {_show(v)}" for i, (k, v) in enumerate(self.conf.items(), 1)]
-        lines.append("0. Back")
+        lines = [BACK] + [f"{i}. {k} = {_show(v)}" for i, (k, v) in enumerate(self.conf.items(), 1)]
         lines.append("Send <number> <new value>. For a list, separate the items with commas. "
                      "The change takes effect after Restart bot.")
         return lines
 
     def _server_list(self) -> list[str]:
-        lines = [f"{i}. {k} = {_show(v)}" for i, (k, v) in enumerate(self._server_keys, 1)]
-        lines.append("0. Back")
+        lines = [BACK] + [f"{i}. {k} = {_show(v)}" for i, (k, v) in enumerate(self._server_keys, 1)]
         lines.append("Send <number> <new value>. For a list, separate the items with commas.")
         return lines
 

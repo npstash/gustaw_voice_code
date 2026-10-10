@@ -87,7 +87,7 @@ def test_menus(tmp_path):
     assert out["set_level"].startswith("Log level DEBUG: watchdog.")
     assert "the level must be one of" in out["bad_level"]
     assert out["all"].startswith("Log level WARNING:")
-    assert logging.getLogger("voice_code.segmenter").level == logging.WARNING
+    assert logs.levels_now(["segmenter"]) == {"segmenter": "WARNING"}
     assert conf.get("logging.levels.watchdog") == "WARNING"
     assert "guard.enabled = true" in out["set_guard"] and conf.get("guard.enabled") is True
     assert conf.get("discord.allowed_user_ids") == ["111", "222"]
@@ -240,3 +240,20 @@ def test_model_plan(tmp_path):
     assert plan.whisper_name("pl") == "whisper_tiny" and plan.whisper_language("pl") == "pl"
     assert plan.first_path("piper_en", ".onnx").name == "en_US-lessac-medium.onnx"
     assert len(plan.files()) == 7
+
+
+def test_back_is_first_and_escaped(tmp_path):
+    """Discord showed "0. Back" after "9. ..." as "10. Back" (2026-10-10)."""
+    from discord_voice_code import menus
+
+    async def scenario():
+        conf = copy_config(tmp_path)
+        menu = menus.CommandChannel(conf, None, settings.COMPONENTS, lambda: [], lambda: None)
+        out = await menu.handle("7")
+        lines = out.splitlines()
+        back_at = lines.index("Menu:") + 1
+        return lines[back_at], await menu.handle("0")
+
+    first, after_back = asyncio.run(scenario())
+    assert first == "0\\. Back"
+    assert "Commands:" in after_back

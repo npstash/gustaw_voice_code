@@ -619,7 +619,7 @@ def main() -> int:
 
     async def start() -> int:
         bot = VoiceBot(conf, secrets)
-        logs.add_handler(bot.channel_log)
+        logs.add_handler(bot.channel_log, by_level=True)
         return await bot.run()
 
     try:

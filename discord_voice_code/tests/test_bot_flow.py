@@ -373,7 +373,7 @@ def test_log_lines_go_to_the_log_channel_only(tmp_path):
             return None
 
         bot.server.start = no_start
-        logs.add_handler(bot.channel_log)
+        logs.add_handler(bot.channel_log, by_level=True)
         try:
             await bot._on_ready()
             logs.get("watchdog").info("a line for the log channel")

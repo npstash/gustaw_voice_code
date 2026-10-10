@@ -172,3 +172,5 @@
 - 20261008-171000-00 authored Nestor 66d42d900761 The server implements no slash command that the SDK does not provide; such commands get "Unknown command /name"
 - 20261008-171100-00 authored Nestor cbaa083f6e1a The effort of the Claude session is claude.effort, default medium; /effort <level> writes it
 - 20261008-190400-00 authored Nestor 582befcd68d8 Typed commands and replies use a separate text channel, discord.text_channel_id; the bot ignores the text chat of the voice channel
+- 20261010-103600-00 authored Nestor 18be3bbcb02d The log files get all lines at all levels; the level settings apply only to the Discord log channel
+- 20261010-103600-01 authored Nestor 18be3bbcb02d In each submenu of the command channel, Back is the first entry

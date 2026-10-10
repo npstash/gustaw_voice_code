@@ -295,6 +295,9 @@ The bot speaks a short message for each failure that you must know about. Exampl
 
 Each line has the time, the level, the component and the message. Levels: `ERROR`, `WARNING`, `INFO`, `DEBUG`. Each component has its own level.
 
+- The log files get all lines, at all levels, also `DEBUG`. The level settings do not change the files.
+- The level of a component applies only to the Discord log channel (14.2).
+
 Use these levels:
 
 - `INFO`: the results that you see as a user: commands that the bot sends, replies, notices, status texts of Claude. Also lifecycle changes: start, stop, connections, joins and leaves of the voice channel.
@@ -303,7 +306,7 @@ Use these levels:
 
 ### 14.2 Voice client log
 
-Destinations: the log channel and a local log file in `.local_assets/logs/`. Both get the same lines.
+Destinations: the log channel and a local log file in `.local_assets/logs/`. The file gets all lines. The log channel gets the lines at or above the level of each component.
 
 - The bot groups lines into Discord messages of up to 2000 characters. It sends a message at most every 2 seconds.
 - The file also holds lines from before the Discord connection, for example a failure at start.
@@ -323,12 +326,12 @@ Components:
 
 - At INFO, the bot log holds the full conversation: the commands that the bot sends and the replies of Claude.
 - The default level of all components is INFO.
-- At DEBUG, the watchdog writes a health line every `watchdog.heartbeat_s` seconds.
+- The watchdog writes a health line every `watchdog.heartbeat_s` seconds, at DEBUG.
 - The health line shows the voice connection, the server connection, the bot state and free memory.
 
 ### 14.3 Claude server log
 
-Destination: a local log file, in `.local_assets/logs/` of the server.
+Destination: a local log file, in `.local_assets/logs/` of the server. It gets all lines. The server has no log channel, so its level settings have no effect now.
 
 Each ERROR line of the server also goes to the clients as a `status` event of kind `error`. The `server_client` component of the voice client logs it in the voice client log.
 
