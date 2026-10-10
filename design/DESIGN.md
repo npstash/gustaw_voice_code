@@ -325,7 +325,7 @@ Components:
 | `downloader` | Download progress (INFO). Files that are present (DEBUG). |
 
 - At INFO, the bot log holds the full conversation: the commands that the bot sends and the replies of Claude.
-- The default level of all components is INFO.
+- The default level of all bot components is INFO. The default level of all server components is DEBUG.
 - The watchdog writes a health line every `watchdog.heartbeat_s` seconds, at DEBUG.
 - The health line shows the voice connection, the server connection, the bot state and free memory.
 
@@ -388,10 +388,11 @@ The Status command shows:
 
 ### 16.4 Log level menu
 
-- The menu shows each bot component with a number, and one entry for all components.
+- `0` (Back) is the first entry of each submenu.
+- The menu shows each bot component with a number, one entry for all bot components, and one entry for all server components.
 - Send `<number> <level>`, for example `1 debug`.
-- The new level applies at once. The bot also writes it to its configuration file.
-- The log levels of the server are in the server configuration (16.6).
+- A bot level applies at once. The bot also writes it to its configuration file.
+- The entry for all server components sets `logging.levels.<component>` of each server component through the server configuration API (16.6).
 
 ### 16.5 Configuration menu
 
@@ -914,10 +915,10 @@ watchdog:
   claude_max_restarts: 3       # in 10 minutes
 
 logging:
-  levels:
-    api: INFO
-    claude_session: INFO
-    watchdog: INFO
+  levels:                      # the server log file gets all levels (14.1)
+    api: DEBUG
+    claude_session: DEBUG
+    watchdog: DEBUG
 
 credentials:
   vault_home: ../../../vault-home

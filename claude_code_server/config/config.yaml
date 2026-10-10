@@ -29,10 +29,10 @@ watchdog:
   claude_max_restarts: 3     # in 10 minutes
 
 logging:
-  levels:
-    api: INFO
-    claude_session: INFO
-    watchdog: INFO
+  levels:                    # the log file gets all levels; these have no effect now
+    api: DEBUG
+    claude_session: DEBUG
+    watchdog: DEBUG
 
 credentials:
   vault_home: ../../../vault-home

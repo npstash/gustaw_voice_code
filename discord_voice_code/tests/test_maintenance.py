@@ -53,6 +53,7 @@ def test_menus(tmp_path):
             out["set_level"] = await menu.handle("1 debug")
             out["bad_level"] = await menu.handle("1 loud")
             out["all"] = await menu.handle("9 warning")
+            out["server_levels"] = await menu.handle("10 debug")
             out["back"] = await menu.handle("0")
             out["config"] = await menu.handle("8")
             number = [k for k, _ in conf.items()].index("guard.enabled") + 1
@@ -83,8 +84,11 @@ def test_menus(tmp_path):
     assert "git commit: 0123456789ab" in out["status"] and "connection: connected" in out["status"]
     assert out["stop"].startswith("Claude session: stopped")
     assert out["start"].startswith("Claude session: idle")
-    assert "9. all components" in out["levels"]
-    assert out["set_level"].startswith("Log level DEBUG: watchdog.")
+    assert "9. all bot components" in out["levels"]
+    assert "10. all server components (api INFO)" in out["levels"]
+    assert out["set_level"].startswith("Log level DEBUG: bot watchdog.")
+    assert out["server_levels"].startswith("Log level DEBUG: server api.")
+    assert "10. all server components (api DEBUG)" in out["server_levels"]
     assert "the level must be one of" in out["bad_level"]
     assert out["all"].startswith("Log level WARNING:")
     assert logs.levels_now(["segmenter"]) == {"segmenter": "WARNING"}
@@ -95,6 +99,7 @@ def test_menus(tmp_path):
     assert "listen.port = 38443" in out["server"]
     assert out["server_set"].startswith("listen.port = 9000: applies at restart.")
     assert server_config["listen.port"] == 9000
+    assert server_config["logging.levels.api"] == "DEBUG"
     assert out["server_bad"].startswith("listen.port: 'x' is not an integer")
     assert restarts == [3]
     assert out["restart_server"].startswith("The server restarts.")
