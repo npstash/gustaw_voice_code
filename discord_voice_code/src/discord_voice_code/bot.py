@@ -213,7 +213,6 @@ class VoiceBot:
             return
         segmenter = self._segmenter(user_id)
         mono = self._downmixers[user_id].feed(pcm)
-        log_capture.debug("Packet from %s: %d bytes", user_id, len(pcm))
         if self.state == LISTENING:
             utterance = segmenter.feed(mono, now)
             if utterance is not None:

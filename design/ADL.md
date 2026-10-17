@@ -176,3 +176,4 @@
 - 20261010-103600-01 authored Nestor 18be3bbcb02d In each submenu of the command channel, Back is the first entry
 - 20261010-104100-00 authored Nestor 6c6d1e3681d7 The default log level of all server components is DEBUG
 - 20261010-104100-01 authored Nestor 6c6d1e3681d7 The log level menu sets all bot components or all server components, each as a group
+- 20261010-104600-01 authored Nestor 6059c5fbd8aa No log line for each audio packet

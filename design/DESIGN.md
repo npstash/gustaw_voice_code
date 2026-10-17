@@ -316,7 +316,7 @@ Components:
 | Component | Examples of log lines |
 | --- | --- |
 | `watchdog` | Voice reconnects, server reconnects. At DEBUG: a periodic health line. |
-| `voice_capture` | Voice connection, users that join and leave the voice channel (INFO). New speakers and packets (DEBUG). |
+| `voice_capture` | Voice connection, users that join and leave the voice channel (INFO). New speakers (DEBUG). No line for each packet. |
 | `segmenter` | Start and end of utterances, discarded noise (DEBUG). |
 | `transcription` | Raw text and inputs that the guard discarded (DEBUG). |
 | `repair` | Text before and after a change (INFO). |
