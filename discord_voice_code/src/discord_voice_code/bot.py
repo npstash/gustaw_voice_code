@@ -603,6 +603,7 @@ def main() -> int:
         logs.get("watchdog").error("Configuration: %s", exc)
         return 1
     logs.setup(conf.get("logging.levels"), settings.LOG_FILE, settings.COMPONENTS)
+    logs.set_level("server", "DEBUG")     # the server levels select its lines (DESIGN.md, section 14.3)
     log_watchdog.info("Voice client starts, commit %s", gitinfo.git_commit(settings.PROJECT))
     try:
         secrets = vault.from_config(settings.PROJECT, conf.section("credentials")).open()

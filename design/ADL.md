@@ -177,3 +177,9 @@
 - 20261010-104100-00 authored Nestor 6c6d1e3681d7 The default log level of all server components is DEBUG
 - 20261010-104100-01 authored Nestor 6c6d1e3681d7 The log level menu sets all bot components or all server components, each as a group
 - 20261010-104600-01 authored Nestor 6059c5fbd8aa No log line for each audio packet
+- 20261018-063900-00 authored Nestor 2848fdbf11ed The server levels select the server log lines that go to the clients; the bot shows them in the log channel
+- 20261018-063900-01 authored Nestor 2848fdbf11ed The default level of all server components is ERROR
+- 20261018-063900-02 authored Nestor 2848fdbf11ed Open issues are kept in design/TODO.md
+- 20261018-064407-00 generated Opus-5.5 2848fdbf11ed The server sends its log lines as a new SSE event, log, with component, level, time and message
+- 20261018-064407-01 generated Opus-5.5 2848fdbf11ed The server sends at most 20 log events in each second and reports the dropped lines
+- 20261018-064407-02 generated Opus-5.5 2848fdbf11ed The bot writes server log lines as the component server, which no bot level filters; it logs error status events only at DEBUG

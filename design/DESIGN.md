@@ -296,7 +296,7 @@ The bot speaks a short message for each failure that you must know about. Exampl
 Each line has the time, the level, the component and the message. Levels: `ERROR`, `WARNING`, `INFO`, `DEBUG`. Each component has its own level.
 
 - The log files get all lines, at all levels, also `DEBUG`. The level settings do not change the files.
-- The level of a component applies only to the Discord log channel (14.2).
+- The level of a component selects the lines that go out of the part: the bot levels select the lines for the Discord log channel (14.2), the server levels select the lines for the clients (14.3).
 
 Use these levels:
 
@@ -325,15 +325,21 @@ Components:
 | `downloader` | Download progress (INFO). Files that are present (DEBUG). |
 
 - At INFO, the bot log holds the full conversation: the commands that the bot sends and the replies of Claude.
-- The default level of all bot components is INFO. The default level of all server components is DEBUG.
+- The default level of all bot components is INFO. The default level of all server components is ERROR (14.3).
 - The watchdog writes a health line every `watchdog.heartbeat_s` seconds, at DEBUG.
 - The health line shows the voice connection, the server connection, the bot state and free memory.
 
 ### 14.3 Claude server log
 
-Destination: a local log file, in `.local_assets/logs/` of the server. It gets all lines. The server has no log channel, so its level settings have no effect now.
+Destinations: a local log file, in `.local_assets/logs/` of the server, and the clients.
 
-Each ERROR line of the server also goes to the clients as a `status` event of kind `error`. The `server_client` component of the voice client logs it in the voice client log.
+- The file gets all lines.
+- The server sends each line at or above the level of its component to the clients, as a `log` event (20.10). The default level of all server components is `ERROR`.
+- The server sends at most 20 log events in each second. The next event that goes out reports the number of dropped lines.
+- The bot writes each `log` event into its log file and into the log channel, as the component `server`: `<server component>: <message>`. The bot levels do not filter these lines.
+- The command-line mode prints the `log` events like the other events.
+
+Each ERROR line of the server also goes to the clients as a `status` event of kind `error`, for the status cues (13.4). The bot logs this status only at DEBUG, because the `log` event of the same line is in the log channel.
 
 | Component | Examples of log lines |
 | --- | --- |
@@ -392,7 +398,7 @@ The Status command shows:
 - The menu shows each bot component with a number, one entry for all bot components, and one entry for all server components.
 - Send `<number> <level>`, for example `1 debug`.
 - A bot level applies at once. The bot also writes it to its configuration file.
-- The entry for all server components sets `logging.levels.<component>` of each server component through the server configuration API (16.6).
+- The entry for all server components sets `logging.levels.<component>` of each server component through the server configuration API (16.6). These levels select the server lines in the log channel (14.3).
 
 ### 16.5 Configuration menu
 
@@ -701,7 +707,7 @@ How the messages are carried:
 | `SessionResult` | server → client | Answer to `POST /session/start`, `/stop`, `/restart` |
 | `RestartResult` | server → client | Answer to `POST /server/restart` |
 | `ErrorResponse` | server → client | Answer with status `400`, `401`, `404` or `409` |
-| `StateEvent`, `StatusEvent`, `ReplyEvent`, `NoticeEvent` | server → client | SSE `GET /events`: the SSE field `event` holds the type (`state`, `status`, `reply`, `notice`), the field `data` holds the JSON body. SSE events have no `id`. |
+| `StateEvent`, `StatusEvent`, `ReplyEvent`, `NoticeEvent`, `LogEvent` | server → client | SSE `GET /events`: the SSE field `event` holds the type (`state`, `status`, `reply`, `notice`, `log`), the field `data` holds the JSON body. SSE events have no `id`. |
 
 ```json
 {
@@ -834,6 +840,17 @@ How the messages are carried:
       },
       "required": ["kind", "command_id", "text"],
       "additionalProperties": false
+    },
+    "LogEvent": {
+      "type": "object",
+      "properties": {
+        "component": { "type": "string" },
+        "level": { "enum": ["ERROR", "WARNING", "INFO", "DEBUG"] },
+        "time": { "type": "string" },
+        "message": { "type": "string" }
+      },
+      "required": ["component", "level", "time", "message"],
+      "additionalProperties": false
     }
   }
 }
@@ -915,10 +932,10 @@ watchdog:
   claude_max_restarts: 3       # in 10 minutes
 
 logging:
-  levels:                      # the server log file gets all levels (14.1)
-    api: DEBUG
-    claude_session: DEBUG
-    watchdog: DEBUG
+  levels:                      # the lines sent to the clients (14.3); the log file gets all levels
+    api: ERROR
+    claude_session: ERROR
+    watchdog: ERROR
 
 credentials:
   vault_home: ../../../vault-home

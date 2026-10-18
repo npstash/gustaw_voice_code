@@ -263,3 +263,22 @@ def test_configuration_checks(tmp_path):
         "frame_ms: 20", "frame_ms: 25"), encoding="utf-8")
     with pytest.raises(cfg.ConfigError):
         settings.load(path)
+
+
+def test_log_event_goes_to_the_server_component(tmp_path):
+    import logging
+
+    from discord_voice_code.server_client import ServerClient
+
+    records = []
+    handler = logging.Handler()
+    handler.emit = records.append
+    logger = logging.getLogger("voice_code.server")
+    logger.addHandler(handler)
+    try:
+        client = ServerClient("https://127.0.0.1:1", None, "u", "p", reconnect_s=lambda: 1.0)
+        asyncio.run(client._event("log", {"component": "api", "level": "ERROR",
+                                          "time": "2026-10-18 08:50:00", "message": "it failed"}))
+    finally:
+        logger.removeHandler(handler)
+    assert [(r.levelno, r.getMessage()) for r in records] == [(logging.ERROR, "api: it failed")]
