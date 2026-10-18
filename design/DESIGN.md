@@ -280,7 +280,7 @@ The bot records speech only in the Listening state.
 - The bot speaks the status at that moment. Older statuses are not spoken.
 - If you speak while Claude works, the bot speaks the latest status at once. It does not play sound 1.
 - This on-demand cue comes at most once in `feedback.status_cooldown_s` seconds (default 10).
-- Error events from the server are status events (kind `error`). All rules of this section apply to them.
+- Each `log` event of level `ERROR` from the server is also a status for the cues (14.3). All rules of this section apply to it. The bot never speaks `log` events of other levels.
 - Each status cue, automatic or on demand, resets the automatic timer. The next automatic cue comes a full interval later.
 - The bot always speaks the final reply. If a status cue plays, the reply waits until it ends.
 - The bot speaks the full reply. It never shortens a reply.
@@ -336,10 +336,11 @@ Destinations: a local log file, in `.local_assets/logs/` of the server, and the 
 - The file gets all lines.
 - The server sends each line at or above the level of its component to the clients, as a `log` event (20.10). The default level of all server components is `ERROR`.
 - The server sends at most 20 log events in each second. The next event that goes out reports the number of dropped lines.
-- The bot writes each `log` event into its log file and into the log channel, as the component `server`: `<server component>: <message>`. The bot levels do not filter these lines.
+- The bot writes each `log` event only into the log channel, as the component `server`: `<server component>: <message>`. It does not write them into its log file, because the server log file has them. The bot levels do not filter these lines.
+- An `ERROR` line can always go out, because `ERROR` is the highest level of a component.
 - The command-line mode prints the `log` events like the other events.
 
-Each ERROR line of the server also goes to the clients as a `status` event of kind `error`, for the status cues (13.4). The bot logs this status only at DEBUG, because the `log` event of the same line is in the log channel.
+The server sends its ERROR lines only as `log` events. A `status` event has only the kind `activity`.
 
 | Component | Examples of log lines |
 | --- | --- |
@@ -815,7 +816,7 @@ How the messages are carried:
     "StatusEvent": {
       "type": "object",
       "properties": {
-        "kind": { "enum": ["activity", "error"] },
+        "kind": { "enum": ["activity"] },
         "text": { "type": "string" }
       },
       "required": ["kind", "text"],

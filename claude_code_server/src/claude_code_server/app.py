@@ -26,32 +26,6 @@ log = logs.get("api")
 HELPER = Path(__file__).resolve().parent / "git_credential.py"
 
 
-class ErrorStatusHandler(logging.Handler):
-    """Send each ERROR line of the server to the clients as a status event of kind error."""
-
-    def __init__(self, hub: EventHub, loop: asyncio.AbstractEventLoop):
-        super().__init__(logging.ERROR)
-        self.hub = hub
-        self.loop = loop
-
-    def emit(self, record: logging.LogRecord) -> None:
-        text = record.getMessage()
-        try:
-            running = asyncio.get_running_loop()
-        except RuntimeError:
-            running = None
-        if running is self.loop:
-            self._publish(text)
-        elif not self.loop.is_closed():
-            self.loop.call_soon_threadsafe(self._publish, text)
-
-    def _publish(self, text: str) -> None:
-        try:
-            self.hub.status(text, "error")
-        except Exception:  # noqa: BLE001 - a log line must never break the server
-            pass
-
-
 class LogForwardHandler(logging.Handler):
     """Send the server log lines to the clients as log events (DESIGN.md, section 14.3).
 
@@ -168,8 +142,6 @@ class Server:
     async def run(self, host: str | None = None, port: int | None = None) -> int:
         loop = asyncio.get_running_loop()
         self._exit = loop.create_future()
-        handler = ErrorStatusHandler(self.hub, loop)
-        logs.add_handler(handler)
         forward = LogForwardHandler(self.hub, loop)
         logs.add_handler(forward, by_level=True)
         runner = web.AppRunner(self.api.app(), handle_signals=False, shutdown_timeout=2)
@@ -195,7 +167,6 @@ class Server:
                 task.cancel()
             await self.session.shutdown()
             await runner.cleanup()
-            logs.remove_handler(handler)
             logs.remove_handler(forward)
 
 

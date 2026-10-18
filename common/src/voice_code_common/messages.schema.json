@@ -223,8 +223,7 @@
       "properties": {
         "kind": {
           "enum": [
-            "activity",
-            "error"
+            "activity"
           ]
         },
         "text": {

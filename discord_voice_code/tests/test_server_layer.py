@@ -265,7 +265,8 @@ def test_configuration_checks(tmp_path):
         settings.load(path)
 
 
-def test_log_event_goes_to_the_server_component(tmp_path):
+def test_log_event_is_not_in_the_bot_log(tmp_path):
+    """The server keeps its own log file (DESIGN.md, section 14.3)."""
     import logging
 
     from discord_voice_code.server_client import ServerClient
@@ -273,12 +274,14 @@ def test_log_event_goes_to_the_server_component(tmp_path):
     records = []
     handler = logging.Handler()
     handler.emit = records.append
-    logger = logging.getLogger("voice_code.server")
-    logger.addHandler(handler)
+    root = logging.getLogger(logs.ROOT)
+    root.addHandler(handler)
+    events = []
     try:
-        client = ServerClient("https://127.0.0.1:1", None, "u", "p", reconnect_s=lambda: 1.0)
+        client = ServerClient("https://127.0.0.1:1", None, "u", "p", reconnect_s=lambda: 1.0,
+                              on_event=lambda e, b: events.append(e))
         asyncio.run(client._event("log", {"component": "api", "level": "ERROR",
                                           "time": "2026-10-18 08:50:00", "message": "it failed"}))
     finally:
-        logger.removeHandler(handler)
-    assert [(r.levelno, r.getMessage()) for r in records] == [(logging.ERROR, "api: it failed")]
+        root.removeHandler(handler)
+    assert records == [] and events == ["log"]

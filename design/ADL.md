@@ -183,3 +183,6 @@
 - 20261018-064407-00 generated Opus-5.5 2848fdbf11ed The server sends its log lines as a new SSE event, log, with component, level, time and message
 - 20261018-064407-01 generated Opus-5.5 2848fdbf11ed The server sends at most 20 log events in each second and reports the dropped lines
 - 20261018-064407-02 generated Opus-5.5 2848fdbf11ed The bot writes server log lines as the component server, which no bot level filters; it logs error status events only at DEBUG
+- 20261018-072100-00 authored Nestor 172aec8efce2 The bot writes server log lines only into the log channel, not into its log file
+- 20261018-072100-01 authored Nestor 172aec8efce2 The log event replaces the status event of kind error; the server sends errors only as log events
+- 20261018-072100-02 authored Nestor 172aec8efce2 The bot uses a log event of level ERROR as a status cue, as the error status before; other levels are never spoken

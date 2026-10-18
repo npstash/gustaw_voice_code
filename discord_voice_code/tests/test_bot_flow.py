@@ -421,3 +421,32 @@ def test_noise_and_end_of_utterance_are_debug():
     assert any("Noise discarded" in r.getMessage() for r in noise)
     assert any("End of utterance" in r.getMessage() for r in ends)
     assert all(r.levelno == logging.DEBUG for r in noise + ends)
+
+
+def test_server_log_lines_go_to_the_log_channel_only(tmp_path):
+    """DESIGN.md, sections 13.4 and 14.3: ERROR lines are status cues; no line goes to the bot log file."""
+    import logging
+
+    async def scenario():
+        bot, server, spoken = await make(tmp_path)
+        records = []
+        handler = logging.Handler()
+        handler.emit = records.append
+        root = logging.getLogger(logs.ROOT)
+        root.addHandler(handler)
+        try:
+            await bot._server_event("log", {"component": "watchdog", "level": "WARNING",
+                                            "time": "t", "message": "slow"})
+            status_after_warning = bot.feedback.latest_status
+            await bot._server_event("log", {"component": "api", "level": "ERROR",
+                                            "time": "t", "message": "it failed"})
+            return list(bot.channel_log._lines), status_after_warning, bot.feedback.latest_status, records
+        finally:
+            root.removeHandler(handler)
+            await finish(bot, server)
+
+    lines, after_warning, after_error, records = asyncio.run(scenario())
+    assert lines == ["watchdog: slow", "api: it failed"]
+    assert after_warning is None
+    assert after_error == {"kind": "error", "text": "it failed"}
+    assert not any(r.name == "voice_code.server" for r in records)

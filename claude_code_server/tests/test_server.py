@@ -204,7 +204,8 @@ def test_crash_resumes_session_and_fails_open_command(tmp_path):
     assert {"kind": "command_failed", "command_id": cid,
             "text": "Claude Code stopped during the command."} in notices
     assert any(n["text"] == "Claude Code stopped. The session resumes." for n in notices)
-    assert any(e[0] == "status" and e[1]["kind"] == "error" for e in events)
+    assert any(e[0] == "log" and e[1]["level"] == "ERROR" for e in events)
+    assert not any(e[0] == "status" and e[1]["kind"] != "activity" for e in events)
     assert len(clients) == 2 and clients[1].options.resume == sid
 
 

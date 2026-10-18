@@ -345,10 +345,25 @@ class VoiceBot:
         elif event == "reply":
             asyncio.get_running_loop().create_task(self._speak_reply(body))
             asyncio.get_running_loop().create_task(self._post_reply(body))
+        elif event == "log":
+            self._server_log(body)
         elif event == "notice":
             asyncio.get_running_loop().create_task(self._speak(body["text"]))
             if self._current and body.get("command_id") == self._current[0] and body["kind"] in END_NOTICES:
                 self._current = None
+
+    def _server_log(self, body: dict) -> None:
+        """A server log line (DESIGN.md, section 14.3): to the log channel only, not to the bot log file.
+
+        An ERROR line is also a status for the status cues (section 13.4). Other levels are never spoken.
+        """
+        record = logging.makeLogRecord({
+            "name": "voice_code.server", "levelno": logs.level_number(body["level"]),
+            "levelname": body["level"], "msg": f'{body["component"]}: {body["message"]}'})
+        record.component = "server"
+        self.channel_log.emit(record)
+        if body["level"] == "ERROR":
+            self.feedback.on_status({"kind": "error", "text": body["message"]})
 
     async def _speak(self, text: str, language: str | None = None) -> None:
         self._speaking += 1
@@ -603,7 +618,6 @@ def main() -> int:
         logs.get("watchdog").error("Configuration: %s", exc)
         return 1
     logs.setup(conf.get("logging.levels"), settings.LOG_FILE, settings.COMPONENTS)
-    logs.set_level("server", "DEBUG")     # the server levels select its lines (DESIGN.md, section 14.3)
     log_watchdog.info("Voice client starts, commit %s", gitinfo.git_commit(settings.PROJECT))
     try:
         secrets = vault.from_config(settings.PROJECT, conf.section("credentials")).open()

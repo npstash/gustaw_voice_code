@@ -18,7 +18,6 @@ import aiohttp
 from voice_code_common import logs, messages, sse
 
 log = logs.get("server_client")
-server_log = logs.get("server")       # the log lines of the Claude server, from log events
 
 EventHandler = Callable[[str, dict], Awaitable[None] | None]
 
@@ -140,18 +139,12 @@ class ServerClient:
             await self._set_state(body["state"])
         elif event == "status":
             self.latest_status = body
-            if body["kind"] == "error":
-                # The log event of the same line goes to the log channel (DESIGN.md, section 14.3).
-                log.debug("Server error status: %s", body["text"])
-            else:
-                log.info("Status: %s", body["text"])
+            log.info("Status: %s", body["text"])
         elif event == "reply":
             log.info("Reply (%s): %s", body["language"], body["message"])
         elif event == "notice":
             log.info("Notice (%s): %s", body["kind"], body["text"])
-        elif event == "log":
-            # The server levels selected this line. The component "server" passes all levels.
-            server_log.log(logs.level_number(body["level"]), "%s: %s", body["component"], body["message"])
+        # A "log" event is not logged here: the server keeps its own log file (DESIGN.md, section 14.3).
         if self.on_event is not None:
             result = self.on_event(event, body)
             if asyncio.iscoroutine(result):
