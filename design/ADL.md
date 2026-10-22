@@ -186,3 +186,4 @@
 - 20261018-072100-00 authored Nestor 172aec8efce2 The bot writes server log lines only into the log channel, not into its log file
 - 20261018-072100-01 authored Nestor 172aec8efce2 The log event replaces the status event of kind error; the server sends errors only as log events
 - 20261018-072100-02 authored Nestor 172aec8efce2 The bot uses a log event of level ERROR as a status cue, as the error status before; other levels are never spoken
+- 20261019-194932-00 authored Nestor b54a0c401654 Each machine that runs a part opens the vault with its own clone key from enrol; no master.key

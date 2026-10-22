@@ -547,7 +547,7 @@ The downloader is a component of the voice client (`downloader`).
 - Each part reads the vault through `credstore.get_credential(entry, vault_home=...)`.
 - Each part sets `credentials.vault_home` in its own configuration. The two locations can differ. Each part opens its vault at start, before it needs a secret.
 - Tests use an in-memory fake provider.
-- The decrypted key `master.key` is on the disk of each machine that runs a part. Only the account that runs the part can read it.
+- Each machine that runs a part has its own clone key, from `enrol` (`vault-home/clone.<name>.key`). Its key passphrase is in the OS keyring, or the key file is plain. Only the account that runs the part can read it. See [clone-keys.md](../../../shared/tools/auth/docs/clone-keys.md).
 
 Vault entries:
 

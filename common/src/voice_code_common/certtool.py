@@ -3,7 +3,10 @@
 Write the certificate to tls/server.crt of the project common. Write the
 private key directly to the vault. Never show the key.
 
-Usage: run.sh cert [--vault-home DIR] [--entry NAME] [--days N] [--passphrase VALUE]
+Usage: run.sh cert [--vault-home DIR] [--entry NAME] [--days N]
+
+The clone key of this clone opens the vault. Without it, the vault tool asks for the
+passphrase, but only in an interactive terminal.
 """
 from __future__ import annotations
 
@@ -58,9 +61,9 @@ def make_key_pair(days: int = 3650) -> tuple[bytes, str]:
     return cert_pem, key_pem
 
 
-def write_key_to_vault(key_pem: str, vault_home: Path, entry: str, passphrase: str | None) -> None:
+def write_key_to_vault(key_pem: str, vault_home: Path, entry: str) -> None:
     credstore = vault.load_credstore()
-    store = credstore.Store(vault_home, passphrase=passphrase)
+    store = credstore.Store(vault_home, interactive=sys.stdin is not None and sys.stdin.isatty())
     store.set(entry, authority_info=["Private TLS key of the Voice Code server"],
               secrets={KEY_NAME: key_pem})
 
@@ -72,13 +75,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--entry", default=DEFAULT_ENTRY)
     parser.add_argument("--days", type=int, default=3650)
     parser.add_argument("--cert", type=Path, default=CERT_FILE)
-    parser.add_argument("--passphrase", default=None,
-                        help="master passphrase; not necessary if vault-home/master.key exists")
     args = parser.parse_args(argv)
     if args.vault_home is None:
         parser.error("give --vault-home")
     cert_pem, key_pem = make_key_pair(args.days)
-    write_key_to_vault(key_pem, args.vault_home, args.entry, args.passphrase)
+    write_key_to_vault(key_pem, args.vault_home, args.entry)
     args.cert.parent.mkdir(parents=True, exist_ok=True)
     args.cert.write_bytes(cert_pem)
     print(f"Certificate written to {args.cert}")
