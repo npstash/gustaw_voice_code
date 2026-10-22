@@ -171,4 +171,19 @@
 - 20261008-170432-02 generated Opus-5.5 7f75ef829713 /model is kept in claude.model only when Claude Code replies "Set model to"
 - 20261008-171000-00 authored Nestor 66d42d900761 The server implements no slash command that the SDK does not provide; such commands get "Unknown command /name"
 - 20261008-171100-00 authored Nestor cbaa083f6e1a The effort of the Claude session is claude.effort, default medium; /effort <level> writes it
+- 20261008-190400-00 authored Nestor 582befcd68d8 Typed commands and replies use a separate text channel, discord.text_channel_id; the bot ignores the text chat of the voice channel
+- 20261010-103600-00 authored Nestor 18be3bbcb02d The log files get all lines at all levels; the level settings apply only to the Discord log channel
+- 20261010-103600-01 authored Nestor 18be3bbcb02d In each submenu of the command channel, Back is the first entry
+- 20261010-104100-00 authored Nestor 6c6d1e3681d7 The default log level of all server components is DEBUG
+- 20261010-104100-01 authored Nestor 6c6d1e3681d7 The log level menu sets all bot components or all server components, each as a group
+- 20261010-104600-01 authored Nestor 6059c5fbd8aa No log line for each audio packet
+- 20261018-063900-00 authored Nestor 2848fdbf11ed The server levels select the server log lines that go to the clients; the bot shows them in the log channel
+- 20261018-063900-01 authored Nestor 2848fdbf11ed The default level of all server components is ERROR
+- 20261018-063900-02 authored Nestor 2848fdbf11ed Open issues are kept in design/TODO.md
+- 20261018-064407-00 generated Opus-5.5 2848fdbf11ed The server sends its log lines as a new SSE event, log, with component, level, time and message
+- 20261018-064407-01 generated Opus-5.5 2848fdbf11ed The server sends at most 20 log events in each second and reports the dropped lines
+- 20261018-064407-02 generated Opus-5.5 2848fdbf11ed The bot writes server log lines as the component server, which no bot level filters; it logs error status events only at DEBUG
+- 20261018-072100-00 authored Nestor 172aec8efce2 The bot writes server log lines only into the log channel, not into its log file
+- 20261018-072100-01 authored Nestor 172aec8efce2 The log event replaces the status event of kind error; the server sends errors only as log events
+- 20261018-072100-02 authored Nestor 172aec8efce2 The bot uses a log event of level ERROR as a status cue, as the error status before; other levels are never spoken
 - 20261019-194932-00 authored Nestor b54a0c401654 Each machine that runs a part opens the vault with its own clone key from enrol; no master.key

@@ -27,6 +27,11 @@ MAIN = [
 ]
 
 
+# Discord renders "0. Back" after "9. ..." as item 10 of a numbered list.
+# The escaped dot shows the text as it is. Back is the first line of each submenu.
+BACK = "0\\. Back"
+
+
 def _show(value: Any) -> str:
     if isinstance(value, str):
         return value
@@ -49,6 +54,7 @@ class CommandChannel:
         self.restart_bot = restart_bot
         self.menu = "main"
         self._server_keys: list[tuple[str, Any]] = []
+        self._server_levels: dict[str, str] | None = None   # None: the server did not answer
 
     # --- lists ----------------------------------------------------------------------
 
@@ -57,22 +63,25 @@ class CommandChannel:
 
     def _levels_list(self) -> list[str]:
         levels = logs.levels_now(self.components)
-        lines = [f"{i}. {c}: {levels[c]}" for i, c in enumerate(self.components, 1)]
-        lines.append(f"{len(self.components) + 1}. all components")
-        lines.append("0. Back")
-        lines.append("Send <number> <level>, for example: 1 debug. Levels: error, warning, info, debug.")
+        lines = [BACK] + [f"{i}. bot {c}: {levels[c]}" for i, c in enumerate(self.components, 1)]
+        lines.append(f"{len(self.components) + 1}. all bot components")
+        if self._server_levels is None:
+            server = "not available"
+        else:
+            server = ", ".join(f"{c} {v}" for c, v in self._server_levels.items()) or "none"
+        lines.append(f"{len(self.components) + 2}. all server components ({server})")
+        lines.append("Send <number> <level>, for example: 1 debug. Levels: error, warning, info, debug. "
+                     "The bot levels apply to the log channel. The log files get all levels.")
         return lines
 
     def _config_list(self) -> list[str]:
-        lines = [f"{i}. {k} = {_show(v)}" for i, (k, v) in enumerate(self.conf.items(), 1)]
-        lines.append("0. Back")
+        lines = [BACK] + [f"{i}. {k} = {_show(v)}" for i, (k, v) in enumerate(self.conf.items(), 1)]
         lines.append("Send <number> <new value>. For a list, separate the items with commas. "
                      "The change takes effect after Restart bot.")
         return lines
 
     def _server_list(self) -> list[str]:
-        lines = [f"{i}. {k} = {_show(v)}" for i, (k, v) in enumerate(self._server_keys, 1)]
-        lines.append("0. Back")
+        lines = [BACK] + [f"{i}. {k} = {_show(v)}" for i, (k, v) in enumerate(self._server_keys, 1)]
         lines.append("Send <number> <new value>. For a list, separate the items with commas.")
         return lines
 
@@ -103,7 +112,7 @@ class CommandChannel:
             if self.menu == "main":
                 return self._output(await self._main(number))
             if self.menu == "levels":
-                return self._output(self._levels(number, rest.strip()))
+                return self._output(await self._levels(number, rest.strip()))
             if self.menu == "config":
                 return self._output(self._config(number, rest))
             if self.menu == "server":
@@ -126,6 +135,7 @@ class CommandChannel:
             await self.server.restart_server()
             return ["The server restarts."]
         if number == 7:
+            await self._read_server_levels()
             self.menu = "levels"
             return []
         if number == 8:
@@ -155,23 +165,44 @@ class CommandChannel:
         ]
         return lines
 
-    def _levels(self, number: int, level: str) -> list[str]:
+    async def _read_server_levels(self) -> None:
+        prefix = "logging.levels."
+        try:
+            values = await self.server.config()
+        except Exception:  # noqa: BLE001 - the menu shows "not available"
+            self._server_levels = None
+            return
+        self._server_levels = {v["key"][len(prefix):]: v["value"] for v in values
+                               if v["key"].startswith(prefix)}
+
+    async def _levels(self, number: int, level: str) -> list[str]:
         if number == 0:
             self.menu = "main"
             return []
-        if not 1 <= number <= len(self.components) + 1:
+        if not 1 <= number <= len(self.components) + 2:
             return [f"There is no entry {number}."]
         try:
             cfg.log_level(level)
         except cfg.ConfigError as exc:
             return [str(exc)]
         level = level.upper()
+        if number == len(self.components) + 2:
+            return await self._set_server_levels(level)
         targets = self.components if number == len(self.components) + 1 else (self.components[number - 1],)
         for component in targets:
             logs.set_level(component, level)
             self.conf.set(f"logging.levels.{component}", level, save=False)
         self.conf.save()
-        return [f"Log level {level}: {', '.join(targets)}."]
+        return [f"Log level {level}: bot {', '.join(targets)}."]
+
+    async def _set_server_levels(self, level: str) -> list[str]:
+        await self._read_server_levels()
+        if not self._server_levels:
+            return ["The server levels are not available."]
+        for component in self._server_levels:
+            await self.server.set_config(f"logging.levels.{component}", level)
+        await self._read_server_levels()
+        return [f"Log level {level}: server {', '.join(self._server_levels or {})}."]
 
     def _config(self, number: int, text: str) -> list[str]:
         if number == 0:

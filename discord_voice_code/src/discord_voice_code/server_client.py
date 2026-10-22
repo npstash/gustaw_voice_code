@@ -139,14 +139,12 @@ class ServerClient:
             await self._set_state(body["state"])
         elif event == "status":
             self.latest_status = body
-            if body["kind"] == "error":
-                log.error("Server error: %s", body["text"])
-            else:
-                log.info("Status: %s", body["text"])
+            log.info("Status: %s", body["text"])
         elif event == "reply":
             log.info("Reply (%s): %s", body["language"], body["message"])
         elif event == "notice":
             log.info("Notice (%s): %s", body["kind"], body["text"])
+        # A "log" event is not logged here: the server keeps its own log file (DESIGN.md, section 14.3).
         if self.on_event is not None:
             result = self.on_event(event, body)
             if asyncio.iscoroutine(result):

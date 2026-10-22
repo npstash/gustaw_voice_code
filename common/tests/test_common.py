@@ -148,12 +148,34 @@ def test_log_lines_and_levels(tmp_path):
     for handler in logging.getLogger(logs.ROOT).handlers:
         handler.flush()
     lines = log_file.read_text(encoding="utf-8").splitlines()
+    # The file gets all lines, at each level setting.
     assert [line.split(" ", 2)[2] for line in lines] == [
-        "INFO segmenter start of utterance", "DEBUG repair shown", "DEBUG segmenter now shown"]
+        "DEBUG segmenter hidden", "INFO segmenter start of utterance", "DEBUG repair shown",
+        "DEBUG segmenter now shown"]
     assert logs.levels_now(["segmenter", "repair"]) == {"segmenter": "DEBUG", "repair": "DEBUG"}
     with pytest.raises(ValueError):
         logs.set_level("segmenter", "LOUD")
     logs.setup({}, None)
+
+
+def test_level_applies_only_to_level_handlers():
+    logs.setup({"segmenter": "INFO"}, None, ["segmenter"])
+    everything, by_level = [], []
+    h1, h2 = logging.Handler(), logging.Handler()
+    h1.emit, h2.emit = everything.append, by_level.append
+    logs.add_handler(h1)
+    logs.add_handler(h2, by_level=True)
+    try:
+        logs.get("segmenter").debug("detail")
+        logs.get("segmenter").info("result")
+        logs.set_level("segmenter", "WARNING")
+        logs.get("segmenter").info("later result")
+    finally:
+        logs.remove_handler(h1)
+        logs.remove_handler(h2)
+        logs.setup({}, None)
+    assert [r.getMessage() for r in everything] == ["detail", "result", "later result"]
+    assert [r.getMessage() for r in by_level] == ["result"]
 
 
 # --- messages -----------------------------------------------------------------

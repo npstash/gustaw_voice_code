@@ -7,5 +7,6 @@ Status: implemented. Bring-up on zotac1 is in progress (DESIGN.md, section 24). 
 - Design: [DESIGN.md](DESIGN.md)
 - Installation: [INSTALL.md](INSTALL.md)
 - Decision log: [ADL.md](ADL.md)
+- Open issues: [TODO.md](TODO.md)
 
 The group `projects/voice_code/` holds this project and the two parts of the system (DESIGN.md, section 2).

@@ -29,10 +29,10 @@ watchdog:
   claude_max_restarts: 3     # in 10 minutes
 
 logging:
-  levels:
-    api: INFO
-    claude_session: INFO
-    watchdog: INFO
+  levels:                    # the lines sent to the clients (the bot log channel); the log file gets all
+    api: ERROR
+    claude_session: ERROR
+    watchdog: ERROR
 
 credentials:
   vault_home: ../../../vault-home

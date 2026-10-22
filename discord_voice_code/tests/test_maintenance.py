@@ -53,6 +53,7 @@ def test_menus(tmp_path):
             out["set_level"] = await menu.handle("1 debug")
             out["bad_level"] = await menu.handle("1 loud")
             out["all"] = await menu.handle("9 warning")
+            out["server_levels"] = await menu.handle("10 debug")
             out["back"] = await menu.handle("0")
             out["config"] = await menu.handle("8")
             number = [k for k, _ in conf.items()].index("guard.enabled") + 1
@@ -83,11 +84,14 @@ def test_menus(tmp_path):
     assert "git commit: 0123456789ab" in out["status"] and "connection: connected" in out["status"]
     assert out["stop"].startswith("Claude session: stopped")
     assert out["start"].startswith("Claude session: idle")
-    assert "9. all components" in out["levels"]
-    assert out["set_level"].startswith("Log level DEBUG: watchdog.")
+    assert "9. all bot components" in out["levels"]
+    assert "10. all server components (api INFO)" in out["levels"]
+    assert out["set_level"].startswith("Log level DEBUG: bot watchdog.")
+    assert out["server_levels"].startswith("Log level DEBUG: server api.")
+    assert "10. all server components (api DEBUG)" in out["server_levels"]
     assert "the level must be one of" in out["bad_level"]
     assert out["all"].startswith("Log level WARNING:")
-    assert logging.getLogger("voice_code.segmenter").level == logging.WARNING
+    assert logs.levels_now(["segmenter"]) == {"segmenter": "WARNING"}
     assert conf.get("logging.levels.watchdog") == "WARNING"
     assert "guard.enabled = true" in out["set_guard"] and conf.get("guard.enabled") is True
     assert conf.get("discord.allowed_user_ids") == ["111", "222"]
@@ -95,6 +99,7 @@ def test_menus(tmp_path):
     assert "listen.port = 38443" in out["server"]
     assert out["server_set"].startswith("listen.port = 9000: applies at restart.")
     assert server_config["listen.port"] == 9000
+    assert server_config["logging.levels.api"] == "DEBUG"
     assert out["server_bad"].startswith("listen.port: 'x' is not an integer")
     assert restarts == [3]
     assert out["restart_server"].startswith("The server restarts.")
@@ -240,3 +245,20 @@ def test_model_plan(tmp_path):
     assert plan.whisper_name("pl") == "whisper_tiny" and plan.whisper_language("pl") == "pl"
     assert plan.first_path("piper_en", ".onnx").name == "en_US-lessac-medium.onnx"
     assert len(plan.files()) == 7
+
+
+def test_back_is_first_and_escaped(tmp_path):
+    """Discord showed "0. Back" after "9. ..." as "10. Back" (2026-10-10)."""
+    from discord_voice_code import menus
+
+    async def scenario():
+        conf = copy_config(tmp_path)
+        menu = menus.CommandChannel(conf, None, settings.COMPONENTS, lambda: [], lambda: None)
+        out = await menu.handle("7")
+        lines = out.splitlines()
+        back_at = lines.index("Menu:") + 1
+        return lines[back_at], await menu.handle("0")
+
+    first, after_back = asyncio.run(scenario())
+    assert first == "0\\. Back"
+    assert "Commands:" in after_back

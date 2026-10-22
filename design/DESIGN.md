@@ -9,7 +9,7 @@ Speak to Claude Code while you drive. Hear the result.
 - Claude Code works on a git repository.
 - The bot speaks the result back into the voice channel.
 
-The conversation with Claude is in voice. You can also type a command in the text chat of the voice channel (section 12.5). Maintenance uses Discord text channels (sections 14 and 16).
+The conversation with Claude is in voice. You can also type a command in the text channel (section 12.5). Maintenance uses Discord text channels (sections 14 and 16).
 
 All parts are free and run on one mini PC, zotac1. Claude Code and Discord are the only remote services.
 
@@ -56,15 +56,16 @@ Constraints:
 
 ## 4. Discord layout
 
-One Discord server (guild) with three channels. The bot gets their IDs from its configuration:
+One Discord server (guild) with four channels. The bot gets their IDs from its configuration:
 
 | Channel | Use |
 | --- | --- |
-| Voice channel | The conversation with Claude, in voice. Its text chat accepts typed commands (section 12.5). |
+| Voice channel | The conversation with Claude, in voice. The bot ignores the text chat of this channel. |
+| Text channel | Text. Typed commands and the replies of Claude (section 12.5). |
 | Log channel | Text. The bot writes all its log lines here. |
 | Command channel | Text. You control the system with numbered commands (section 16). |
 
-The bot writes text only in the log channel and the command channel.
+The bot writes text only in the text channel, the log channel and the command channel.
 
 The bot joins the voice channel when an allowed user is in it. It leaves the voice channel when no user is in it. Other bots do not count as users.
 
@@ -199,17 +200,18 @@ Make or replace the certificate:
 - At each new connection, the server first sends its current `state`. If the last reply is not older than `server.reply_replay_s` and was not sent yet, the server then sends it one time.
 - The bot keeps the latest status event in memory. It speaks it on demand and on the timer (section 13.4).
 - The bot speaks each `reply` and each `notice` event, and logs them (section 14.4).
-- The bot also writes each `reply` as text into the text chat of the voice channel. It does this also when it is not in the voice channel. A long reply goes into more than one message.
-- When the bot is not in the voice channel, it does not speak. The reply is then only in the text chat and in the log.
+- The bot also writes each `reply` as text into the text channel (`discord.text_channel_id`). It does this also when it is not in the voice channel. A long reply goes into more than one message.
+- When the bot is not in the voice channel, it does not speak. The reply is then only in the text channel and in the log.
 
-### 12.5 Typed commands in the voice channel
+### 12.5 Typed commands in the text channel
 
-- The Discord voice channel also has a text chat. The bot reads the messages of allowed users in this chat.
+- The text channel (`discord.text_channel_id`) is a Discord text channel. The bot reads the messages of allowed users in this channel.
+- The bot ignores the text chat of the voice channel. It reads nothing there and writes nothing there.
 - Each message is a command. It skips all audio work: segmentation, transcription, guard and repair.
-- The message goes directly to the server layer (12.3), with the mode of `discord.typed_mode`: `text` (default) or `voice`. A change of this value applies to the next command. The bot speaks the reply and writes it into this chat (12.4).
+- The message goes directly to the server layer (12.3), with the mode of `discord.typed_mode`: `text` (default) or `voice`. A change of this value applies to the next command. The bot speaks the reply and writes it into this channel (12.4).
 - The bot accepts a typed command only in the Listening state. It logs other typed text and discards it.
 - When the server accepts a typed command, the bot adds the reaction 👍 to the message. When the server does not accept it, the bot adds no reaction and speaks the reason (13.5).
-- The bot writes only the replies into this chat.
+- The bot writes only the replies into this channel.
 - The bot does not read the text of a command. A slash command, for example `/model opus` or `/claude model opus`, is a typed command like each other. The server interprets it (20.13).
 - This feature is always on.
 - The bot needs the Discord intent for message content.
@@ -278,7 +280,7 @@ The bot records speech only in the Listening state.
 - The bot speaks the status at that moment. Older statuses are not spoken.
 - If you speak while Claude works, the bot speaks the latest status at once. It does not play sound 1.
 - This on-demand cue comes at most once in `feedback.status_cooldown_s` seconds (default 10).
-- Error events from the server are status events (kind `error`). All rules of this section apply to them.
+- Each `log` event of level `ERROR` from the server is also a status for the cues (14.3). All rules of this section apply to it. The bot never speaks `log` events of other levels.
 - Each status cue, automatic or on demand, resets the automatic timer. The next automatic cue comes a full interval later.
 - The bot always speaks the final reply. If a status cue plays, the reply waits until it ends.
 - The bot speaks the full reply. It never shortens a reply.
@@ -293,6 +295,9 @@ The bot speaks a short message for each failure that you must know about. Exampl
 
 Each line has the time, the level, the component and the message. Levels: `ERROR`, `WARNING`, `INFO`, `DEBUG`. Each component has its own level.
 
+- The log files get all lines, at all levels, also `DEBUG`. The level settings do not change the files.
+- The level of a component selects the lines that go out of the part: the bot levels select the lines for the Discord log channel (14.2), the server levels select the lines for the clients (14.3).
+
 Use these levels:
 
 - `INFO`: the results that you see as a user: commands that the bot sends, replies, notices, status texts of Claude. Also lifecycle changes: start, stop, connections, joins and leaves of the voice channel.
@@ -301,7 +306,7 @@ Use these levels:
 
 ### 14.2 Voice client log
 
-Destinations: the log channel and a local log file in `.local_assets/logs/`. Both get the same lines.
+Destinations: the log channel and a local log file in `.local_assets/logs/`. The file gets all lines. The log channel gets the lines at or above the level of each component.
 
 - The bot groups lines into Discord messages of up to 2000 characters. It sends a message at most every 2 seconds.
 - The file also holds lines from before the Discord connection, for example a failure at start.
@@ -311,7 +316,7 @@ Components:
 | Component | Examples of log lines |
 | --- | --- |
 | `watchdog` | Voice reconnects, server reconnects. At DEBUG: a periodic health line. |
-| `voice_capture` | Voice connection, users that join and leave the voice channel (INFO). New speakers and packets (DEBUG). |
+| `voice_capture` | Voice connection, users that join and leave the voice channel (INFO). New speakers (DEBUG). No line for each packet. |
 | `segmenter` | Start and end of utterances, discarded noise (DEBUG). |
 | `transcription` | Raw text and inputs that the guard discarded (DEBUG). |
 | `repair` | Text before and after a change (INFO). |
@@ -320,15 +325,22 @@ Components:
 | `downloader` | Download progress (INFO). Files that are present (DEBUG). |
 
 - At INFO, the bot log holds the full conversation: the commands that the bot sends and the replies of Claude.
-- The default level of all components is INFO.
-- At DEBUG, the watchdog writes a health line every `watchdog.heartbeat_s` seconds.
+- The default level of all bot components is INFO. The default level of all server components is ERROR (14.3).
+- The watchdog writes a health line every `watchdog.heartbeat_s` seconds, at DEBUG.
 - The health line shows the voice connection, the server connection, the bot state and free memory.
 
 ### 14.3 Claude server log
 
-Destination: a local log file, in `.local_assets/logs/` of the server.
+Destinations: a local log file, in `.local_assets/logs/` of the server, and the clients.
 
-Each ERROR line of the server also goes to the clients as a `status` event of kind `error`. The `server_client` component of the voice client logs it in the voice client log.
+- The file gets all lines.
+- The server sends each line at or above the level of its component to the clients, as a `log` event (20.10). The default level of all server components is `ERROR`.
+- The server sends at most 20 log events in each second. The next event that goes out reports the number of dropped lines.
+- The bot writes each `log` event only into the log channel, as the component `server`: `<server component>: <message>`. It does not write them into its log file, because the server log file has them. The bot levels do not filter these lines.
+- An `ERROR` line can always go out, because `ERROR` is the highest level of a component.
+- The command-line mode prints the `log` events like the other events.
+
+The server sends its ERROR lines only as `log` events. A `status` event has only the kind `activity`.
 
 | Component | Examples of log lines |
 | --- | --- |
@@ -383,10 +395,11 @@ The Status command shows:
 
 ### 16.4 Log level menu
 
-- The menu shows each bot component with a number, and one entry for all components.
+- `0` (Back) is the first entry of each submenu.
+- The menu shows each bot component with a number, one entry for all bot components, and one entry for all server components.
 - Send `<number> <level>`, for example `1 debug`.
-- The new level applies at once. The bot also writes it to its configuration file.
-- The log levels of the server are in the server configuration (16.6).
+- A bot level applies at once. The bot also writes it to its configuration file.
+- The entry for all server components sets `logging.levels.<component>` of each server component through the server configuration API (16.6). These levels select the server lines in the log channel (14.3).
 
 ### 16.5 Configuration menu
 
@@ -421,6 +434,7 @@ Example:
 discord:
   guild_id: 000000000000000000
   voice_channel_id: 000000000000000000
+  text_channel_id: 000000000000000000    # typed commands and replies (12.5)
   log_channel_id: 000000000000000000
   command_channel_id: 000000000000000000
   allowed_user_ids: ["000000000000000000"]   # "*" accepts all users
@@ -694,7 +708,7 @@ How the messages are carried:
 | `SessionResult` | server → client | Answer to `POST /session/start`, `/stop`, `/restart` |
 | `RestartResult` | server → client | Answer to `POST /server/restart` |
 | `ErrorResponse` | server → client | Answer with status `400`, `401`, `404` or `409` |
-| `StateEvent`, `StatusEvent`, `ReplyEvent`, `NoticeEvent` | server → client | SSE `GET /events`: the SSE field `event` holds the type (`state`, `status`, `reply`, `notice`), the field `data` holds the JSON body. SSE events have no `id`. |
+| `StateEvent`, `StatusEvent`, `ReplyEvent`, `NoticeEvent`, `LogEvent` | server → client | SSE `GET /events`: the SSE field `event` holds the type (`state`, `status`, `reply`, `notice`, `log`), the field `data` holds the JSON body. SSE events have no `id`. |
 
 ```json
 {
@@ -802,7 +816,7 @@ How the messages are carried:
     "StatusEvent": {
       "type": "object",
       "properties": {
-        "kind": { "enum": ["activity", "error"] },
+        "kind": { "enum": ["activity"] },
         "text": { "type": "string" }
       },
       "required": ["kind", "text"],
@@ -826,6 +840,17 @@ How the messages are carried:
         "text": { "type": "string" }
       },
       "required": ["kind", "command_id", "text"],
+      "additionalProperties": false
+    },
+    "LogEvent": {
+      "type": "object",
+      "properties": {
+        "component": { "type": "string" },
+        "level": { "enum": ["ERROR", "WARNING", "INFO", "DEBUG"] },
+        "time": { "type": "string" },
+        "message": { "type": "string" }
+      },
+      "required": ["component", "level", "time", "message"],
       "additionalProperties": false
     }
   }
@@ -908,10 +933,10 @@ watchdog:
   claude_max_restarts: 3       # in 10 minutes
 
 logging:
-  levels:
-    api: INFO
-    claude_session: INFO
-    watchdog: INFO
+  levels:                      # the lines sent to the clients (14.3); the log file gets all levels
+    api: ERROR
+    claude_session: ERROR
+    watchdog: ERROR
 
 credentials:
   vault_home: ../../../vault-home
