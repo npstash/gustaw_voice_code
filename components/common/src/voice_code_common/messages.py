@@ -18,6 +18,7 @@ EVENT_SCHEMAS = {
     "status": "StatusEvent",
     "reply": "ReplyEvent",
     "notice": "NoticeEvent",
+    "log": "LogEvent",
 }
 
 

@@ -172,9 +172,9 @@ When the user speaks while Claude works, the voice client shall speak the latest
 
 When a status cue plays, the voice client shall start the NARRATION_INTERVAL again.
 
-#### REQ-040 — Error status
+#### REQ-040 — Server errors as status
 
-The voice client shall speak a status of kind `error` with the same rules as each other status.
+When a log event of level ERROR comes from the Claude server, the voice client shall use it as a status for the cues. It shall never speak log events of other levels.
 
 #### REQ-041 — Reply after a cue
 
@@ -198,7 +198,7 @@ The voice client shall speak its own messages in the current language. The texts
 
 #### REQ-045 — Typed command
 
-When an allowed user writes a message in the text chat of the voice channel, the voice client shall send the message to the Claude server as a command. Audio processing does not apply.
+When an allowed user writes a message in the text channel, the voice client shall send the message to the Claude server as a command. Audio processing does not apply.
 
 #### REQ-046 — Mode of a typed command
 
@@ -218,19 +218,23 @@ If the Claude server does not accept a typed command, then the voice client shal
 
 #### REQ-050 — Reply as text
 
-When a reply comes, the voice client shall write the reply into the text chat of the voice channel, also when it is not in the voice channel.
+When a reply comes, the voice client shall write the reply into the text channel, also when it is not in the voice channel.
 
 #### REQ-051 — Long reply
 
 If a reply is longer than DISCORD_MESSAGE_MAX, then the voice client shall write it in more than one message.
 
-#### REQ-052 — Only replies in the text chat
+#### REQ-052 — Only replies in the text channel
 
-The voice client shall write only replies into the text chat of the voice channel.
+The voice client shall write only replies into the text channel.
 
 #### REQ-053 — Always on
 
 The voice client shall always accept typed commands.
+
+#### REQ-139 — Text chat of the voice channel
+
+The voice client shall not read and not write the text chat of the voice channel.
 
 ### 2.2 Command channel
 
@@ -277,6 +281,10 @@ The voice client shall run while the Claude session is stopped. Start, Stop and 
 #### REQ-064 — Log levels
 
 When the user sends a component number and a level in the log level menu, the voice client shall apply the level at once and save it in its configuration.
+
+#### REQ-140 — Levels of the server components
+
+When the user sets the level of all server components in the log level menu, the voice client shall set the level of each server component through the server configuration API.
 
 #### REQ-065 — Edit the configuration
 
@@ -360,7 +368,11 @@ The system shall write each log line with the time, the level, the component and
 
 #### REQ-083 — Level of each component
 
-The system shall have one log level for each component, with the default LOG_LEVEL.
+The system shall have one log level for each component. The default is LOG_LEVEL for the voice client and SERVER_LOG_LEVEL for the Claude server.
+
+#### REQ-141 — All levels in the log files
+
+The system shall write all lines, at all levels, to the log files. The level of a component selects only the lines that go out of the container.
 
 #### REQ-084 — Content of INFO
 
@@ -376,7 +388,7 @@ If an unexpected error occurs, then the container shall write the error with its
 
 #### REQ-087 — Voice client log
 
-The voice client shall write the same log lines to the log channel and to its log file.
+The voice client shall write all its lines to its log file, and the lines at or above the level of each component to the log channel.
 
 #### REQ-088 — Log channel messages
 
@@ -388,11 +400,19 @@ When the voice client connects to Discord, the voice client shall send the last 
 
 #### REQ-090 — Server log
 
-The Claude server shall write its log lines only to its log file.
+The Claude server shall write all its lines to its log file.
 
-#### REQ-091 — Server errors to the client
+#### REQ-091 — Server log lines to the clients
 
-When the Claude server writes an ERROR line, the Claude server shall also send it to the clients as a status of kind `error`.
+The Claude server shall send each line at or above the level of its component to the clients as a log event.
+
+#### REQ-142 — Rate of log events
+
+The Claude server shall send a maximum of LOG_EVENT_RATE log events in each second. The next event that goes out shall give the number of dropped lines.
+
+#### REQ-143 — Server lines in the log channel
+
+When a log event comes, the voice client shall write it only into the log channel, as the component `server`. The levels of the voice client shall not filter these lines.
 
 #### REQ-092 — Log file size
 
@@ -400,7 +420,7 @@ The system shall start a new log file at LOG_FILE_SIZE and keep LOG_FILE_COUNT o
 
 #### REQ-093 — Health line
 
-While the log level of the watchdog is DEBUG, the system shall write a health line every HEARTBEAT. The voice client line shows the voice connection, the server connection, the state and the free memory.
+The system shall write a health line at DEBUG every HEARTBEAT. The voice client line shows the voice connection, the server connection, the state and the free memory.
 
 #### REQ-094 — Approvals and slash commands
 
@@ -607,7 +627,7 @@ Principles:
 - Each view has one purpose.
 - Each action gets feedback: a sound, a reaction, a spoken message or a text.
 - A spoken or a typed answer is enough for each action. Do not depend on a screen while the user drives.
-- A menu gives numbered actions. A touch, a key or a typed number selects an action.
+- A menu gives numbered actions. A touch, a key or a typed number selects an action. In a submenu, Back (`0`) is the first entry.
 - An error tells the reason in one short sentence.
 
 ### UI-01 — Conversation
@@ -619,7 +639,7 @@ Principles:
   - Type a command → reaction, spoken and written reply (REQ-045 to REQ-049).
   - Speak while Claude works → the latest status (REQ-038).
 - **Feedback:** Sounds 1 to 3 (REQ-029 to REQ-031), the reaction 👍 (REQ-048), spoken messages (REQ-042 to REQ-044).
-- **Realization:** The Discord voice channel and its text chat. In an app: a conversation screen with a microphone button and a reply list.
+- **Realization:** The Discord voice channel for speech, and a Discord text channel for typed commands and replies. The text chat of the voice channel is not used (REQ-139). In an app: a conversation screen with a microphone button and a reply list.
 
 ### UI-02 — Commands
 
@@ -635,7 +655,7 @@ Principles:
   | 4 | Restart Claude | REQ-060 |
   | 5 | Restart bot | REQ-061 |
   | 6 | Restart server | REQ-062 |
-  | 7 | Log levels: send `[number] [level]` | REQ-064 |
+  | 7 | Log levels: send `[number] [level]`; one entry for all voice client components, one for all server components | REQ-064, REQ-140 |
   | 8 | Edit configuration: send `[number] [value]`; a list is comma-separated; `0` goes back | REQ-065 |
   | 9 | Server configuration: send `[number] [value]` | REQ-066, REQ-107, REQ-108 |
 
@@ -645,7 +665,7 @@ Principles:
 ### UI-03 — Log
 
 - **Purpose:** Follow what the system does, for troubleshooting.
-- **Shows:** The log lines of the voice client and the server errors (REQ-087 to REQ-091).
+- **Shows:** The log lines of the voice client and of the Claude server, at the levels of their components (REQ-087, REQ-091, REQ-143).
 - **Actions:** None. The levels change in UI-02.
 - **Feedback:** —
 - **Realization:** The Discord log channel. In an app: a log screen with a level filter.
@@ -684,7 +704,9 @@ Principles:
 | RESTART_EXIT_CODE | 3 | — | — | Exit code that requests a restart |
 | CRASH_RESTART_DELAY | 10 | s | — | Wait before a start after a crash |
 | DOWNLOAD_ATTEMPTS | 3 | — | — | Tries of each model file |
-| LOG_LEVEL | INFO | — | `logging.levels.[component]` | Default log level of each component |
+| LOG_LEVEL | INFO | — | client `logging.levels.[component]` | Default log level of each voice client component |
+| SERVER_LOG_LEVEL | ERROR | — | server `logging.levels.[component]` | Default log level of each server component |
+| LOG_EVENT_RATE | 20 | events/s | — | Maximum log events that the server sends in each second |
 | LOG_SEND_INTERVAL | 2 | s | — | Minimum time between two messages in the log channel |
 | LOG_BUFFER_LINES | 500 | lines | — | Lines kept before the Discord connection |
 | LOG_FILE_SIZE | 5 | MB | — | Size of a log file before a new file starts |

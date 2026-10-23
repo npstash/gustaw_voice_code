@@ -21,7 +21,8 @@ def run(coro):
 
 @pytest.fixture(autouse=True)
 def quiet_logs(tmp_path):
-    logs.setup({}, tmp_path / "server.log", settings.COMPONENTS)
+    # The default of the committed configuration: only ERROR lines go to the clients.
+    logs.setup({c: "ERROR" for c in settings.COMPONENTS}, tmp_path / "server.log", settings.COMPONENTS)
     yield
     logs.setup({}, None)
 
@@ -203,7 +204,8 @@ def test_crash_resumes_session_and_fails_open_command(tmp_path):
     assert {"kind": "command_failed", "command_id": cid,
             "text": "Claude Code stopped during the command."} in notices
     assert any(n["text"] == "Claude Code stopped. The session resumes." for n in notices)
-    assert any(e[0] == "status" and e[1]["kind"] == "error" for e in events)
+    assert any(e[0] == "log" and e[1]["level"] == "ERROR" for e in events)
+    assert not any(e[0] == "status" and e[1]["kind"] != "activity" for e in events)
     assert len(clients) == 2 and clients[1].options.resume == sid
 
 
@@ -504,3 +506,45 @@ def test_slash_commands_have_no_prefix_done_and_unknown(tmp_path):
                                                   "Unknown command /status"]
     assert all(r["language"] == "en" for r in replies)
     assert model == "sonnet"                                              # /model is kept in the configuration
+
+
+# --- log forwarding (SRS.md, REQ-091 and REQ-142) ------------------------------------------
+
+def test_log_lines_at_the_level_go_to_the_clients(tmp_path):
+    async def scenario():
+        async with Harness(tmp_path) as h:
+            await h.connect_events()
+            logs.set_level("watchdog", "WARNING")
+            logs.get("watchdog").info("not sent")
+            logs.get("watchdog").warning("sent %d", 1)
+            event = await h.wait_for(lambda e: e[0] == "log" and e[1]["message"] == "sent 1")
+            await asyncio.sleep(0.1)
+            return event, [e for e in h.events if e[0] == "log"]
+
+    event, log_events = run(scenario())
+    assert event[1]["component"] == "watchdog" and event[1]["level"] == "WARNING" and event[1]["time"]
+    assert not any(e[1]["message"] == "not sent" for e in log_events)
+    messages.validate_event(*event)
+
+
+def test_log_forwarding_limit():
+    from claude_code_server.app import LogForwardHandler
+
+    published = []
+    now = [100.0]
+    hub = type("Hub", (), {"log": lambda self, *a: published.append(a)})()
+    loop = asyncio.new_event_loop()
+    try:
+        handler = LogForwardHandler(hub, loop, limit=2, clock=lambda: now[0])
+        handler.setFormatter(logs.formatter())
+        record = lambda msg: logging.LogRecord("voice_code.api", logging.ERROR, __file__, 1, msg, None, None)
+        for i in range(5):
+            handler.emit(record(f"line {i}"))
+        loop.run_until_complete(asyncio.sleep(0))
+        now[0] = 101.0
+        handler.emit(record("next second"))
+        loop.run_until_complete(asyncio.sleep(0))
+    finally:
+        loop.close()
+    texts = [p[3] for p in published]
+    assert texts == ["line 0", "line 1", "3 log lines were not sent to the clients (limit)", "next second"]

@@ -101,11 +101,18 @@ These change Windows settings. Run them in an administrator Command Prompt, afte
 
 1. Clone the repository: `git clone https://github.com/npstash/personal_workspace`
 2. Run `setup.bat` in the clone. It gets the submodules `shared` and `vault-home`.
-3. Put the decrypted vault key in `vault-home\master.key`. Then allow only your account to read it:
+3. Enrol the machine into the vault. Run it in a terminal, as the account that runs the parts:
 
    ```bat
-   icacls vault-home\master.key /inheritance:r /grant:r "%USERNAME%:R"
+   shared\tools\auth\run.bat enrol zotac1
    ```
+
+   - Keep the key passphrase in Windows Credential Manager: answer yes.
+   - Type the vault passphrase. The machine is then enrolled at once. Commit and push `vault-home`.
+   - Without the passphrase, the result is a request. Approve it in a trusted clone:
+     `run.sh approve zotac1`. Then pull `vault-home`.
+   - If the key file is plain, allow only your account to read it:
+     `icacls vault-home\clone.zotac1.key /inheritance:r /grant:r "%USERNAME%:R"`
 
 4. Make sure that the vault has the entries in [sdd/DESIGN.md](sdd/DESIGN.md), section 8.6. The vault already has `Voice Code server API 01` and `Voice Code server TLS 01`. Add the two tokens by hand:
 
@@ -135,4 +142,4 @@ The command-line mode of the voice client tests the connection to the server wit
 1. In `projects\voice_code\components\discord_voice_code`, run `run.bat cli`.
 2. Type a command and push Enter. The tool prints the events of the server.
 
-You can also type a command in the text chat of the voice channel in Discord ([sdd/SRS.md](sdd/SRS.md), section 2.1).
+You can also type a command in the text channel in Discord ([sdd/SRS.md](sdd/SRS.md), section 2.1).

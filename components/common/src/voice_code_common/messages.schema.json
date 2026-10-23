@@ -223,8 +223,7 @@
       "properties": {
         "kind": {
           "enum": [
-            "activity",
-            "error"
+            "activity"
           ]
         },
         "text": {
@@ -283,6 +282,35 @@
         "kind",
         "command_id",
         "text"
+      ],
+      "additionalProperties": false
+    },
+    "LogEvent": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string"
+        },
+        "level": {
+          "enum": [
+            "ERROR",
+            "WARNING",
+            "INFO",
+            "DEBUG"
+          ]
+        },
+        "time": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "component",
+        "level",
+        "time",
+        "message"
       ],
       "additionalProperties": false
     }

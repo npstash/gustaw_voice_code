@@ -2,7 +2,7 @@
 
 Speak to Claude Code while you drive, and hear the result.
 
-Status: implemented. Bring-up on zotac1 is in progress ([sdd/DESIGN.md](sdd/DESIGN.md), section 11).
+Status: implemented. Bring-up on zotac1 is in progress ([sdd/TODO.md](sdd/TODO.md)).
 
 ## SDD
 
@@ -13,6 +13,7 @@ The project follows the [SDD workflow](../sdd_templates/workflow.md).
 - Quality attributes: [sdd/QAS.md](sdd/QAS.md)
 - Design: [sdd/DESIGN.md](sdd/DESIGN.md)
 - Decision log: [sdd/ADL.md](sdd/ADL.md), records in [sdd/adr/](sdd/adr/)
+- Open issues: [sdd/TODO.md](sdd/TODO.md)
 
 ## Components
 

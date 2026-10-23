@@ -37,6 +37,7 @@ def _discord_id(value: Any) -> None:
 VALIDATORS = {
     "discord.guild_id": _discord_id,
     "discord.voice_channel_id": _discord_id,
+    "discord.text_channel_id": _discord_id,
     "discord.log_channel_id": _discord_id,
     "discord.command_channel_id": _discord_id,
     "discord.allowed_user_ids": _user_ids,

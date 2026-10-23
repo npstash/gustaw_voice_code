@@ -127,8 +127,7 @@ def test_vault_secrets_with_a_real_vault(tmp_path):
     (home / "credentials.json").write_text("{}", encoding="utf-8")
     store = credstore.Store(home, passphrase="test passphrase")
     store.set("API 01", secrets={"username": "u", "password": "p"})
-    key = credstore.decrypt((home / "master.enc.key").read_bytes(), "test passphrase", "master key")
-    (home / "master.key").write_bytes(key)
+    store.enrol("test", None)                     # a plain clone key opens the vault from now on
     secrets = vault.VaultSecrets(home, {"user": {"entry": "API 01", "key": "username"},
                                          "pw": {"entry": "API 01", "key": "password"}}).open()
     assert secrets.get("user") == "u" and secrets.get("pw") == "p"
@@ -149,12 +148,34 @@ def test_log_lines_and_levels(tmp_path):
     for handler in logging.getLogger(logs.ROOT).handlers:
         handler.flush()
     lines = log_file.read_text(encoding="utf-8").splitlines()
+    # The file gets all lines, at each level setting.
     assert [line.split(" ", 2)[2] for line in lines] == [
-        "INFO segmenter start of utterance", "DEBUG repair shown", "DEBUG segmenter now shown"]
+        "DEBUG segmenter hidden", "INFO segmenter start of utterance", "DEBUG repair shown",
+        "DEBUG segmenter now shown"]
     assert logs.levels_now(["segmenter", "repair"]) == {"segmenter": "DEBUG", "repair": "DEBUG"}
     with pytest.raises(ValueError):
         logs.set_level("segmenter", "LOUD")
     logs.setup({}, None)
+
+
+def test_level_applies_only_to_level_handlers():
+    logs.setup({"segmenter": "INFO"}, None, ["segmenter"])
+    everything, by_level = [], []
+    h1, h2 = logging.Handler(), logging.Handler()
+    h1.emit, h2.emit = everything.append, by_level.append
+    logs.add_handler(h1)
+    logs.add_handler(h2, by_level=True)
+    try:
+        logs.get("segmenter").debug("detail")
+        logs.get("segmenter").info("result")
+        logs.set_level("segmenter", "WARNING")
+        logs.get("segmenter").info("later result")
+    finally:
+        logs.remove_handler(h1)
+        logs.remove_handler(h2)
+        logs.setup({}, None)
+    assert [r.getMessage() for r in everything] == ["detail", "result", "later result"]
+    assert [r.getMessage() for r in by_level] == ["result"]
 
 
 # --- messages -----------------------------------------------------------------
@@ -267,10 +288,10 @@ def test_certtool_writes_key_to_vault(tmp_path):
     home.mkdir()
     credstore.Store(home, passphrase="pw").init()
     (home / "credentials.json").write_text("{}", encoding="utf-8")
+    credstore.Store(home, passphrase="pw").enrol("test", None)
     cert = tmp_path / "out" / "server.crt"
-    assert certtool.main(["--vault-home", str(home), "--cert", str(cert), "--passphrase", "pw",
-                          "--entry", "TLS test"]) == 0
-    key = credstore.Store(home, passphrase="pw").get("TLS test").secrets()["private_key"]
+    assert certtool.main(["--vault-home", str(home), "--cert", str(cert), "--entry", "TLS test"]) == 0
+    key = credstore.Store(home).get("TLS test").secrets()["private_key"]
     assert key.startswith("-----BEGIN PRIVATE KEY-----")
     assert "PRIVATE" not in (home / "credentials.json").read_text(encoding="utf-8")
     tls.server_context(cert, key, tmp_path / "scratch")

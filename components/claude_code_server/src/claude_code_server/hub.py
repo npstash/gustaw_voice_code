@@ -82,3 +82,6 @@ class EventHub:
 
     def notice(self, kind: str, text: str, command_id: str | None = None) -> None:
         self.publish("notice", {"kind": kind, "command_id": command_id, "text": text})
+
+    def log(self, component: str, level: str, time: str, message: str) -> None:
+        self.publish("log", {"component": component, "level": level, "time": time, "message": message})

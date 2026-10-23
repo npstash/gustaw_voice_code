@@ -48,7 +48,7 @@ flowchart TD
 ```
 
 - **Owner:** The only user. Speaks and types in Discord. Maintains the system through the Discord text channels.
-- **Discord:** Carries the voice, the text chat of the voice channel, the log channel and the command channel.
+- **Discord:** Carries the voice channel, the text channel, the log channel and the command channel.
 - **Claude service:** The model behind Claude Code.
 - **GitHub:** The remote of the working repository.
 - **Hugging Face:** The source of the speech and repair models.
@@ -143,14 +143,14 @@ flowchart TD
 | --- | --- |
 | `api` | The HTTPS API and the event stream. Basic authentication. Checks each message against the schemas. Sends a keep-alive comment every KEEP_ALIVE. |
 | `session` | The Claude session: start, resume, stop, commands, slash commands, permissions. The watchdog: resume after a crash, silence restart (QAS-005, QAS-006). |
-| `hub` | Sends events to each subscribed client. Keeps the last reply for REPLY_REPLAY. |
+| `hub` | Sends events to each subscribed client. Keeps the last reply for REPLY_REPLAY. Sends the server log lines as `log` events, a maximum of LOG_EVENT_RATE in each second. |
 | `status` | Makes the short status texts from tool use and text blocks. Makes the approval log lines. |
 | `language` | Detects the language of each reply with `lingua-language-detector` (REQ-002 to REQ-004). |
 | `slash` | Finds a slash command in a command text (REQ-132). |
 | `statefile` | Reads and writes the saved session ID. |
 | `settings` | The configuration of the server: validators, keys that apply at restart. |
 | `git_credential` | The git credential helper of the working repository. Git starts it as a separate process. |
-| `app` | Starts the server: configuration, vault, logs, TLS, API, session. Ends with the exit code. |
+| `app` | Starts the server: configuration, vault, logs, TLS, API, session. Gives the log lines at or above the level of each component to `hub`. Ends with the exit code. |
 
 Components of `common`:
 
@@ -158,7 +158,7 @@ Components of `common`:
 | --- | --- |
 | `config` | Reads and writes a YAML configuration file. Keeps the comments. Checks the types and the validators. |
 | `vault` | Gets secrets from the vault. `FakeSecrets` for tests. |
-| `logs` | Log lines with time, level, component and message. One level for each component. Log file rotation. |
+| `logs` | Log lines with time, level, component and message. The log file gets all levels. One level for each component selects the lines that go out. Log file rotation. |
 | `tls` | TLS contexts: the server context, the client context with the committed certificate, the public context with the certificate check of the OS. |
 | `certtool` | Makes a new server key pair. Writes the key to the vault. |
 | `messages` | Checks each message against the message schema (section 8.3). |
@@ -227,7 +227,7 @@ flowchart TD
 | `plan` | Audio | Selects the model files of each language (REQ-006 to REQ-010). |
 | `server_client` | Server | Commands, event stream, reconnect, calls to the server API (QAS-004, QAS-007). |
 | `menus` | — | The command channel and its menus (UI-02). |
-| `logchannel` | — | Sends the log lines to the log channel (REQ-087 to REQ-089). |
+| `logchannel` | — | Sends the log lines of the voice client and the `log` events of the server to the log channel (REQ-087 to REQ-089, REQ-143). |
 | `downloader` | — | Downloads the model files (REQ-077 to REQ-081). |
 | `cli` | — | The command-line mode (UI-04). |
 | `install_pycord` | — | Installs Pycord from the archive of the pinned commit, with a patch. |
@@ -256,7 +256,7 @@ Repair:
 | Operation | Description |
 | --- | --- |
 | `POST /commands` | Body `CommandRequest`. Starts a command. Answer `202` `CommandAccepted`: `accepted`, or `duplicate` for the ID of the last command (runs nothing). `409` `busy` in a state other than `idle`. |
-| `GET /events` | SSE stream of `state`, `status`, `reply` and `notice` events. At each connection: the current `state`, then the last reply if it is not older than REPLY_REPLAY and was not sent. Only live events. A keep-alive comment every KEEP_ALIVE. |
+| `GET /events` | SSE stream of `state`, `status`, `reply`, `notice` and `log` events. At each connection: the current `state`, then the last reply if it is not older than REPLY_REPLAY and was not sent. Only live events. A keep-alive comment every KEEP_ALIVE. |
 | `GET /status` | `ServerStatus`: uptime, git commit, session state and ID, current command, current language. |
 | `POST /session/start` | Opens the Claude session and resumes the saved session. `SessionResult`. |
 | `POST /session/stop` | Interrupts the running command, then closes the session. `SessionResult`. |
@@ -275,7 +275,8 @@ All operations except `GET /events` are stateless REST requests.
 | --- | --- |
 | Voice channel, audio in | Speech of the allowed users (UI-01). |
 | Voice channel, audio out | Sounds, status cues, replies and spoken messages. |
-| Text chat of the voice channel | Typed commands in; replies and reactions out (UI-01). Needs the Message Content intent. |
+| Text channel | Typed commands in; replies and reactions out (UI-01). Needs the Message Content intent. |
+| Text chat of the voice channel | Not used (REQ-139). |
 | Command channel | Numbered commands in; answers and menus out (UI-02). |
 | Log channel | Log lines out (UI-03). |
 
@@ -372,7 +373,7 @@ sequenceDiagram
     participant VC as Voice client
     participant CS as Claude server
     participant CC as Claude Code
-    U->>D: types a message in the voice channel chat
+    U->>D: types a message in the text channel
     D->>VC: message
     VC->>CS: POST /commands (mode TYPED_MODE)
     alt accepted
@@ -520,7 +521,7 @@ The schema below defines each message between a client and the Claude server (JS
 | `SessionResult` | server → client | Answer to `POST /session/start`, `/stop`, `/restart` |
 | `RestartResult` | server → client | Answer to `POST /server/restart` |
 | `ErrorResponse` | server → client | Answer with status `400`, `401`, `404` or `409` |
-| `StateEvent`, `StatusEvent`, `ReplyEvent`, `NoticeEvent` | server → client | SSE `GET /events`: the field `event` holds the type (`state`, `status`, `reply`, `notice`), the field `data` holds the JSON body. SSE events have no `id`. |
+| `StateEvent`, `StatusEvent`, `ReplyEvent`, `NoticeEvent`, `LogEvent` | server → client | SSE `GET /events`: the field `event` holds the type (`state`, `status`, `reply`, `notice`, `log`), the field `data` holds the JSON body. SSE events have no `id`. |
 
 ```json
 {
@@ -628,7 +629,7 @@ The schema below defines each message between a client and the Claude server (JS
     "StatusEvent": {
       "type": "object",
       "properties": {
-        "kind": { "enum": ["activity", "error"] },
+        "kind": { "enum": ["activity"] },
         "text": { "type": "string" }
       },
       "required": ["kind", "text"],
@@ -652,6 +653,17 @@ The schema below defines each message between a client and the Claude server (JS
         "text": { "type": "string" }
       },
       "required": ["kind", "command_id", "text"],
+      "additionalProperties": false
+    },
+    "LogEvent": {
+      "type": "object",
+      "properties": {
+        "component": { "type": "string" },
+        "level": { "enum": ["ERROR", "WARNING", "INFO", "DEBUG"] },
+        "time": { "type": "string" },
+        "message": { "type": "string" }
+      },
+      "required": ["component", "level", "time", "message"],
       "additionalProperties": false
     }
   }
@@ -704,7 +716,7 @@ Each process container has one YAML file, `config/config.yaml`. A relative path 
 | `server` | server | REPLY_REPLAY |
 | `server` | client | SERVER_URL, the certificate file, RECONNECT_INTERVAL |
 | `claude` | server | CLAUDE_REPO, CLAUDE_GIT_CREDENTIALS, PERMISSION_MODE, CLAUDE_MODEL, CLAUDE_EFFORT, VOICE_MODE_PREFIX, SILENCE_RESTART |
-| `discord` | client | Guild and channel IDs, ALLOWED_USERS, TYPED_MODE |
+| `discord` | client | Guild ID; IDs of the voice, text, log and command channels; ALLOWED_USERS, TYPED_MODE |
 | `segmenter` | client | VAD_FRAME, VAD_AGGRESSIVENESS, PACKET_GAP, SILENCE_TIMEOUT, MIN_UTTERANCE, MAX_UTTERANCE |
 | `guard` | client | GUARD_ENABLED, GUARD_PHRASE |
 | `language` | both | LANGUAGE_MODE (client), SUPPORTED_LANGUAGES, LANGUAGE_THRESHOLD (server), DEFAULT_LANGUAGE (both) |
@@ -712,7 +724,7 @@ Each process container has one YAML file, `config/config.yaml`. A relative path 
 | `repair` | client | REPAIR_ENABLED, the model, REPAIR_MAX_TOKENS, REPAIR_TEMPERATURE, REPAIR_CONTEXT_TOKENS, REPAIR_CONTEXT_TURNS |
 | `feedback` | client | The Piper voice of each language, NARRATION_INTERVAL, STATUS_COOLDOWN |
 | `watchdog` | both | HEARTBEAT; VOICE_REJOIN (client); CLAUDE_RESTART_BACKOFF, CLAUDE_MAX_RESTARTS (server) |
-| `logging` | both | The level of each component (LOG_LEVEL) |
+| `logging` | both | The level of each component: LOG_LEVEL (client), SERVER_LOG_LEVEL (server). It selects the lines that go out: to the log channel (client), to the clients (server). |
 | `models` | client | The files of each model: URL and an optional SHA-256 |
 | `credentials` | both | The vault home and the vault entry of each secret |
 
@@ -726,13 +738,15 @@ Each process container has one YAML file, `config/config.yaml`. A relative path 
 | `Voice Code server TLS 01` | `private_key` (PEM) | Claude server |
 | CLAUDE_GIT_CREDENTIALS | `token` (GitHub) | `git_credential` |
 
+Each machine that runs a container opens the vault with its own clone key from `enrol`: `vault-home/clone.[name].key`. Its key passphrase is in the OS keyring, or the key file is plain and only the account of the container can read it. See [clone-keys.md](../../../shared/tools/auth/docs/clone-keys.md).
+
 ### 8.7 Local files
 
 All local files are in the gitignored `.local_assets/` of each component.
 
 | File | Component | Content |
 | --- | --- | --- |
-| `logs/` | both | Log files (LOG_FILE_SIZE, LOG_FILE_COUNT) and the launcher log |
+| `logs/` | both | Log files with all levels (LOG_FILE_SIZE, LOG_FILE_COUNT) and the launcher log |
 | `state/session.json` | server | The saved session ID |
 | `tls/` | server | The private key, only while the server loads it |
 | `models/` | client | The model files of the downloader |
@@ -824,12 +838,7 @@ The full reasons are in the ADRs and the [ADL](ADL.md).
 
 ## 11. Open issues
 
-- **Performance targets.** On zotac1, the transcription of 1 s of speech took 15 s (2026-10-07). QAS-001 allows SPEECH_TO_COMMAND_MAX for SAMPLE_SPEECH_LENGTH of speech. QAS-002 can need speech output that starts before Piper makes the speech of the full reply.
-- **EVENT_PUSH_MAX** of QAS-003 has no value.
-- **Bring-up on zotac1.** Both containers run from their launchers. The scheduled tasks are not installed.
-- **Confirm on zotac1.** [INSTRUCTIONS.md](../INSTRUCTIONS.md) has steps to confirm on the machine.
-- **Defender.** Windows can turn real-time protection on again ([os_changes.md](../deployment/os_changes.md), D2).
-- **New hardware.** The target machine will change. Section 9.1 and the Celeron wheels can change with it.
+The open issues are in [TODO.md](TODO.md).
 
 ## 12. Default values
 

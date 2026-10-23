@@ -213,7 +213,6 @@ class VoiceBot:
             return
         segmenter = self._segmenter(user_id)
         mono = self._downmixers[user_id].feed(pcm)
-        log_capture.debug("Packet from %s: %d bytes", user_id, len(pcm))
         if self.state == LISTENING:
             utterance = segmenter.feed(mono, now)
             if utterance is not None:
@@ -346,10 +345,25 @@ class VoiceBot:
         elif event == "reply":
             asyncio.get_running_loop().create_task(self._speak_reply(body))
             asyncio.get_running_loop().create_task(self._post_reply(body))
+        elif event == "log":
+            self._server_log(body)
         elif event == "notice":
             asyncio.get_running_loop().create_task(self._speak(body["text"]))
             if self._current and body.get("command_id") == self._current[0] and body["kind"] in END_NOTICES:
                 self._current = None
+
+    def _server_log(self, body: dict) -> None:
+        """A server log line (SRS.md, REQ-143): to the log channel only, not to the bot log file.
+
+        An ERROR line is also a status for the status cues (section 13.4). Other levels are never spoken.
+        """
+        record = logging.makeLogRecord({
+            "name": "voice_code.server", "levelno": logs.level_number(body["level"]),
+            "levelname": body["level"], "msg": f'{body["component"]}: {body["message"]}'})
+        record.component = "server"
+        self.channel_log.emit(record)
+        if body["level"] == "ERROR":
+            self.feedback.on_status({"kind": "error", "text": body["message"]})
 
     async def _speak(self, text: str, language: str | None = None) -> None:
         self._speaking += 1
@@ -377,19 +391,19 @@ class VoiceBot:
             self._update_state()
 
     async def _post_reply(self, body: dict) -> None:
-        """Write the reply into the text chat of the voice channel (SRS.md, REQ-050 and REQ-051).
+        """Write the reply into the text channel (SRS.md, REQ-050 and REQ-051).
 
         Do this also when the bot is not in the voice channel.
         """
         text = body["message"] or message("empty_reply", body["language"])
         try:
-            channel = await self._channel("discord.voice_channel_id")
+            channel = await self._channel("discord.text_channel_id")
             if channel is None:
                 return
             for part in pack(text.splitlines()):
                 await channel.send(part, allowed_mentions=self.discord.AllowedMentions.none())
         except Exception as exc:  # noqa: BLE001 - the log has the reply
-            log_server.warning("The reply was not written to the voice channel chat: %s", exc)
+            log_server.warning("The reply was not written to the text channel: %s", exc)
 
     # --- Discord -------------------------------------------------------------------------
 
@@ -410,6 +424,8 @@ class VoiceBot:
             self.channel_log.attach(send_log)
         else:
             log_watchdog.error("The log channel %s is not available", self.get("discord.log_channel_id"))
+        if await self._channel("discord.text_channel_id") is None:
+            log_watchdog.error("The text channel %s is not available", self.get("discord.text_channel_id"))
         await self.server.start()
         loop = asyncio.get_running_loop()
         self._tasks += [loop.create_task(self._pipeline()), loop.create_task(self._segment_timer()),
@@ -543,7 +559,8 @@ class VoiceBot:
                 await msg.channel.send(part, allowed_mentions=self.discord.AllowedMentions.none())
             if self._restart_pending:
                 await self._close_for_restart()
-        elif channel_id == int(self.get("discord.voice_channel_id")):
+        elif channel_id == int(self.get("discord.text_channel_id")):
+            # The text chat of the voice channel is not used: the bot ignores it.
             if not allowed:
                 return
             text = msg.content.strip()
@@ -616,7 +633,7 @@ def main() -> int:
 
     async def start() -> int:
         bot = VoiceBot(conf, secrets)
-        logs.add_handler(bot.channel_log)
+        logs.add_handler(bot.channel_log, by_level=True)
         return await bot.run()
 
     try:
