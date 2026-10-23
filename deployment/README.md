@@ -1,6 +1,6 @@
 # deployment
 
-The changes to Windows on zotac1 for Voice Code, and how to undo them. For the installation steps, see [INSTALL.md](../design/INSTALL.md).
+The changes to Windows on zotac1 for Voice Code, and how to undo them. For the installation steps, see [INSTRUCTIONS.md](../INSTRUCTIONS.md).
 
 | File | Contents |
 | --- | --- |

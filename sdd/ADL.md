@@ -1,0 +1,213 @@
+- 20261003-090621-00 authored Nestor 056e7fece2a1 All components are free; Discord and Claude Code are the only remote services
+- 20261003-090621-01 authored Nestor 056e7fece2a1 Transcribe speech with whisper.cpp
+- 20261003-090621-02 authored Nestor 056e7fece2a1 Repair the transcript with a small local LLM before it goes to Claude
+- 20261003-090621-03 authored Nestor 056e7fece2a1 Load, use and unload the heavy models one at a time
+- 20261003-090621-04 authored Nestor 056e7fece2a1 Detect speech with webrtcvad
+- 20261003-090621-05 authored Nestor 056e7fece2a1 Each heavy stage is a backend behind an interface
+- 20261003-090621-06 authored Nestor 056e7fece2a1 Give commands to Claude Code programmatically, never by UI automation
+- 20261003-090621-07 authored Nestor 056e7fece2a1 Run one command at a time
+- 20261003-090621-08 authored Nestor 056e7fece2a1 Resample the received audio to 16 kHz mono with soxr
+- 20261003-090621-09 authored Nestor 056e7fece2a1 Speak replies with Piper
+- 20261003-094900-00 authored Nestor 056e7fece2a1 One long-running Claude Code session; a watchdog restarts it and resumes the saved session ID
+- 20261003-094900-01 authored Nestor 056e7fece2a1 Claude Code runs in auto permission mode with no allowlist, no denylist and no confirmation word
+- 20261003-094900-02 authored Nestor 056e7fece2a1 Secrets come only from the vault of the repository; no environment-variable fallback
+- 20261003-094900-03 authored Nestor 056e7fece2a1 Claude Code authenticates with a long-lived token from claude setup-token, kept in the vault
+- 20261003-101200-00 authored Nestor 056e7fece2a1 Receive Discord voice with Pycord pinned to the DAVE receive change (pull request 3159)
+- 20261003-101200-01 authored Nestor 056e7fece2a1 The target platform is Windows
+- 20261003-101200-02 generated Opus-5.5 056e7fece2a1 Play speech as raw PCM; no ffmpeg
+- 20261003-154600-00 authored Nestor 056e7fece2a1 Two Discord text channels for maintenance: a log channel and a command channel
+- 20261003-154600-01 authored Nestor 056e7fece2a1 The log channel shows all log lines with their level and component
+- 20261003-154600-02 authored Nestor 056e7fece2a1 Each component has its own log level; a command sets the level of one component or of all components
+- 20261003-154600-03 authored Nestor 056e7fece2a1 The command channel lists numbered commands at the end of each output
+- 20261003-154600-04 authored Nestor 056e7fece2a1 The bot always runs; start, stop and restart commands act on the Claude session
+- 20261003-154600-05 authored Nestor 056e7fece2a1 A status command gives the current status; outputs show no status header
+- 20261003-154600-06 authored Nestor 056e7fece2a1 One configuration file, edited by hand or by numbered parameters in the command channel
+- 20261003-154600-07 authored Nestor 056e7fece2a1 The configuration is read only at start; a full restart applies changes
+- 20261003-154600-08 authored Nestor 056e7fece2a1 Accept speech and commands only from allowed users; a wildcard allows all users
+- 20261003-154600-09 authored Nestor 056e7fece2a1 Remote control is only through the Discord maintenance channels
+- 20261003-154600-10 authored Nestor 056e7fece2a1 All commands go to the one persistent Claude session
+- 20261003-154600-11 authored Nestor 056e7fece2a1 Transcription runs only on the local machine
+- 20261003-154600-12 authored Nestor 056e7fece2a1 Install all dependencies with pip; Claude Code is the only external program
+- 20261003-154600-13 authored Nestor 056e7fece2a1 Run Claude Code through the Claude Agent SDK for Python
+- 20261003-154600-14 authored Nestor 056e7fece2a1 Use the Python bindings of whisper.cpp and llama.cpp
+- 20261003-154600-15 authored Nestor 056e7fece2a1 Claude works on a repository that the configuration sets, separate from the clone of the system
+- 20261003-154600-16 authored Nestor 056e7fece2a1 The launcher gets the latest main before each start and starts the process again after a restart request
+- 20261003-154600-17 authored Nestor 056e7fece2a1 Main is stable; there is no protection against a bad commit on main
+- 20261003-154600-18 authored Nestor 056e7fece2a1 New code takes effect only at a manual restart
+- 20261003-154600-19 authored Nestor 056e7fece2a1 The system does not shape the conversation; the rules of the working repository do
+- 20261003-154600-20 authored Nestor 056e7fece2a1 The conversation with Claude is voice only; text is only in the maintenance channels
+- 20261003-154600-21 authored Nestor 056e7fece2a1 The maintenance logs hold the conversation text at a set log level
+- 20261003-154600-22 authored Nestor 056e7fece2a1 The system does not record speech while it works on a command
+- 20261003-154600-23 authored Nestor 056e7fece2a1 Play one sound at the start of listening and a different sound at the end of an utterance
+- 20261003-154600-24 authored Nestor 056e7fece2a1 While Claude works, speak the current activity at a fixed interval, without a queue
+- 20261003-154600-25 authored Nestor 056e7fece2a1 Speech during work gets the current status at once, with a cooldown; each status cue resets the interval
+- 20261003-154600-26 authored Nestor 056e7fece2a1 An utterance ends at a packet gap or a speech pause, whichever comes first; the method is fixed
+- 20261003-154600-27 authored Nestor 056e7fece2a1 An optional guard phrase must end the raw transcription exactly; it is removed before repair
+- 20261003-154600-28 authored Nestor 056e7fece2a1 Input without the guard phrase is discarded, a spoken cue says that it was incomplete, and listening starts again
+- 20261003-154600-29 authored Nestor 056e7fece2a1 Log each input that the guard discards and each change that repair makes
+- 20261003-154600-30 authored Nestor 056e7fece2a1 Repair is optional; without repair the raw text goes to Claude
+- 20261003-154600-31 authored Nestor 056e7fece2a1 A model downloader gets the models from URLs in the configuration and skips complete files
+- 20261003-155600-00 generated Opus-5.5 056e7fece2a1 The launcher stops at exit code 0, starts again at once at exit code 3, and starts again after 10 seconds at other codes
+- 20261003-155600-01 generated Opus-5.5 056e7fece2a1 If the update from main fails, the launcher starts the current code
+- 20261003-155600-02 generated Opus-5.5 056e7fece2a1 Make the sounds in code, without sound files
+- 20261003-155600-03 generated Opus-5.5 056e7fece2a1 The final reply waits until a status cue that plays ends
+- 20261003-162900-00 authored Nestor 6b6e69810c0e Split the system into a Claude server and a voice client that communicate over HTTPS
+- 20261003-162900-01 authored Nestor 6b6e69810c0e The voice client does all audio work, including repair, and sends cleaned text
+- 20261003-162900-02 authored Nestor 6b6e69810c0e The server streams status to the client with Server-Sent Events; the client keeps the latest status
+- 20261003-162900-03 authored Nestor 6b6e69810c0e The server owns the Claude session, approves each permission prompt and logs each approval
+- 20261003-162900-04 authored Nestor 6b6e69810c0e Write the server; do not use a ready-made wrapper
+- 20261003-162900-05 authored Nestor 6b6e69810c0e The server logs only to a file; the voice client logs to a file and to the log channel with the same lines
+- 20261003-164800-00 authored Nestor 6b6e69810c0e Only the voice client checks the allowed users
+- 20261003-164800-01 authored Nestor 6b6e69810c0e Clients authenticate to the server with HTTP basic authentication over HTTPS; the credentials are in the vault
+- 20261003-164800-02 authored Nestor 6b6e69810c0e Each part has its own vault location
+- 20261003-164800-03 authored Nestor 6b6e69810c0e The guard runs in the voice client
+- 20261003-164800-04 authored Nestor 6b6e69810c0e The server sends notices as events; the client speaks them
+- 20261003-164800-05 authored Nestor 6b6e69810c0e A command sent again with the same ID runs only once
+- 20261003-164800-06 authored Nestor 6b6e69810c0e A client that connects again gets the events that it missed
+- 20261003-164800-07 authored Nestor 6b6e69810c0e The server contains nothing specific to Discord
+- 20261003-164800-08 authored Nestor 6b6e69810c0e Each part has its own launcher, restart command, watchdog and log
+- 20261003-165000-00 generated Opus-5.5 6b6e69810c0e Use aiohttp for the HTTPS server and client
+- 20261003-211800-00 authored Nestor e9be36d231c1 Expose the server to a future phone app through Tailscale
+- 20261003-213500-00 authored Nestor 6b5539282b88 A pre-generated server certificate is committed in the repository; the private TLS key is in the vault
+- 20261003-213600-00 generated Opus-5.5 6b5539282b88 The server writes the TLS key to a file that only its account can read, loads it and deletes the file
+- 20261003-214300-00 authored Nestor d0cfe7bc74a7 The client trusts only the committed certificate and does not check the host name
+- 20261003-214600-00 authored Nestor 4ec0e3404521 The server listens on all network interfaces
+- 20261004-105300-00 authored Nestor 82254bc90085 Support English and Polish
+- 20261004-105300-01 authored Nestor 82254bc90085 The voice client does not detect or interpret the language; Claude changes the language of its replies by itself
+- 20261004-105300-02 authored Nestor 82254bc90085 Each server event has a type and a JSON body
+- 20261004-105300-03 authored Nestor 82254bc90085 A reply event carries the message and its language
+- 20261004-105300-04 authored Nestor 82254bc90085 The server detects the language of each reply text; Claude gets no instruction to tag the language
+- 20261004-105300-05 authored Nestor 82254bc90085 Below a confidence threshold the server keeps the current language; a configured default applies at session start
+- 20261004-105300-06 authored Nestor 82254bc90085 A configuration option selects one-language models or multilingual models; with one-language models one language is in memory at a time
+- 20261004-105300-07 authored Nestor 82254bc90085 The voice client loads other models only when the loaded models do not cover the language of a reply, before it speaks the reply
+- 20261004-105300-08 authored Nestor 82254bc90085 The multilingual mode needs no change in the server or in the API
+- 20261004-105300-09 authored Nestor 82254bc90085 Task Scheduler starts the server at boot and the voice client at login
+- 20261004-105300-10 authored Nestor 82254bc90085 Separate scripts, run by hand, install and remove the scheduled tasks
+- 20261004-105300-11 authored Nestor 82254bc90085 The server gives a stateless REST API for its lifecycle and for reading and setting its configuration
+- 20261004-105300-12 authored Nestor 82254bc90085 The voice client is the front end of the server API; it never writes the server configuration file
+- 20261004-105300-13 authored Nestor 82254bc90085 A server configuration value set through the API applies at once and is saved; a value that needs a restart is reported as applied at restart
+- 20261004-105300-14 authored Nestor 82254bc90085 The Claude session and its event stream are the only state of the server
+- 20261004-105300-15 authored Nestor 82254bc90085 The server sends its error messages as status events; they follow all rules of status messages
+- 20261004-105300-16 authored Nestor 82254bc90085 The client component that reads server events logs them through the logging of the voice client
+- 20261004-105300-17 authored Nestor 82254bc90085 Claude Code lifecycle events are spoken
+- 20261004-105300-18 authored Nestor 82254bc90085 A new log level applies at once and is saved in the configuration
+- 20261004-105300-19 authored Nestor 82254bc90085 Git in the working repository authenticates through a credential helper that reads a GitHub token from the vault
+- 20261004-105300-20 authored Nestor 82254bc90085 The configuration names the vault entry of the Git token; the helper logs the entry name, never the value
+- 20261004-105300-21 authored Nestor 82254bc90085 The system does not check the validity of tokens
+- 20261004-105621-00 generated Opus-5.5 82254bc90085 With one-language models, Polish uses the multilingual Whisper model with the language set to Polish
+- 20261004-105621-01 generated Opus-5.5 82254bc90085 A status event has the kind activity or error
+- 20261004-111500-00 authored Nestor 11e51895e5df Task Scheduler starts the voice client at boot, like the server
+- 20261004-111500-01 authored Nestor 11e51895e5df No script upgrades a dependency version automatically; the owner changes versions by hand
+- 20261004-125800-00 authored Nestor 23941363a689 Each command carries its mode, voice or text; the client that sends the command sets it
+- 20261004-125800-01 authored Nestor 23941363a689 The client sends each command as a structured JSON request
+- 20261004-125800-02 authored Nestor 23941363a689 Only the server decides how the agent gets the mode; clients do not know the mechanism
+- 20261004-125800-03 authored Nestor 23941363a689 The server gives the mode to the agent with each voice command; it does not rely on the agent to remember the mode
+- 20261004-125923-00 generated Opus-5.5 23941363a689 A command without a mode is a text command
+- 20261004-125923-01 generated Opus-5.5 23941363a689 For Claude Code, the server puts a configurable voice-mode line before the text of each voice command
+- 20261004-135100-00 authored Nestor 2ae4a7a68781 Voice-mode behaviour of the agent is a shared rule, voice-mode, in the shared container
+- 20261004-135100-01 authored Nestor 2ae4a7a68781 In voice mode, the agent does not speak the list of generated decisions
+- 20261004-135100-02 authored Nestor 2ae4a7a68781 In voice mode, the agent does not repeat a decision after the user confirms it
+- 20261004-135100-03 authored Nestor 2ae4a7a68781 The voice-mode rule applies both to the voice mode of the app and to voice mode given in the prompt
+- 20261004-135100-04 authored Nestor 2ae4a7a68781 The voice client speaks the full reply and never shortens it; the voice-mode rule keeps replies short
+- 20261004-135100-05 authored Nestor 2ae4a7a68781 The maximum utterance length is 90 seconds, a safety limit
+- 20261004-135100-06 authored Nestor 2ae4a7a68781 The utterance timer starts at the first speech after a pause, and each end of an utterance resets the segmenter
+- 20261004-135100-07 authored Nestor 2ae4a7a68781 A command has no time limit
+- 20261004-135100-08 authored Nestor 2ae4a7a68781 If an open command gets no SDK event for one hour (configurable), the server notifies the client, writes an ERROR log line, then exits for a restart
+- 20261004-135100-09 authored Nestor 2ae4a7a68781 A command dropped by the silence restart is not sent again
+- 20261004-135100-10 authored Nestor 2ae4a7a68781 Stop Claude interrupts the running command, then closes the session
+- 20261004-135100-11 authored Nestor 2ae4a7a68781 Status and notice events are live only; the server keeps no event history
+- 20261004-135100-12 authored Nestor 2ae4a7a68781 The server sends the last reply again to a client that connects, if the reply is not older than a configurable window, default 10 minutes
+- 20261004-135100-13 authored Nestor 2ae4a7a68781 The server only reports facts; the client decides which events it speaks
+- 20261004-135100-14 authored Nestor 2ae4a7a68781 The reply is a separate event type, distinct from status and notice events
+- 20261004-135100-15 authored Nestor 2ae4a7a68781 A JSON Schema defines each message between client and server, in both directions
+- 20261004-135953-00 generated Opus-5.5 2ae4a7a68781 A command that ends with an error result, including a usage limit, makes a notice of kind command_failed
+- 20261004-135953-01 generated Opus-5.5 2ae4a7a68781 The server sends the current state at the start of each event-stream connection
+- 20261004-135953-02 generated Opus-5.5 2ae4a7a68781 The server remembers the ID of the last command to detect a duplicate
+- 20261004-135953-03 generated Opus-5.5 2ae4a7a68781 Notice kinds are lifecycle, command_failed and command_dropped
+- 20261004-135953-04 generated Opus-5.5 2ae4a7a68781 The message schemas use JSON Schema draft 2020-12, and SSE events carry no event ID
+- 20261004-141800-00 authored Nestor 3f0d00024525 Claude does not use the tool AskUserQuestion; it asks clarifying questions in the reply text
+- 20261004-141800-01 authored Nestor 3f0d00024525 The server detects the language of replies with lingua-language-detector
+- 20261004-141800-02 authored Nestor 3f0d00024525 The repair prompt gets a configurable window of recent conversation turns, default 3
+- 20261004-141800-03 authored Nestor 3f0d00024525 The vault holds only secrets; Discord IDs and other values that are not secret are committed in the configuration
+- 20261004-141800-04 authored Nestor 3f0d00024525 The voice client has an audio layer and a server layer; each can be tested by hand without the other
+- 20261004-141800-05 authored Nestor 3f0d00024525 Text typed in the text chat of the voice channel is a command that skips all audio processing, including repair
+- 20261004-141800-06 authored Nestor 3f0d00024525 Typed commands in the voice channel are a permanent feature, always on
+- 20261004-141800-07 authored Nestor 3f0d00024525 The voice client has a command-line mode: the same client with another entry point, without Discord and audio, that reads commands from standard input and prints the server responses
+- 20261004-141800-08 authored Nestor 3f0d00024525 The command-line mode has no maintenance channels, no configuration changes and no log output
+- 20261004-141800-09 authored Nestor 3f0d00024525 The command-line mode can talk to a live server
+- 20261004-141800-10 authored Nestor 3f0d00024525 CI tests only the server layer of the voice client, through the command-line mode; CI does not test voice processing
+- 20261004-141800-11 authored Nestor 3f0d00024525 Nothing from the earlier prototype code is used in the design or in the implementation
+- 20261004-142310-00 generated Opus-5.5 3f0d00024525 The bot accepts a typed command only in the Listening state; it logs and discards other typed text
+- 20261004-142310-01 generated Opus-5.5 3f0d00024525 A typed command has the mode voice, and the bot speaks the reply
+- 20261004-142310-02 generated Opus-5.5 3f0d00024525 The command-line mode sends its commands with the mode text and prints all server events
+- 20261004-142310-03 generated Opus-5.5 3f0d00024525 In CI the command-line mode talks to a fake server that follows the message schemas; CI uses no secrets
+- 20261004-142310-04 generated Opus-5.5 3f0d00024525 The requirements of the voice client are in two files; the test path installs no Discord or model library
+- 20261004-142310-05 generated Opus-5.5 3f0d00024525 A repair-context turn is one command that the client sent and its reply, kept in memory
+- 20261004-180600-00 authored Nestor 28e14d5655ba The repair model is Qwen2.5-0.5B-Instruct, 4-bit Q4_K_M
+- 20261004-180954-00 generated Opus-5.5 28e14d5655ba The repair model file comes from the official Qwen repository on Hugging Face
+- 20261004-180954-01 generated Opus-5.5 28e14d5655ba If the repair prompt does not fit the context window, the client drops the oldest turns first
+- 20261004-193951-00 generated Opus-5.5 d5d1e1431cec After a crash of Claude Code, resume after each backoff value in turn; stop the retries when the failures in 10 minutes are more than claude_max_restarts
+- 20261004-193951-01 generated Opus-5.5 d5d1e1431cec If the resume fails before Claude reports a session ID, start a new session and send the open command to it again
+- 20261004-193951-02 generated Opus-5.5 d5d1e1431cec A command that is open when Claude Code ends gets a command_failed notice
+- 20261004-193951-03 generated Opus-5.5 d5d1e1431cec An authentication failure gives a command_failed notice with the text Claude login expired
+- 20261004-193951-04 generated Opus-5.5 d5d1e1431cec A status text from thinking or reply text is the first six words of the block, one status for each block
+- 20261004-193951-05 generated Opus-5.5 d5d1e1431cec Claude Code gets the git credential helper through GIT_CONFIG environment variables that also clear the other helpers
+- 20261004-193951-06 generated Opus-5.5 d5d1e1431cec The working repository must not be in the git clone of the server
+- 20261004-193951-07 generated Opus-5.5 d5d1e1431cec An interrupted command gets a lifecycle notice
+- 20261004-193951-08 generated Opus-5.5 d5d1e1431cec A result without an open command is logged and not sent to the clients
+- 20261004-193951-09 generated Opus-5.5 d5d1e1431cec The server sends a lifecycle notice when the session starts or resumes
+- 20261004-193951-10 generated Opus-5.5 d5d1e1431cec The event stream sends a keep-alive comment every 15 seconds
+- 20261004-193951-11 generated Opus-5.5 d5d1e1431cec Changes to listen, credentials, claude.repo_path, claude.git_credentials and claude.permission_mode apply at restart; other changes apply at once
+- 20261004-193951-12 generated Opus-5.5 d5d1e1431cec The last reply counts as sent when the server writes it to an event stream
+- 20261004-193951-13 generated Opus-5.5 d5d1e1431cec Check each message between client and server against a copy of the message schema of the design, with jsonschema
+- 20261004-193951-14 generated Opus-5.5 d5d1e1431cec The server key pair is a self-signed ECDSA P-256 certificate, valid for 10 years
+- 20261004-193951-15 generated Opus-5.5 d5d1e1431cec On Windows, icacls limits the temporary key file to the account of the server
+- 20261004-193951-16 generated Opus-5.5 d5d1e1431cec Log files rotate at 5 MB and keep 5 old files
+- 20261004-193951-17 generated Opus-5.5 d5d1e1431cec PowerShell scripts register the two tasks at system start for the current account, with a stored password and no time limit
+- 20261004-193951-18 generated Opus-5.5 d5d1e1431cec A relative path in a configuration file starts at the project folder
+- 20261004-193951-19 generated Opus-5.5 d5d1e1431cec Install Pycord from the archive of the pinned commit, with a patch that adds the missing voice packages and gives a fixed version
+- 20261004-193951-20 generated Opus-5.5 d5d1e1431cec The guard ignores case, spaces and the punctuation at the end of the text
+- 20261004-193951-21 generated Opus-5.5 d5d1e1431cec The repair model writes a dash for unusable input; the client changes it to empty text
+- 20261004-193951-22 generated Opus-5.5 d5d1e1431cec Keep 300 ms of audio before the first speech frame of an utterance
+- 20261004-193951-23 generated Opus-5.5 d5d1e1431cec The bot speaks each reply and each notice, also for commands from other clients
+- 20261004-193951-24 generated Opus-5.5 d5d1e1431cec The bot detects speech during work with the VAD on the received audio and does not record it
+- 20261004-193951-25 generated Opus-5.5 d5d1e1431cec A command waits up to 10 seconds while the server reports stopped, then fails as stopped
+- 20261004-193951-26 generated Opus-5.5 d5d1e1431cec The command-line mode prints each event as the type and the JSON body, and waits for the end of each command before the next
+- 20261004-193951-27 generated Opus-5.5 d5d1e1431cec Tests of the voice processing logic have the pytest mark voice; CI does not run them
+- 20261004-193951-28 generated Opus-5.5 d5d1e1431cec The downloader continues a partial file with an HTTP range request and tries each file 3 times
+- 20261004-193951-29 generated Opus-5.5 d5d1e1431cec The log channel keeps up to 500 lines from before the Discord connection and sends them after it
+- 20261004-193951-30 generated Opus-5.5 d5d1e1431cec Piper voices stay in memory; Whisper and the repair model load and unload at each use
+- 20261004-193951-31 generated Opus-5.5 d5d1e1431cec A status cue that plays when the work ends plays to its end; the reply waits for it
+- 20261007-174203-00 generated Opus-5.5 fd8323a7b75f TLS to public services (Discord, Hugging Face) uses the certificate check of the OS through truststore
+- 20261007-174203-01 generated Opus-5.5 fd8323a7b75f The model downloader and the Discord connection use the certificate check of the OS
+- 20261007-192204-00 generated Opus-5.5 ee1d54655cc3 On a CPU without AVX, run.bat native builds whisper.cpp and llama.cpp from source for SSE 4.2 only
+- 20261007-193207-00 authored Nestor 86ea38ac7b45 The bot leaves the voice channel when no user is in it
+- 20261007-193207-01 authored Nestor 86ea38ac7b45 The bot joins the voice channel when an allowed user, or any user with the wildcard, enters it
+- 20261007-193207-02 authored Nestor 86ea38ac7b45 Discarded noise is logged at DEBUG level
+- 20261007-193207-03 authored Nestor 86ea38ac7b45 Model library wheels built for the Celeron N4100 are committed in deployment/celeron, and the launcher installs them when they exist
+- 20261007-193207-04 generated Opus-5.5 86ea38ac7b45 Other bots in the voice channel do not count as users
+- 20261007-193207-05 generated Opus-5.5 86ea38ac7b45 A reply that comes while the bot is not in the voice channel is logged and not spoken
+- 20261007-193207-06 generated Opus-5.5 86ea38ac7b45 The launcher installs the Celeron wheels only when the list of wheel files changes, and only wheels that agree with the Python version and the pins
+- 20261007-201019-00 generated Opus-5.5 61a56315e6ea On Windows the launcher loop runs from a copy of run.bat in .local_assets, so that git pull can change run.bat while the loop runs
+- 20261007-202206-00 authored Nestor 28e7c99aa07b INFO logs show user-visible results and lifecycle and status changes; frequent lines that only show activity are DEBUG
+- 20261007-202206-01 generated Opus-5.5 28e7c99aa07b The rate-limit line of the server is DEBUG while the status is allowed, else WARNING
+- 20261008-073000-00 authored Nestor c64f7f38597f The bot writes each reply as text into the text chat of the voice channel, also when it is not in the voice channel
+- 20261008-073000-01 authored Nestor c64f7f38597f When the bot is not in the voice channel, replies and notices are not spoken and not kept for later
+- 20261008-073000-02 authored Nestor c64f7f38597f The bot adds the reaction 👍 to a typed command in the voice channel chat as feedback
+- 20261008-073000-03 authored Nestor c64f7f38597f Sound 3 plays when the spoken command is processed and sent to the server
+- 20261008-073302-00 generated Opus-5.5 c64f7f38597f The reaction and sound 3 come only after the server accepts the command
+- 20261008-073302-01 generated Opus-5.5 c64f7f38597f Notices are not written into the voice channel chat
+- 20261008-164100-00 authored Nestor 7f75ef829713 Slash commands typed as text work: /name args, and /claude name args with the prefix /claude
+- 20261008-164100-01 authored Nestor 7f75ef829713 The server refuses a slash command that the session does not know, with the reply "Unknown command /name"
+- 20261008-164100-02 authored Nestor 7f75ef829713 Slash commands are typed only, not spoken
+- 20261008-164100-03 authored Nestor 7f75ef829713 The mode of typed commands is a setting, discord.typed_mode, default text
+- 20261008-165100-00 authored Nestor 7f75ef829713 The server interprets slash commands; the bot does not read the command text and registers no Discord commands
+- 20261008-165100-01 authored Nestor 7f75ef829713 A slash command with no output gets the reply "Done." from the server
+- 20261008-165900-00 authored Nestor 7f75ef829713 /model <name> writes the model into claude.model, so that it stays after a restart
+- 20261008-165900-01 authored Nestor 7f75ef829713 The server sends a slash command without the voice-mode prefix; it keeps the command list of the session; /clear saves the new session ID; each slash command is logged at INFO
+- 20261008-165900-02 authored Nestor 7f75ef829713 The model of the Claude session is claude.model, set to opus
+- 20261008-170432-00 generated Opus-5.5 7f75ef829713 The server reads the slash command list from get_server_info at each session start and from the init and commands_changed events; without a list it sends each slash command
+- 20261008-170432-01 generated Opus-5.5 7f75ef829713 Slash command replies have the language en
+- 20261008-170432-02 generated Opus-5.5 7f75ef829713 /model is kept in claude.model only when Claude Code replies "Set model to"
+- 20261008-171000-00 authored Nestor 66d42d900761 The server implements no slash command that the SDK does not provide; such commands get "Unknown command /name"
+- 20261008-171100-00 authored Nestor cbaa083f6e1a The effort of the Claude session is claude.effort, default medium; /effort <level> writes it

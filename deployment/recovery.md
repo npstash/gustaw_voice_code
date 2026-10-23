@@ -45,7 +45,7 @@ powercfg /hibernate on
 
 ## Scheduled tasks (T1)
 
-Run [remove_tasks.bat](../common/tasks/remove_tasks.bat).
+Run [remove_tasks.bat](../components/common/tasks/remove_tasks.bat).
 
 ## Firewall rule (N1)
 

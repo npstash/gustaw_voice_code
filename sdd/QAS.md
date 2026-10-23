@@ -1,0 +1,202 @@
+# Quality Attribute Scenarios — Voice Code
+
+Quality attribute scenarios in the ADD (SEI) format. Each scenario is measurable and testable. The artifacts are the containers and components of [DESIGN.md](DESIGN.md).
+
+Values are uppercase names. Their defaults are in [Default values](#default-values) or in [SRS.md](SRS.md#default-values).
+
+Tests on the target machine: create them as tests that the owner runs on the target machine. They must run without Discord, with a sample speech file.
+
+---
+
+## QAS-001 — Time from speech to command
+
+- **Quality attribute:** Performance
+- **Source of stimulus:** The user
+- **Stimulus:** Ends a spoken command of SAMPLE_SPEECH_LENGTH of speech. The voice client detects the end of the utterance.
+- **Environment:** Normal operation on the target machine. Guard and repair as in the configuration.
+- **Artifact:** Voice client: audio layer and server layer
+- **Response:** The voice client transcribes the utterance, applies the guard and the repair, and sends the command to the Claude server.
+- **Response measure:** Time from the detection of the end of the utterance to the send of the command ≤ SPEECH_TO_COMMAND_MAX
+- **Related ADR:** —
+- **Verification (test):** **MISSING:** a test on the target machine, without Discord, with a sample speech file of SAMPLE_SPEECH_LENGTH.
+
+## QAS-002 — Time from reply to speech
+
+- **Quality attribute:** Performance
+- **Source of stimulus:** The Claude server
+- **Stimulus:** Sends a reply of SAMPLE_REPLY_WORDS words.
+- **Environment:** Normal operation on the target machine. The models of the reply language are loaded.
+- **Artifact:** Voice client: server layer, feedback, speech engine
+- **Response:** The voice client starts to transmit the speech of the reply.
+- **Response measure:** Time from the receipt of the reply to the start of the speech transmission ≤ REPLY_TO_SPEECH_MAX
+- **Related ADR:** —
+- **Verification (test):** **MISSING:** a test on the target machine, without Discord, with a sample reply of SAMPLE_REPLY_WORDS words.
+
+## QAS-003 — Push of server events
+
+- **Quality attribute:** Performance (responsiveness of the status cues)
+- **Source of stimulus:** Claude Code
+- **Stimulus:** Reports a new activity, or ends a command.
+- **Environment:** Normal operation. One client is connected to the event stream.
+- **Artifact:** Claude server: event hub and API; voice client: server layer
+- **Response:** The Claude server sends the status or the reply to each connected client, without a request of the client.
+- **Response measure:** Time from the SDK event to the receipt by the client ≤ EVENT_PUSH_MAX
+- **Related ADR:** —
+- **Verification (test):** **MISSING:** a test that measures the time. `test_voice_command_gives_status_and_reply` checks only the events.
+
+## QAS-004 — Command sent again
+
+- **Quality attribute:** Reliability
+- **Source of stimulus:** A client
+- **Stimulus:** Gets no answer and sends the same command again with the same ID.
+- **Environment:** The network fails after the server received the command.
+- **Artifact:** Claude server: API and session
+- **Response:** The server runs the command one time. It answers the second request with the status `duplicate`.
+- **Response measure:** Number of runs of the command = 1
+- **Related ADR:** [ADR-20261003-162900-00](adr/ADR-20261003-162900-00.md)
+- **Verification (test):** `test_duplicate_and_busy` (Claude server), `test_command_sent_again_with_the_same_id` (voice client)
+
+## QAS-005 — Claude Code ends
+
+- **Quality attribute:** Availability
+- **Source of stimulus:** Claude Code
+- **Stimulus:** The process ends.
+- **Environment:** Normal operation, with or without an open command.
+- **Artifact:** Claude server: session and its watchdog
+- **Response:** The server resumes the saved session after each value of CLAUDE_RESTART_BACKOFF in turn. After more than CLAUDE_MAX_RESTARTS failures in CLAUDE_RESTART_WINDOW, it stops the retries, logs an ERROR and sends a notice.
+- **Response measure:** First resume after the first value of CLAUDE_RESTART_BACKOFF. No retry after the limit.
+- **Related ADR:** —
+- **Verification (test):** `test_crash_resumes_session_and_fails_open_command`, `test_repeated_crashes_stop_the_retries`, `test_failed_resume_starts_new_session_and_sends_the_command_again`
+
+## QAS-006 — Silent command
+
+- **Quality attribute:** Availability
+- **Source of stimulus:** Claude Code
+- **Stimulus:** Sends no event for SILENCE_RESTART while a command is open.
+- **Environment:** A command is open.
+- **Artifact:** Claude server: session and its watchdog; launcher
+- **Response:** The server sends a notice of kind `command_dropped`, logs an ERROR and ends with RESTART_EXIT_CODE. The launcher starts it again, and it resumes the saved session. The dropped command is not sent again.
+- **Response measure:** Restart at SILENCE_RESTART after the last event. The dropped command runs 0 more times.
+- **Related ADR:** —
+- **Verification (test):** `test_silence_check_drops_command_and_restarts`
+
+## QAS-007 — Connection to the server lost
+
+- **Quality attribute:** Availability
+- **Source of stimulus:** The network or a restart of the Claude server
+- **Stimulus:** The event stream breaks.
+- **Environment:** Normal operation. A reply can be ready while the client is not connected.
+- **Artifact:** Voice client: server layer and watchdog; Claude server: event hub
+- **Response:** The client speaks "unreachable" one time and connects again every RECONNECT_INTERVAL. At each connection, the server sends its state, then the last reply one time if it is not older than REPLY_REPLAY and was not sent.
+- **Response measure:** Interval between tries = RECONNECT_INTERVAL. A reply not older than REPLY_REPLAY reaches the client 1 time.
+- **Related ADR:** [ADR-20261003-162900-00](adr/ADR-20261003-162900-00.md)
+- **Verification (test):** `test_reconnect_after_the_stream_breaks`, `test_server_not_reachable`, `test_server_not_reachable_is_spoken_once`, `test_last_reply_replay`, `test_reply_too_old_is_not_replayed`
+
+## QAS-008 — Voice connection lost
+
+- **Quality attribute:** Availability
+- **Source of stimulus:** Discord
+- **Stimulus:** The voice connection of the bot ends.
+- **Environment:** An allowed user is in the voice channel.
+- **Artifact:** Voice client: bot watchdog
+- **Response:** The voice client joins again every VOICE_REJOIN and logs each try.
+- **Response measure:** Interval between tries = VOICE_REJOIN
+- **Related ADR:** —
+- **Verification (test):** **MISSING:** no automatic test. `test_voice_presence_joins_for_allowed_users_and_leaves_when_empty` covers only the presence.
+
+## QAS-009 — Request without valid credentials
+
+- **Quality attribute:** Security
+- **Source of stimulus:** A client or another program in the network
+- **Stimulus:** Sends a request to the API without valid basic authentication.
+- **Environment:** The server listens on all network interfaces.
+- **Artifact:** Claude server: API
+- **Response:** The server answers `401` and does nothing.
+- **Response measure:** Requests without valid credentials that have an effect = 0
+- **Related ADR:** —
+- **Verification (test):** `test_bad_requests_and_authentication`, `test_wrong_password`
+
+## QAS-010 — Identity of the server
+
+- **Quality attribute:** Security
+- **Source of stimulus:** A program in the network
+- **Stimulus:** Answers a client connection with a certificate that is not the committed server certificate.
+- **Environment:** Normal operation.
+- **Artifact:** Voice client: server layer; common: TLS
+- **Response:** The client stops the connection and sends no credentials.
+- **Response measure:** Connections accepted with another certificate = 0
+- **Related ADR:** —
+- **Verification (test):** **MISSING:** a test with another certificate. `test_tls_pair_and_key_file_removed` checks only the correct pair.
+
+## QAS-011 — Secrets
+
+- **Quality attribute:** Security
+- **Source of stimulus:** The system
+- **Stimulus:** Uses a secret: a token, a password or the TLS key.
+- **Environment:** Normal operation, all log levels.
+- **Artifact:** All containers; common: vault
+- **Response:** The system gets the secret only from the vault. It does not write the secret to the repository, to a log or to Discord. The TLS key file exists only while the server loads it.
+- **Response measure:** Secret values in the repository, the logs and the Discord channels = 0
+- **Related ADR:** —
+- **Verification (test):** `test_git_credential_helper`, `test_tls_pair_and_key_file_removed`. **MISSING:** a test that checks the log lines for secret values.
+
+## QAS-012 — New client
+
+- **Quality attribute:** Modifiability
+- **Source of stimulus:** The owner
+- **Stimulus:** Adds a new client, e.g. a phone app.
+- **Environment:** Development.
+- **Artifact:** Claude server
+- **Response:** The new client uses the HTTPS API and the message schemas. The Claude server does not change.
+- **Response measure:** Changes in the Claude server = 0
+- **Related ADR:** [ADR-20261003-162900-00](adr/ADR-20261003-162900-00.md)
+- **Verification (test):** Review. The command-line mode is a second client that needed no change of the server.
+
+## QAS-013 — Tests without Discord and secrets
+
+- **Quality attribute:** Testability
+- **Source of stimulus:** CI
+- **Stimulus:** Runs the tests of the components.
+- **Environment:** GitHub Actions, without Discord, audio libraries or secrets.
+- **Artifact:** Claude server; voice client: server layer and command-line mode; common
+- **Response:** The tests run against a fake SDK client, a fake server and fake secrets.
+- **Response measure:** Tests that need Discord, audio or secrets in CI = 0
+- **Related ADR:** [ADR-20261003-162900-00](adr/ADR-20261003-162900-00.md)
+- **Verification (test):** CI workflow `tests.yml`; `test_scripted_conversation`, `test_cli_loads_no_discord_and_no_audio_library`
+
+---
+
+## Scenario register
+
+| ID | Attribute | Measure | ADR | Test |
+| :-: | :-: | :-: | :-: | :-: |
+| QAS-001 | Performance | ≤ SPEECH_TO_COMMAND_MAX | — | **MISSING** |
+| QAS-002 | Performance | ≤ REPLY_TO_SPEECH_MAX | — | **MISSING** |
+| QAS-003 | Performance | ≤ EVENT_PUSH_MAX | — | **MISSING** |
+| QAS-004 | Reliability | 1 run | ADR-20261003-162900-00 | yes |
+| QAS-005 | Availability | backoff, limit | — | yes |
+| QAS-006 | Availability | restart at SILENCE_RESTART | — | yes |
+| QAS-007 | Availability | RECONNECT_INTERVAL, 1 replay | ADR-20261003-162900-00 | yes |
+| QAS-008 | Availability | VOICE_REJOIN | — | **MISSING** |
+| QAS-009 | Security | 0 effects | — | yes |
+| QAS-010 | Security | 0 accepted | — | **MISSING** |
+| QAS-011 | Security | 0 secret values | — | partial |
+| QAS-012 | Modifiability | 0 server changes | ADR-20261003-162900-00 | review |
+| QAS-013 | Testability | 0 such tests in CI | ADR-20261003-162900-00 | yes |
+
+## Default values
+
+| Name | Default | Unit | Configuration key | Meaning |
+| --- | --- | --- | --- | --- |
+| SPEECH_TO_COMMAND_MAX | 2 | s | — | Maximum time from the end of an utterance to the send of the command |
+| SAMPLE_SPEECH_LENGTH | 30 | s | — | Speech in the test utterance of QAS-001 |
+| REPLY_TO_SPEECH_MAX | 0.5 | s | — | Maximum time from the receipt of a reply to the start of speech |
+| SAMPLE_REPLY_WORDS | 200 | words | — | Length of the test reply of QAS-002 |
+| EVENT_PUSH_MAX | **MISSING** | s | — | Maximum time from an SDK event to the receipt by the client |
+| CLAUDE_RESTART_BACKOFF | 1, 5, 30 | s | server `watchdog.claude_restart_backoff_s` | Waits before the resumes after a crash |
+| CLAUDE_MAX_RESTARTS | 3 | — | server `watchdog.claude_max_restarts` | Maximum failures in CLAUDE_RESTART_WINDOW |
+| CLAUDE_RESTART_WINDOW | 10 | min | — | Time window of CLAUDE_MAX_RESTARTS |
+| SILENCE_RESTART | 3600 | s | server `claude.silence_restart_s` | Time without SDK events that restarts the server |
+| RECONNECT_INTERVAL | 5 | s | client `server.reconnect_s` | Interval of the reconnect tries |
+| REPLY_REPLAY | 600 | s | server `server.reply_replay_s` | Maximum age of a reply that a reconnected client gets |
+| VOICE_REJOIN | 10 | s | client `watchdog.voice_rejoin_s` | Interval of the voice rejoin tries |

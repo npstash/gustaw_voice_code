@@ -1,6 +1,6 @@
 # Changes to the OS of zotac1
 
-This file lists each change to Windows on zotac1 for Voice Code: done, planned and optional. To undo a change, see [recovery.md](recovery.md). For the machine, see [DESIGN.md](../design/DESIGN.md), section 3.
+This file lists each change to Windows on zotac1 for Voice Code: done, planned and optional. To undo a change, see [recovery.md](recovery.md). For the machine, see [DESIGN.md](../sdd/DESIGN.md), section 9.1.
 
 Status values: **Done** (the change is on the machine), **Planned** (do it at bring-up), **Optional** (do it only if necessary), **Not planned**.
 
@@ -13,7 +13,7 @@ Update this file when you make a change. Write the date.
 | I1 | Python 3.12 or later on the `PATH` | Done. Python 3.14 is at `C:\Program Files\Python314`. The `py` launcher is not installed. | Python installer or `winget install -e --id Python.Python.3.12` |
 | I2 | Git for Windows | Done | `winget install -e --id Git.Git` |
 | I3 | Microsoft Visual C++ Redistributable x64 | Done 2026-10-07. Piper loads its voice. | `winget install -e --id Microsoft.VCRedist.2015+.x64`, in an administrator prompt. `onnxruntime` (Piper) needs it. |
-| I4 | Microsoft C++ Build Tools | Done 2026-10-07. Necessary: the prebuilt Whisper library stops with an illegal instruction on the N4100. The wheels built with it are in [celeron/](celeron/README.md). | [INSTALL.md](../design/INSTALL.md), sections 2.4 and 4 |
+| I4 | Microsoft C++ Build Tools | Done 2026-10-07. Necessary: the prebuilt Whisper library stops with an illegal instruction on the N4100. The wheels built with it are in [celeron/](celeron/README.md). | [INSTRUCTIONS.md](../INSTRUCTIONS.md), sections 2.4 and 4 |
 
 ## Microsoft Defender
 
@@ -47,5 +47,5 @@ These services stay on: network (DHCP, DNS, `WlanSvc`, firewall, `IKEEXT`), `FDR
 
 | ID | Change | Status | How |
 | --- | --- | --- | --- |
-| T1 | Two scheduled tasks that start the Claude server and the voice client at boot | Planned | [install_tasks.bat](../common/tasks/install_tasks.bat) |
+| T1 | Two scheduled tasks that start the Claude server and the voice client at boot | Planned | [install_tasks.bat](../components/common/tasks/install_tasks.bat) |
 | N1 | Windows Firewall rule for the server port (38443) | Not planned. Necessary only for a client on another machine. | `New-NetFirewallRule -DisplayName "Voice Code server" -Direction Inbound -Protocol TCP -LocalPort 38443 -Action Allow` |
