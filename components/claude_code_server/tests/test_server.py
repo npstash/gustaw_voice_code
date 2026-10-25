@@ -508,7 +508,7 @@ def test_slash_commands_have_no_prefix_done_and_unknown(tmp_path):
     assert model == "sonnet"                                              # /model is kept in the configuration
 
 
-# --- log forwarding (SRS.md, REQ-091 and REQ-142) ------------------------------------------
+# --- log forwarding (SRS.md, REQ-091) ------------------------------------------------------
 
 def test_log_lines_at_the_level_go_to_the_clients(tmp_path):
     async def scenario():

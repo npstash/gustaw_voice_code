@@ -62,4 +62,4 @@ Add them progressively. Each entry links to its issue.
 | # | Story | Requirements | Milestone | Status | Link |
 | :-: | :-: | :-: | :-: | :-: | :-: |
 | 1 | As the owner, I talk hands-free with Claude Code by voice, so that I can develop software while I drive. | REQ-001 to REQ-053, REQ-109 to REQ-139 | **MISSING** | Implemented; bring-up on zotac1 in progress | **MISSING** |
-| 2 | As the owner, I do maintenance actions and troubleshooting remotely, so that the system stays usable without access to the machine. | REQ-054 to REQ-108, REQ-140 to REQ-143 | **MISSING** | Implemented; bring-up on zotac1 in progress | **MISSING** |
+| 2 | As the owner, I do maintenance actions and troubleshooting remotely, so that the system stays usable without access to the machine. | REQ-054 to REQ-107 | **MISSING** | Implemented; bring-up on zotac1 in progress | **MISSING** |

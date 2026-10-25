@@ -218,17 +218,17 @@ flowchart TD
 | `bot` | — | The Discord bot: the states Listening, Working and Speaking; the pipeline; the presence in the voice channel; typed commands; the bot watchdog (QAS-008). |
 | `capture` | Audio | Receives the audio of each speaker from Pycord. Plays PCM into the voice channel. |
 | `audio` | Audio | Converts 48 kHz stereo to 16 kHz mono with soxr, and back for playback. |
-| `segmenter` | Audio | Finds the end of each utterance with webrtcvad (REQ-015 to REQ-019). One segmenter for each speaker. |
+| `segmenter` | Audio | Finds the end of each utterance with webrtcvad (REQ-015). One segmenter for each speaker. |
 | `engines` | Audio | Whisper (transcription), the repair model and Piper (speech), each behind an interface. Loads and unloads the heavy models. |
-| `guard` | Audio | Checks and removes the guard phrase (REQ-021 to REQ-023). |
+| `guard` | Audio | Checks and removes the guard phrase (REQ-021). |
 | `repair` | Audio | Optional. Makes the repair prompt and cleans the output. See below. |
 | `feedback` | Audio | Spoken output, status cues and spoken messages (REQ-033 to REQ-044). |
 | `sounds` | Audio | Makes sounds 1, 2 and 3 in code. |
 | `plan` | Audio | Selects the model files of each language (REQ-006 to REQ-010). |
 | `server_client` | Server | Commands, event stream, reconnect, calls to the server API (QAS-004, QAS-007). |
 | `menus` | — | The command channel and its menus (UI-02). |
-| `logchannel` | — | Sends the log lines of the voice client and the `log` events of the server to the log channel (REQ-087 to REQ-089, REQ-143). |
-| `downloader` | — | Downloads the model files (REQ-077 to REQ-081). |
+| `logchannel` | — | Sends the log lines of the voice client and the `log` events of the server to the log channel (REQ-087). |
+| `downloader` | — | Downloads the model files (REQ-077). |
 | `cli` | — | The command-line mode (UI-04). |
 | `install_pycord` | — | Installs Pycord from the archive of the pinned commit, with a patch. |
 | `settings` | — | The configuration of the voice client. |
@@ -244,7 +244,7 @@ Repair:
 - Engine: llama.cpp through `llama-cpp-python`. Model: Qwen2.5-0.5B-Instruct, 4-bit Q4_K_M.
 - The prompt asks for one cleaned instruction on one line. It fixes misheard technical and git words. It must never add intent. The prompt is in the current language.
 - The prompt gets the last REPAIR_CONTEXT_TURNS turns. A turn is one command and its reply, in memory. If the prompt is longer than REPAIR_CONTEXT_TOKENS, the oldest turns go first.
-- The model writes a dash for unusable input. The client changes it to an empty text (REQ-024).
+- The model writes a dash for unusable input. The client changes it to an empty text (REQ-025).
 - Without repair, the text after the guard goes to the Claude server.
 
 ## 6. Interfaces

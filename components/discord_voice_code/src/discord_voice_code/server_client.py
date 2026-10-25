@@ -144,7 +144,7 @@ class ServerClient:
             log.info("Reply (%s): %s", body["language"], body["message"])
         elif event == "notice":
             log.info("Notice (%s): %s", body["kind"], body["text"])
-        # A "log" event is not logged here: the server keeps its own log file (SRS.md, REQ-143).
+        # A "log" event is not logged here: the server keeps its own log file (SRS.md, REQ-087).
         if self.on_event is not None:
             result = self.on_event(event, body)
             if asyncio.iscoroutine(result):

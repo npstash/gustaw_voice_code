@@ -424,7 +424,7 @@ def test_noise_and_end_of_utterance_are_debug():
 
 
 def test_server_log_lines_go_to_the_log_channel_only(tmp_path):
-    """SRS.md, REQ-040 and REQ-143: ERROR lines are status cues; no line goes to the bot log file."""
+    """SRS.md, REQ-037 and REQ-087: ERROR lines are status cues; no line goes to the bot log file."""
     import logging
 
     async def scenario():

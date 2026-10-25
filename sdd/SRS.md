@@ -2,7 +2,7 @@
 
 The required behaviour of Voice Code. The containers are the **voice client** (the Discord bot) and the **Claude server**. See [DESIGN.md](DESIGN.md), section 4. A requirement for "the system" applies to both.
 
-**Requirement format:** EARS
+**Requirement format:** Structured
 
 Values are uppercase names. Their defaults are in [Default values](#default-values), or in the document that the table names.
 
@@ -14,185 +14,138 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-001 — Supported languages
 
-The system shall support the languages in SUPPORTED_LANGUAGES.
+- **Basic Flow:** The system shall support the languages in SUPPORTED_LANGUAGES.
 
 #### REQ-002 — Language of a reply
 
-When a reply is complete, the Claude server shall give the reply the language that it detects in the reply text.
-
-#### REQ-003 — Uncertain language
-
-If the confidence of the language detection is less than LANGUAGE_THRESHOLD, then the Claude server shall keep the current language.
+- **Trigger:** A reply is complete.
+- **Basic Flow:** The Claude server shall give the reply the language that it detects in the reply text.
+- **Alternative Flow:** The confidence of the detection is less than LANGUAGE_THRESHOLD → the Claude server keeps the current language.
 
 #### REQ-004 — Language at session start
 
-When a Claude session starts, the Claude server shall set the current language to DEFAULT_LANGUAGE.
+- **Trigger:** A Claude session starts.
+- **Basic Flow:** The Claude server shall set the current language to DEFAULT_LANGUAGE.
 
 #### REQ-005 — Change of language
 
-The voice client shall not detect or change the language of a command. Claude changes the language of its replies.
+- **Basic Flow:** The voice client shall not detect or change the language of a command. Claude changes the language of its replies. Example: the language is English, and the user asks in English for Polish replies. The next reply is in Polish.
 
-- Given: the language is English · When: the user asks in English for Polish replies · Then: the next reply is in Polish
+#### REQ-006 — Models in memory
 
-#### REQ-006 — One language in memory
-
-Where LANGUAGE_MODE is `single`, the voice client shall keep the speech models of one language in memory at a time.
-
-#### REQ-007 — Multilingual models
-
-Where LANGUAGE_MODE is `multilingual`, the voice client shall detect the language of speech automatically and keep a voice for each language.
+- **Basic Flow:** The voice client shall keep the models that LANGUAGE_MODE selects.
+- **Alternative Flow:**
+  - LANGUAGE_MODE is `single` → the voice client keeps the speech models of one language in memory at a time.
+  - LANGUAGE_MODE is `multilingual` → the voice client detects the language of speech automatically and keeps a voice for each language.
 
 #### REQ-008 — Models of a reply language
 
-When a reply has a language that the loaded models do not cover, the voice client shall load the models of that language before it speaks the reply.
-
-#### REQ-009 — No recording during a model change
-
-While the voice client loads the models of another language, the voice client shall not record speech.
+- **Trigger:** A reply has a language that the loaded models do not cover.
+- **Basic Flow:** The voice client shall load the models of that language before it speaks the reply. It shall not record speech while it loads the models.
 
 #### REQ-010 — Language at start
 
-When the voice client starts, the voice client shall load the models of DEFAULT_LANGUAGE.
+- **Trigger:** The voice client starts.
+- **Basic Flow:** The voice client shall load the models of DEFAULT_LANGUAGE.
 
 ### 1.2 Audio input
 
 #### REQ-011 — Join the voice channel
 
-When an allowed user enters the voice channel, the voice client shall join the voice channel.
+- **Trigger:** An allowed user enters the voice channel.
+- **Basic Flow:** The voice client shall join the voice channel.
 
 #### REQ-012 — Leave the voice channel
 
-When no user is in the voice channel, the voice client shall leave the voice channel. Other bots do not count as users.
+- **Trigger:** No user is in the voice channel.
+- **Basic Flow:** The voice client shall leave the voice channel. Other bots do not count as users.
 
 #### REQ-013 — Allowed users
 
-The voice client shall accept speech and commands only from the users in ALLOWED_USERS. The value `*` allows all users.
+- **Basic Flow:** The voice client shall accept speech and commands only from the users in ALLOWED_USERS. The value `*` allows all users.
 
 #### REQ-014 — Recording state
 
-The voice client shall record speech only in the Listening state.
+- **Basic Flow:** The voice client shall record speech only in the Listening state. It shall not record speech while Claude works on a command.
 
-#### REQ-015 — End of an utterance
+#### REQ-015 — Utterances
 
-The voice client shall end an utterance at the first of these events: no audio packet for PACKET_GAP, or no speech for SILENCE_TIMEOUT.
-
-#### REQ-016 — Maximum length of an utterance
-
-When an utterance reaches MAX_UTTERANCE, the voice client shall end the utterance. The time starts at the first speech after a pause.
-
-#### REQ-017 — Noise
-
-If an utterance has less than MIN_UTTERANCE of speech, then the voice client shall discard it. Non-speech at the end does not count.
-
-#### REQ-018 — Audio before the first speech
-
-The voice client shall keep PRE_SPEECH_AUDIO of audio before the first speech of an utterance.
-
-#### REQ-019 — New utterance
-
-When an utterance ends, or the guard discards an input, the voice client shall start the next utterance with a new time.
+- **Basic Flow:**
+  1. The voice client shall keep PRE_SPEECH_AUDIO of audio before the first speech of an utterance.
+  2. The voice client shall end the utterance at the first of these events: no audio packet for PACKET_GAP, no speech for SILENCE_TIMEOUT, or a length of MAX_UTTERANCE. The MAX_UTTERANCE time starts at the first speech after a pause.
+  3. The voice client shall start the next utterance with a new time.
+- **Alternative Flow:**
+  - The utterance has less than MIN_UTTERANCE of speech → the voice client discards it. Non-speech at the end does not count.
+  - The guard discards an input → the voice client starts the next utterance with a new time.
 
 #### REQ-020 — Local transcription
 
-The voice client shall transcribe each utterance on the local machine.
+- **Basic Flow:** The voice client shall transcribe each utterance on the local machine.
 
 #### REQ-021 — Guard phrase
 
-Where GUARD_ENABLED is true, the voice client shall accept a transcription only if it ends with GUARD_PHRASE. Case, spaces and punctuation at the end do not count.
-
-#### REQ-022 — Remove the guard phrase
-
-When a transcription ends with GUARD_PHRASE, the voice client shall remove the phrase before it sends the command.
-
-#### REQ-023 — Incomplete input
-
-If GUARD_ENABLED is true and the transcription does not end with GUARD_PHRASE, then the voice client shall discard the input, speak the message "incomplete" and listen again.
-
-#### REQ-024 — No command
-
-If the text of an utterance is empty after processing, then the voice client shall speak the message "no command" and listen again.
+- **Pre-condition:** GUARD_ENABLED is true.
+- **Trigger:** A transcription is complete.
+- **Basic Flow:** The voice client shall remove GUARD_PHRASE from the end of the transcription before it sends the command. Case, spaces and punctuation at the end do not count.
+- **Exception Flow:** The transcription does not end with GUARD_PHRASE → the voice client discards the input, speaks the message "incomplete" and listens again.
 
 #### REQ-025 — Send a spoken command
 
-When an utterance gives a command text, the voice client shall send the text to the Claude server with the mode `voice`.
-
-#### REQ-026 — No recording during work
-
-While Claude works on a command, the voice client shall not record speech.
+- **Trigger:** The processing of an utterance ends.
+- **Basic Flow:** The voice client shall send the command text to the Claude server with the mode `voice`.
+- **Exception Flow:** The text is empty after processing → the voice client speaks the message "no command" and listens again.
 
 #### REQ-027 — Send only when idle
 
-The voice client shall send a command only when the Claude server reports the state `idle`.
-
-#### REQ-028 — Stopped Claude
-
-If the Claude server reports the state `stopped`, then the voice client shall wait up to STOPPED_WAIT, then speak the message "stopped".
+- **Basic Flow:** The voice client shall send a command only when the Claude server reports the state `idle`.
+- **Exception Flow:** The Claude server reports the state `stopped` → the voice client waits up to STOPPED_WAIT, then speaks the message "stopped".
 
 ### 1.3 Audio output
 
 #### REQ-029 — Sound at the start of listening
 
-When the voice client starts to listen, the voice client shall play sound 1.
+- **Trigger:** The voice client starts to listen.
+- **Basic Flow:** The voice client shall play sound 1.
 
 #### REQ-030 — Sound at the end of an utterance
 
-When the voice client ends an utterance and starts to process it, the voice client shall play sound 2.
+- **Trigger:** The voice client ends an utterance and starts to process it.
+- **Basic Flow:** The voice client shall play sound 2.
 
 #### REQ-031 — Sound for an accepted command
 
-When the Claude server accepts a spoken command, the voice client shall play sound 3.
+- **Trigger:** The Claude server accepts a spoken command.
+- **Basic Flow:** The voice client shall play sound 3.
 
 #### REQ-032 — Different sounds
 
-The voice client shall make sounds 1, 2 and 3 different from each other.
+- **Basic Flow:** The voice client shall make sounds 1, 2 and 3 different from each other.
 
-#### REQ-033 — Speak the reply
+#### REQ-033 — Speak replies and notices
 
-When a reply comes, the voice client shall speak the full reply. It shall not shorten a reply.
-
-#### REQ-034 — Speak the notices
-
-When a notice comes, the voice client shall speak the notice.
-
-#### REQ-035 — Commands of other clients
-
-The voice client shall speak the replies and the notices also for commands from other clients.
-
-#### REQ-036 — Not in the voice channel
-
-While the voice client is not in the voice channel, the voice client shall not speak and shall not keep replies or notices for later.
+- **Trigger:** A reply or a notice comes.
+- **Basic Flow:** The voice client shall speak the full reply or notice. It shall not shorten a reply. This applies also to commands from other clients.
+- **Alternative Flow:**
+  - A status cue plays when a reply comes → the voice client speaks the reply after the cue ends.
+  - The voice client is not in the voice channel → the voice client speaks nothing and keeps no replies or notices for later.
 
 #### REQ-037 — Status cues
 
-While Claude works, the voice client shall speak the latest status every NARRATION_INTERVAL. It shall not speak older statuses.
+- **Pre-condition:** Claude works.
+- **Basic Flow:** The voice client shall speak the latest status every NARRATION_INTERVAL. It shall not speak older statuses. Each status cue starts the NARRATION_INTERVAL again. A log event of level ERROR from the Claude server is a status for the cues. The voice client shall never speak log events of other levels.
+- **Alternative Flow:** The user speaks → the voice client speaks the latest status at once, without sound 1, a maximum of one time in STATUS_COOLDOWN.
 
-#### REQ-038 — Status on demand
+#### REQ-042 — Failure messages
 
-When the user speaks while Claude works, the voice client shall speak the latest status at once, without sound 1, a maximum of one time in STATUS_COOLDOWN.
-
-#### REQ-039 — Interval after a cue
-
-When a status cue plays, the voice client shall start the NARRATION_INTERVAL again.
-
-#### REQ-040 — Server errors as status
-
-When a log event of level ERROR comes from the Claude server, the voice client shall use it as a status for the cues. It shall never speak log events of other levels.
-
-#### REQ-041 — Reply after a cue
-
-If a status cue plays when a reply comes, then the voice client shall speak the reply after the cue ends.
-
-#### REQ-042 — Server not reachable
-
-When the Claude server becomes not reachable, the voice client shall speak the message "unreachable" one time.
-
-#### REQ-043 — Other failure messages
-
-If a command cannot go to Claude, then the voice client shall speak the reason: "busy", "stopped" or "failed". If Claude gives an empty reply, it shall speak "empty reply".
+- **Basic Flow:** The voice client shall tell the user about each failure with a spoken message.
+- **Exception Flow:**
+  - The Claude server becomes not reachable → the voice client speaks the message "unreachable" one time.
+  - A command cannot go to Claude → the voice client speaks the reason: "busy", "stopped" or "failed".
+  - Claude gives an empty reply → the voice client speaks "empty reply".
 
 #### REQ-044 — Language of the messages
 
-The voice client shall speak its own messages in the current language. The texts are in [DESIGN.md](DESIGN.md), section 8.4.
+- **Basic Flow:** The voice client shall speak its own messages in the current language. The texts are in [DESIGN.md](DESIGN.md), section 8.4.
 
 ## 2. Text interaction
 
@@ -200,293 +153,246 @@ The voice client shall speak its own messages in the current language. The texts
 
 #### REQ-045 — Typed command
 
-When an allowed user writes a message in the text channel, the voice client shall send the message to the Claude server as a command. Audio processing does not apply.
-
-#### REQ-046 — Mode of a typed command
-
-The voice client shall send a typed command with the mode TYPED_MODE. A change of TYPED_MODE applies to the next command.
-
-#### REQ-047 — Typed command outside Listening
-
-If a typed message comes in a state other than Listening, then the voice client shall log the message and discard it.
-
-#### REQ-048 — Accepted typed command
-
-When the Claude server accepts a typed command, the voice client shall add the reaction 👍 to the message.
-
-#### REQ-049 — Refused typed command
-
-If the Claude server does not accept a typed command, then the voice client shall add no reaction and speak the reason.
+- **Trigger:** An allowed user writes a message in the text channel.
+- **Basic Flow:**
+  1. The voice client shall send the message to the Claude server as a command, with the mode TYPED_MODE. Audio processing does not apply. A change of TYPED_MODE applies to the next command.
+  2. When the Claude server accepts the command, the voice client shall add the reaction 👍 to the message.
+- **Alternative Flow:** The message comes in a state other than Listening → the voice client logs the message and discards it.
+- **Exception Flow:** The Claude server does not accept the command → the voice client adds no reaction and speaks the reason.
 
 #### REQ-050 — Reply as text
 
-When a reply comes, the voice client shall write the reply into the text channel, also when it is not in the voice channel.
-
-#### REQ-051 — Long reply
-
-If a reply is longer than DISCORD_MESSAGE_MAX, then the voice client shall write it in more than one message.
+- **Trigger:** A reply comes.
+- **Basic Flow:** The voice client shall write the reply into the text channel, also when it is not in the voice channel.
+- **Alternative Flow:** The reply is longer than DISCORD_MESSAGE_MAX → the voice client writes it in more than one message.
 
 #### REQ-052 — Only replies in the text channel
 
-The voice client shall write only replies into the text channel.
+- **Basic Flow:** The voice client shall write only replies into the text channel.
 
 #### REQ-053 — Always on
 
-The voice client shall always accept typed commands.
+- **Basic Flow:** The voice client shall always accept typed commands.
 
 #### REQ-139 — Text chat of the voice channel
 
-The voice client shall not read and not write the text chat of the voice channel.
+- **Basic Flow:** The voice client shall not read and not write the text chat of the voice channel.
 
 ### 2.2 Command channel
 
 #### REQ-054 — Users of the command channel
 
-The voice client shall accept commands in the command channel only from the users in ALLOWED_USERS.
+- **Basic Flow:** The voice client shall accept commands in the command channel only from the users in ALLOWED_USERS.
 
-#### REQ-055 — Numbered commands
+#### REQ-055 — Output of the command channel
 
-The voice client shall end each output in the command channel with the numbered list of the available commands.
-
-#### REQ-056 — No status header
-
-The voice client shall not show a status at the top of an output. The Status command gives the status.
+- **Basic Flow:** The voice client shall end each output in the command channel with the numbered list of the available commands. It shall not show a status at the top of an output. The Status command gives the status.
 
 #### REQ-057 — Status
 
-When the user selects Status, the voice client shall show the status of the voice client and of the Claude server. See UI-02.
+- **Trigger:** The user selects Status.
+- **Basic Flow:** The voice client shall show the status of the voice client and of the Claude server. See UI-02.
 
 #### REQ-058 — Start Claude
 
-When the user selects Start Claude, the Claude server shall open the Claude session and resume the saved session.
+- **Trigger:** The user selects Start Claude.
+- **Basic Flow:** The Claude server shall open the Claude session and resume the saved session.
 
 #### REQ-059 — Stop Claude
 
-When the user selects Stop Claude, the Claude server shall interrupt the running command, then close the Claude session.
+- **Trigger:** The user selects Stop Claude.
+- **Basic Flow:** The Claude server shall interrupt the running command, then close the Claude session.
 
 #### REQ-060 — Restart Claude
 
-When the user selects Restart Claude, the Claude server shall stop the Claude session, then start it.
+- **Trigger:** The user selects Restart Claude.
+- **Basic Flow:** The Claude server shall stop the Claude session, then start it.
 
 #### REQ-061 — Restart bot
 
-When the user selects Restart bot, the voice client shall send its answer, then end with RESTART_EXIT_CODE.
+- **Trigger:** The user selects Restart bot.
+- **Basic Flow:** The voice client shall send its answer, then end with RESTART_EXIT_CODE.
 
 #### REQ-062 — Restart server
 
-When the user selects Restart server, the Claude server shall end with RESTART_EXIT_CODE.
+- **Trigger:** The user selects Restart server.
+- **Basic Flow:** The Claude server shall end with RESTART_EXIT_CODE.
 
 #### REQ-063 — The bot always runs
 
-The voice client shall run while the Claude session is stopped. Start, Stop and Restart Claude act only on the Claude session.
+- **Basic Flow:** The voice client shall run while the Claude session is stopped. Start, Stop and Restart Claude act only on the Claude session.
 
 #### REQ-064 — Log levels
 
-When the user sends a component number and a level in the log level menu, the voice client shall apply the level at once and save it in its configuration.
-
-#### REQ-140 — Levels of the server components
-
-When the user sets the level of all server components in the log level menu, the voice client shall set the level of each server component through the server configuration API.
+- **Trigger:** The user sends a component number and a level in the log level menu.
+- **Basic Flow:** The voice client shall apply the level at once and save it in its configuration.
+- **Alternative Flow:** The user sets the level of all server components → the voice client sets the level of each server component through the server configuration API.
 
 #### REQ-065 — Edit the configuration
 
-When the user sends a parameter number and a value in the configuration menu, the voice client shall check the type of the value and save it in its configuration file. The change applies after Restart bot.
+- **Trigger:** The user sends a parameter number and a value in the configuration menu.
+- **Basic Flow:** The voice client shall check the type of the value and save it in its configuration file. The change applies after Restart bot.
 
 #### REQ-066 — Server configuration
 
-When the user sends a parameter number and a value in the server configuration menu, the voice client shall send the value to the Claude server.
-
-#### REQ-067 — No write of the server configuration
-
-The voice client shall not write the configuration file of the Claude server.
+- **Trigger:** The user sends a parameter number and a value in the server configuration menu.
+- **Basic Flow:** The voice client shall send the value to the Claude server. It shall not write the configuration file of the Claude server.
 
 #### REQ-068 — Remote control
 
-The system shall accept remote control only through the command channel and the API of the Claude server.
+- **Basic Flow:** The system shall accept remote control only through the command channel and the API of the Claude server.
 
 ## 3. Lifecycle
 
 #### REQ-069 — Start at boot
 
-When the machine starts, the system shall start the Claude server and the voice client, also when no user logs in.
+- **Trigger:** The machine starts.
+- **Basic Flow:** The system shall start the Claude server and the voice client, also when no user logs in.
 
 #### REQ-070 — Scheduled tasks by hand
 
-The system shall register and remove its start tasks only by scripts that the owner runs by hand. The install script shall show the tasks before it registers them.
+- **Basic Flow:** The system shall register and remove its start tasks only by scripts that the owner runs by hand. The install script shall show the tasks before it registers them.
 
 #### REQ-071 — Latest code at start
 
-When a launcher starts its container, the launcher shall first get the latest `main` of the clone.
-
-#### REQ-072 — Failed update
-
-If the launcher cannot get the latest `main`, then the launcher shall log the error and start the current code.
+- **Trigger:** A launcher starts its container.
+- **Basic Flow:** The launcher shall first get the latest `main` of the clone.
+- **Exception Flow:** The launcher cannot get the latest `main` → the launcher logs the error and starts the current code.
 
 #### REQ-073 — Exit codes
 
-When a container stops, the launcher shall stop at exit code 0, start again at once at RESTART_EXIT_CODE, and start again after CRASH_RESTART_DELAY at other codes.
+- **Trigger:** A container stops.
+- **Basic Flow:** The launcher shall act on the exit code of the container.
+- **Alternative Flow:**
+  - Exit code 0 → the launcher stops.
+  - RESTART_EXIT_CODE → the launcher starts the container again at once.
+- **Exception Flow:** Another exit code → the launcher starts the container again after CRASH_RESTART_DELAY.
 
 #### REQ-074 — Manual restart
 
-The system shall apply new code, a changed configuration file and changed secrets only at a restart. A push to `main` does not restart a container.
+- **Basic Flow:** The system shall apply new code, a changed configuration file and changed secrets only at a restart. A push to `main` does not restart a container.
 
 #### REQ-075 — Launcher output
 
-The launcher shall show its steps and the commit of the code on the console and in the launcher log.
+- **Basic Flow:** The launcher shall show its steps and the commit of the code on the console and in the launcher log.
 
 #### REQ-076 — Dependency versions
 
-The system shall not change a dependency version automatically. The owner changes a pin by hand.
+- **Basic Flow:** The system shall not change a dependency version automatically. The owner changes a pin by hand.
 
 ## 4. Administration and maintenance
 
 ### 4.1 Model downloader
 
-#### REQ-077 — Check the models at start
+#### REQ-077 — Model files
 
-When the voice client starts, the voice client shall check each model file that its configuration uses. Where LANGUAGE_MODE is `single`, this includes the models of all languages.
-
-#### REQ-078 — Complete file
-
-If a model file has the size that the server gives, and the correct SHA-256 when the configuration gives one, then the voice client shall not download it again.
-
-#### REQ-079 — Download
-
-If a model file is missing or incomplete, then the voice client shall download it to a temporary file and rename it when it is complete.
-
-#### REQ-080 — Continue and retry
-
-If a download stops, then the voice client shall continue the partial file and try a maximum of DOWNLOAD_ATTEMPTS times.
-
-#### REQ-081 — Download progress
-
-While the voice client downloads a model file, the voice client shall log the progress.
+- **Trigger:** The voice client starts.
+- **Basic Flow:**
+  1. The voice client shall check each model file that its configuration uses. If LANGUAGE_MODE is `single`, this includes the models of all languages.
+  2. The voice client shall download each missing or incomplete file to a temporary file, and log the progress.
+  3. The voice client shall rename the temporary file when it is complete.
+- **Alternative Flow:** The file has the size that the server gives, and the correct SHA-256 when the configuration gives one → the voice client does not download it again.
+- **Exception Flow:** A download stops → the voice client continues the partial file and tries a maximum of DOWNLOAD_ATTEMPTS times.
 
 ### 4.2 Logs
 
 #### REQ-082 — Log line
 
-The system shall write each log line with the time, the level, the component and the message.
+- **Basic Flow:** The system shall write each log line with the time, the level, the component and the message.
 
 #### REQ-083 — Level of each component
 
-The system shall have one log level for each component. The default is LOG_LEVEL for the voice client and SERVER_LOG_LEVEL for the Claude server.
-
-#### REQ-141 — All levels in the log files
-
-The system shall write all lines, at all levels, to the log files. The level of a component selects only the lines that go out of the container.
+- **Basic Flow:** The system shall have one log level for each component. The default is LOG_LEVEL for the voice client and SERVER_LOG_LEVEL for the Claude server. The system shall write all lines, at all levels, to the log files. The level of a component selects only the lines that go out of the container.
 
 #### REQ-084 — Content of INFO
 
-The system shall log at INFO the results that the user sees and the lifecycle changes: commands, replies, notices, status texts, starts, stops, connections, joins and leaves.
+- **Basic Flow:** The system shall log at INFO the results that the user sees and the lifecycle changes: commands, replies, notices, status texts, starts, stops, connections, joins and leaves.
 
 #### REQ-085 — Content of DEBUG
 
-The system shall log at DEBUG the frequent lines that only show activity: utterances, discarded noise, transcriptions, guard discards, spoken messages, status cues, present model files, health lines.
+- **Basic Flow:** The system shall log at DEBUG the frequent lines that only show activity: utterances, discarded noise, transcriptions, guard discards, spoken messages, status cues, present model files, health lines.
 
 #### REQ-086 — Unexpected error
 
-If an unexpected error occurs, then the container shall write the error with its traceback to its log file before it stops.
+- **Trigger:** An unexpected error occurs.
+- **Basic Flow:** The container shall write the error with its traceback to its log file before it stops.
 
 #### REQ-087 — Voice client log
 
-The voice client shall write all its lines to its log file, and the lines at or above the level of each component to the log channel.
-
-#### REQ-088 — Log channel messages
-
-The voice client shall group log lines into messages of up to DISCORD_MESSAGE_MAX and send a maximum of one message in LOG_SEND_INTERVAL.
-
-#### REQ-089 — Lines before the connection
-
-When the voice client connects to Discord, the voice client shall send the last LOG_BUFFER_LINES lines from before the connection to the log channel.
+- **Basic Flow:** The voice client shall write all its lines to its log file, and the lines at or above the level of each component to the log channel. It shall group the lines into messages of up to DISCORD_MESSAGE_MAX and send a maximum of one message in LOG_SEND_INTERVAL.
+- **Alternative Flow:**
+  - The voice client connects to Discord → the voice client sends the last LOG_BUFFER_LINES lines from before the connection to the log channel.
+  - A log event comes from the Claude server → the voice client writes it only into the log channel, as the component `server`. The levels of the voice client do not filter these lines.
 
 #### REQ-090 — Server log
 
-The Claude server shall write all its lines to its log file.
+- **Basic Flow:** The Claude server shall write all its lines to its log file.
 
 #### REQ-091 — Server log lines to the clients
 
-The Claude server shall send each line at or above the level of its component to the clients as a log event.
-
-#### REQ-142 — Rate of log events
-
-The Claude server shall send a maximum of LOG_EVENT_RATE log events in each second. The next event that goes out shall give the number of dropped lines.
-
-#### REQ-143 — Server lines in the log channel
-
-When a log event comes, the voice client shall write it only into the log channel, as the component `server`. The levels of the voice client shall not filter these lines.
+- **Basic Flow:** The Claude server shall send each line at or above the level of its component to the clients as a log event. It shall send a maximum of LOG_EVENT_RATE log events in each second.
+- **Alternative Flow:** The rate limit drops lines → the next event that goes out gives the number of dropped lines.
 
 #### REQ-092 — Log file size
 
-The system shall start a new log file at LOG_FILE_SIZE and keep LOG_FILE_COUNT old files.
+- **Basic Flow:** The system shall start a new log file at LOG_FILE_SIZE and keep LOG_FILE_COUNT old files.
 
 #### REQ-093 — Health line
 
-The system shall write a health line at DEBUG every HEARTBEAT. The voice client line shows the voice connection, the server connection, the state and the free memory.
+- **Basic Flow:** The system shall write a health line at DEBUG every HEARTBEAT. The voice client line shows the voice connection, the server connection, the state and the free memory.
 
 #### REQ-094 — Approvals and slash commands
 
-The Claude server shall log at INFO each approved action and each slash command.
+- **Basic Flow:** The Claude server shall log at INFO each approved action and each slash command.
 
 ### 4.3 Command-line mode
 
-#### REQ-095 — Command-line entry point
+#### REQ-095 — Command-line mode
 
-The voice client shall have a command-line mode that loads no Discord library, no audio library and no model.
+- **Basic Flow:** The voice client shall have a command-line mode that loads no Discord library, no audio library and no model. In this mode, it shall give no maintenance channels, no configuration changes and no log output.
 
 #### REQ-096 — Commands from standard input
 
-In the command-line mode, the voice client shall read one command from each line of standard input and send it with the mode `text`.
-
-#### REQ-097 — One command at a time
-
-In the command-line mode, the voice client shall wait for the end of each command before it sends the next command.
-
-#### REQ-098 — Print the events
-
-In the command-line mode, the voice client shall print each server event as the event type and its JSON body.
-
-#### REQ-099 — No maintenance in the command-line mode
-
-In the command-line mode, the voice client shall give no maintenance channels, no configuration changes and no log output.
+- **Pre-condition:** The voice client is in the command-line mode.
+- **Basic Flow:**
+  1. The voice client shall read one command from each line of standard input and send it with the mode `text`.
+  2. The voice client shall print each server event as the event type and its JSON body.
+  3. The voice client shall wait for the end of the command before it sends the next command.
 
 #### REQ-100 — Live server
 
-In the command-line mode, the voice client shall connect to a live server with the configuration, the credentials and the certificate of the voice client.
+- **Pre-condition:** The voice client is in the command-line mode.
+- **Basic Flow:** The voice client shall connect to a live server with the configuration, the credentials and the certificate of the voice client.
 
 ### 4.4 Configuration
 
 #### REQ-101 — One configuration file
 
-The system shall have one configuration file for each container. The owner can edit it by hand.
+- **Basic Flow:** The system shall have one configuration file for each container. The owner can edit it by hand.
 
 #### REQ-102 — Read at start
 
-The voice client shall read its configuration file only at start.
+- **Basic Flow:** The voice client shall read its configuration file only at start.
 
 #### REQ-103 — Comments stay
 
-When a menu changes the configuration file, the system shall keep the comments of the file.
+- **Trigger:** A menu changes the configuration file.
+- **Basic Flow:** The system shall keep the comments of the file.
 
-#### REQ-104 — No secrets in the configuration
+#### REQ-104 — Secrets
 
-The system shall keep no secrets in the configuration files. The files give the names of vault entries.
-
-#### REQ-105 — Secrets from the vault
-
-The system shall get each secret only from the vault of the repository, with no fallback.
+- **Basic Flow:** The system shall keep no secrets in the configuration files. The files give the names of vault entries. The system shall get each secret only from the vault of the repository, with no fallback.
 
 #### REQ-106 — Read the server configuration
 
-When a client asks for the server configuration, the Claude server shall give all values, or one value.
+- **Trigger:** A client asks for the server configuration.
+- **Basic Flow:** The Claude server shall give all values, or one value.
 
 #### REQ-107 — Set a server configuration value
 
-When a client sets a server configuration value, the Claude server shall apply the value at once and save it to its configuration file.
-
-#### REQ-108 — Value that needs a restart
-
-If a value applies only at restart, then the Claude server shall save it and answer "applies at restart". These are `listen`, `credentials`, `claude.repo_path`, `claude.git_credentials` and `claude.permission_mode`.
+- **Trigger:** A client sets a server configuration value.
+- **Basic Flow:** The Claude server shall apply the value at once and save it to its configuration file.
+- **Alternative Flow:** The value applies only at restart → the Claude server saves it and answers "applies at restart". These are `listen`, `credentials`, `claude.repo_path`, `claude.git_credentials` and `claude.permission_mode`.
 
 ## 5. AI agent
 
@@ -494,129 +400,109 @@ If a value applies only at restart, then the Claude server shall save it and ans
 
 #### REQ-109 — One persistent session
 
-The Claude server shall keep one Claude Code session open and send all commands to it.
-
-#### REQ-110 — One command at a time
-
-The Claude server shall run one command at a time and accept a new command only in the state `idle`.
+- **Basic Flow:** The Claude server shall keep one Claude Code session open and send all commands to it. It shall run one command at a time and accept a new command only in the state `idle`.
 
 #### REQ-111 — Resume after a start
 
-When the Claude server starts, the Claude server shall resume the saved Claude session.
-
-#### REQ-112 — Failed resume
-
-If the resume fails, then the Claude server shall start a new session, send a notice and log a WARNING. If a command was open, it shall send the command to the new session.
+- **Trigger:** The Claude server starts.
+- **Basic Flow:** The Claude server shall resume the saved Claude session.
+- **Exception Flow:** The resume fails → the Claude server starts a new session, sends a notice and logs a WARNING. If a command was open, the Claude server sends the command to the new session.
 
 #### REQ-113 — Working repository
 
-The Claude server shall run Claude on CLAUDE_REPO. CLAUDE_REPO must not be in the clone of the system.
+- **Basic Flow:** The Claude server shall run Claude on CLAUDE_REPO. CLAUDE_REPO must not be in the clone of the system.
 
 #### REQ-114 — Model and effort
 
-The Claude server shall start the session with the model CLAUDE_MODEL and the effort CLAUDE_EFFORT.
+- **Basic Flow:** The Claude server shall start the session with the model CLAUDE_MODEL and the effort CLAUDE_EFFORT.
 
 #### REQ-115 — Mode of a command
 
-The Claude server shall accept a command with the mode `voice` or `text`. A command without a mode is a `text` command.
-
-#### REQ-116 — Voice mode for Claude
-
-When a voice command comes, the Claude server shall put VOICE_MODE_PREFIX before the text of the command.
+- **Basic Flow:** The Claude server shall accept a command with the mode `voice` or `text`. A command without a mode is a `text` command.
+- **Alternative Flow:** A voice command comes → the Claude server puts VOICE_MODE_PREFIX before the text of the command.
 
 #### REQ-117 — Clarifying questions
 
-The Claude server shall make Claude ask clarifying questions in the reply text. The user answers with the next command.
+- **Basic Flow:** The Claude server shall make Claude ask clarifying questions in the reply text. The user answers with the next command.
 
 #### REQ-118 — No time limit
 
-The Claude server shall give a command no time limit while Claude sends events.
+- **Basic Flow:** The Claude server shall give a command no time limit while Claude sends events.
 
 #### REQ-119 — Status
 
-While Claude works, the Claude server shall send a status each time the status text changes. The text names the tool action, or gives the first STATUS_WORDS words of the current text block.
+- **Pre-condition:** Claude works.
+- **Trigger:** The status text changes.
+- **Basic Flow:** The Claude server shall send a status. The text names the tool action, or gives the first STATUS_WORDS words of the current text block.
 
 #### REQ-120 — Lifecycle notices
 
-When the Claude session starts, resumes, is new, stops, crashes or is interrupted, the Claude server shall send a notice of kind `lifecycle`.
+- **Trigger:** The Claude session starts, resumes, is new, stops, crashes or is interrupted.
+- **Basic Flow:** The Claude server shall send a notice of kind `lifecycle`.
 
 #### REQ-121 — Git push
 
-When Claude uses git in CLAUDE_REPO, the system shall give git the GitHub token from the vault entry CLAUDE_GIT_CREDENTIALS. The log shall show only the entry name.
+- **Trigger:** Claude uses git in CLAUDE_REPO.
+- **Basic Flow:** The system shall give git the GitHub token from the vault entry CLAUDE_GIT_CREDENTIALS. The log shall show only the entry name.
 
 #### REQ-122 — Claude login
 
-The Claude server shall log in to Claude with the long-lived token from the vault.
+- **Basic Flow:** The Claude server shall log in to Claude with the long-lived token from the vault.
 
 #### REQ-123 — No token check
 
-The system shall not check the validity of tokens. A failure shows when a token is used.
+- **Basic Flow:** The system shall not check the validity of tokens. A failure shows when a token is used.
 
 ### 5.2 Permissions
 
 #### REQ-124 — Permission mode
 
-The Claude server shall run Claude in the permission mode PERMISSION_MODE.
+- **Basic Flow:** The Claude server shall run Claude in the permission mode PERMISSION_MODE.
 
 #### REQ-125 — Approve each prompt
 
-When Claude asks for a permission, the Claude server shall allow the action and log it. A client never sees a permission prompt.
+- **Trigger:** Claude asks for a permission.
+- **Basic Flow:** The Claude server shall allow the action and log it. A client never sees a permission prompt.
 
 ### 5.3 Command results
 
-#### REQ-126 — Reply
+#### REQ-126 — Command results
 
-When a command ends with success, the Claude server shall send a reply with the command ID, the message and the language.
-
-#### REQ-127 — Failed command
-
-If a command ends with an error result, then the Claude server shall send a notice of kind `command_failed` with the error text. It shall not wait and not retry. Examples: usage limit, spend limit, login expired, low credit, context too long.
-
-#### REQ-128 — Expired login
-
-If Claude reports an authentication failure, then the Claude server shall send a `command_failed` notice with the text "Claude login expired".
-
-#### REQ-129 — Interrupted command
-
-When a command is interrupted, the Claude server shall send a notice of kind `lifecycle`.
-
-#### REQ-130 — Command open at a crash
-
-If Claude Code ends while a command is open, then the Claude server shall send a `command_failed` notice for the command.
-
-#### REQ-131 — Result without a command
-
-If a result comes and no command is open, then the Claude server shall log the result and not send it to the clients.
+- **Trigger:** A command ends, or a result comes from Claude Code.
+- **Basic Flow:** When a command ends with success, the Claude server shall send a reply with the command ID, the message and the language.
+- **Alternative Flow:**
+  - The command is interrupted → the Claude server sends a notice of kind `lifecycle`.
+  - A result comes and no command is open → the Claude server logs the result and does not send it to the clients.
+- **Exception Flow:**
+  - The command ends with an error result → the Claude server sends a notice of kind `command_failed` with the error text. It does not wait and does not retry. Examples: usage limit, spend limit, login expired, low credit, context too long.
+  - Claude reports an authentication failure → the Claude server sends a `command_failed` notice with the text "Claude login expired".
+  - Claude Code ends while a command is open → the Claude server sends a `command_failed` notice for the command.
 
 ### 5.4 Slash commands
 
-#### REQ-132 — Slash command syntax
+#### REQ-132 — Slash commands
 
-The Claude server shall treat a text that starts with `/name args` or `/claude name args` as a slash command. The prefix `/claude` is removed.
-
-#### REQ-133 — No voice-mode prefix
-
-The Claude server shall send a slash command to Claude Code without VOICE_MODE_PREFIX, in each mode.
-
-#### REQ-134 — Unknown slash command
-
-If the session does not know the name of a slash command, then the Claude server shall not send it and reply "Unknown command /name". Without a list of names, it shall send each slash command.
-
-#### REQ-135 — Reply of a slash command
-
-When a slash command ends, the Claude server shall reply with the output of the command in English, or "Done." if there is no output.
+- **Trigger:** A command text starts with `/name args` or `/claude name args`.
+- **Basic Flow:**
+  1. The Claude server shall treat the text as a slash command and remove the prefix `/claude`.
+  2. The Claude server shall send the slash command to Claude Code without VOICE_MODE_PREFIX, in each mode.
+  3. When the slash command ends, the Claude server shall reply with the output of the command in English, or "Done." if there is no output.
+- **Alternative Flow:** The Claude server has no list of the slash command names of the session → it sends each slash command.
+- **Exception Flow:** The session does not know the name of the slash command → the Claude server does not send it and replies "Unknown command /name".
 
 #### REQ-136 — Keep the model and the effort
 
-When Claude Code confirms a change by `/model` or `/effort`, the Claude server shall save the value as CLAUDE_MODEL or CLAUDE_EFFORT.
+- **Trigger:** Claude Code confirms a change by `/model` or `/effort`.
+- **Basic Flow:** The Claude server shall save the value as CLAUDE_MODEL or CLAUDE_EFFORT.
 
 #### REQ-137 — New session after /clear
 
-When `/clear` starts a new session, the Claude server shall save the new session ID.
+- **Trigger:** `/clear` starts a new session.
+- **Basic Flow:** The Claude server shall save the new session ID.
 
 #### REQ-138 — Slash commands are typed
 
-The voice client shall not interpret the text of a command and shall register no Discord commands. Slash commands are typed only.
+- **Basic Flow:** The voice client shall not interpret the text of a command and shall register no Discord commands. Slash commands are typed only.
 
 ---
 
@@ -635,18 +521,18 @@ Principles:
 ### UI-01 — Conversation
 
 - **Purpose:** Give commands to Claude and get the replies, by voice or by text.
-- **Shows:** The replies as text (REQ-050, REQ-051).
+- **Shows:** The replies as text (REQ-050).
 - **Actions:**
-  - Speak a command → sounds 2 and 3, status cues, spoken reply (REQ-025 to REQ-041).
-  - Type a command → reaction, spoken and written reply (REQ-045 to REQ-049).
-  - Speak while Claude works → the latest status (REQ-038).
-- **Feedback:** Sounds 1 to 3 (REQ-029 to REQ-031), the reaction 👍 (REQ-048), spoken messages (REQ-042 to REQ-044).
+  - Speak a command → sounds 2 and 3, status cues, spoken reply (REQ-025 to REQ-037).
+  - Type a command → reaction, spoken and written reply (REQ-045).
+  - Speak while Claude works → the latest status (REQ-037).
+- **Feedback:** Sounds 1 to 3 (REQ-029 to REQ-031), the reaction 👍 (REQ-045), spoken messages (REQ-042 to REQ-044).
 - **Realization:** The Discord voice channel for speech, and a Discord text channel for typed commands and replies. The text chat of the voice channel is not used (REQ-139). In an app: a conversation screen with a microphone button and a reply list.
 
 ### UI-02 — Commands
 
 - **Purpose:** Control and maintain the system.
-- **Shows:** The output of the last command, then the numbered list of commands (REQ-055). No status header (REQ-056).
+- **Shows:** The output of the last command, then the numbered list of commands (REQ-055). No status header (REQ-055).
 - **Actions:**
 
   | No. | Command | Requirements |
@@ -657,9 +543,9 @@ Principles:
   | 4 | Restart Claude | REQ-060 |
   | 5 | Restart bot | REQ-061 |
   | 6 | Restart server | REQ-062 |
-  | 7 | Log levels: send `[number] [level]`; one entry for all voice client components, one for all server components | REQ-064, REQ-140 |
+  | 7 | Log levels: send `[number] [level]`; one entry for all voice client components, one for all server components | REQ-064 |
   | 8 | Edit configuration: send `[number] [value]`; a list is comma-separated; `0` goes back | REQ-065 |
-  | 9 | Server configuration: send `[number] [value]` | REQ-066, REQ-107, REQ-108 |
+  | 9 | Server configuration: send `[number] [value]` | REQ-066, REQ-107 |
 
 - **Feedback:** The answer of the command in text. "applies at restart" for a value that needs a restart.
 - **Realization:** The Discord command channel. In an app: a maintenance screen with a list of actions and a form for each value.
@@ -667,7 +553,7 @@ Principles:
 ### UI-03 — Log
 
 - **Purpose:** Follow what the system does, for troubleshooting.
-- **Shows:** The log lines of the voice client and of the Claude server, at the levels of their components (REQ-087, REQ-091, REQ-143).
+- **Shows:** The log lines of the voice client and of the Claude server, at the levels of their components (REQ-087, REQ-091).
 - **Actions:** None. The levels change in UI-02.
 - **Feedback:** —
 - **Realization:** The Discord log channel. In an app: a log screen with a level filter.
@@ -675,7 +561,7 @@ Principles:
 ### UI-04 — Command line
 
 - **Purpose:** Test the connection to the Claude server without Discord and without audio.
-- **Shows:** Each server event as its type and JSON body (REQ-098).
+- **Shows:** Each server event as its type and JSON body (REQ-096).
 - **Actions:** Type one command on each line (REQ-096).
 - **Feedback:** The events of the server.
 - **Realization:** `run.bat cli` or `run.sh cli` of the voice client.

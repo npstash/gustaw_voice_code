@@ -27,7 +27,7 @@ HELPER = Path(__file__).resolve().parent / "git_credential.py"
 
 
 class LogForwardHandler(logging.Handler):
-    """Send the server log lines to the clients as log events (SRS.md, REQ-091 and REQ-142).
+    """Send the server log lines to the clients as log events (SRS.md, REQ-091).
 
     The handler is added with by_level=True: the levels of the server components select the lines.
     At most ``limit`` lines go out in each second. The next line that goes out reports the dropped lines.

@@ -175,7 +175,7 @@ class VoiceBot:
         return {lang: self.plan.first_path(self.plan.voice_name(lang), ".onnx") for lang in languages}
 
     async def _load_language(self, language: str) -> None:
-        """Load the models of a language (SRS.md, REQ-008 and REQ-009). Do not listen during the reload."""
+        """Load the models of a language (SRS.md, REQ-008). Do not listen during the reload."""
         if self.plan.mode == "multilingual":
             wanted = ["en", "pl"]
         else:
@@ -289,7 +289,7 @@ class VoiceBot:
             await self.feedback.sound(sounds.sent_sound())
 
     async def _react(self, msg) -> None:
-        """Feedback for a typed command that the server accepted (SRS.md, REQ-048)."""
+        """Feedback for a typed command that the server accepted (SRS.md, REQ-045)."""
         if msg is None:
             return
         try:
@@ -353,7 +353,7 @@ class VoiceBot:
                 self._current = None
 
     def _server_log(self, body: dict) -> None:
-        """A server log line (SRS.md, REQ-143): to the log channel only, not to the bot log file.
+        """A server log line (SRS.md, REQ-087): to the log channel only, not to the bot log file.
 
         An ERROR line is also a status for the status cues (section 13.4). Other levels are never spoken.
         """
@@ -391,7 +391,7 @@ class VoiceBot:
             self._update_state()
 
     async def _post_reply(self, body: dict) -> None:
-        """Write the reply into the text channel (SRS.md, REQ-050 and REQ-051).
+        """Write the reply into the text channel (SRS.md, REQ-050).
 
         Do this also when the bot is not in the voice channel.
         """

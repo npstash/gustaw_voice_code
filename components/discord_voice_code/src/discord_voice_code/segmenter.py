@@ -1,4 +1,4 @@
-"""Find the end of an utterance (SRS.md, REQ-015 to REQ-019).
+"""Find the end of an utterance (SRS.md, REQ-015).
 
 The end is the first of: a packet gap (no audio packet for packet_gap_ms) or a
 speech pause (non-speech frames for silence_timeout_ms). At max_utterance_ms

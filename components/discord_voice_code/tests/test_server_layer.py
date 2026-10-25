@@ -266,7 +266,7 @@ def test_configuration_checks(tmp_path):
 
 
 def test_log_event_is_not_in_the_bot_log(tmp_path):
-    """The server keeps its own log file (SRS.md, REQ-143)."""
+    """The server keeps its own log file (SRS.md, REQ-087)."""
     import logging
 
     from discord_voice_code.server_client import ServerClient
