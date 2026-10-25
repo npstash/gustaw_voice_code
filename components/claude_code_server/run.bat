@@ -2,7 +2,7 @@
 rem Launcher of the Claude server (SRS.md, section 3; DESIGN.md, section 7.6).
 rem   run.bat                      run the server in a loop
 rem   run.bat test [pytest args]   install the dev requirements and run the tests
-rem The loop: get the latest main, update the venv, start the server, then read the exit code:
+rem The loop: get the latest commit of the current branch, update the venv, start the server, then read the exit code:
 rem 0 stops the launcher, 3 restarts at once, another code restarts after 10 seconds.
 setlocal EnableExtensions
 rem The loop runs from a copy of this file, so that git pull can change run.bat safely.

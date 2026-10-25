@@ -1,4 +1,4 @@
-"""The model downloader (SRS.md, section 4.1)."""
+"""The model downloader (SRS.md, REQ-077)."""
 from __future__ import annotations
 
 import asyncio
@@ -59,23 +59,52 @@ async def _remote_size(http: aiohttp.ClientSession, url: str) -> int | None:
         return int(length) if length and length.isdigit() else None
 
 
+def _marker(target: Path) -> Path:
+    """The marker of a complete download: it holds the size of the file in bytes."""
+    return target.with_name(target.name + ".done")
+
+
+def _mark(target: Path) -> None:
+    _marker(target).write_text(str(target.stat().st_size), encoding="ascii")
+
+
+def _marked(target: Path) -> bool:
+    """True if a complete download made the file and the file did not change size since."""
+    try:
+        return target.is_file() and int(_marker(target).read_text(encoding="ascii")) == target.stat().st_size
+    except (OSError, ValueError):
+        return False
+
+
+def _hash_ok(model_file: ModelFile, path: Path) -> bool:
+    return model_file.sha256 is None or _sha256(path) == model_file.sha256.lower()
+
+
 async def fetch(http: aiohttp.ClientSession, model_file: ModelFile, folder: Path) -> Path:
-    """Make sure that one file is complete. Download it if necessary."""
+    """Make sure that one file is complete. Download it if necessary.
+
+    A download goes to "<name>.download". The rename to "<name>" and the marker
+    "<name>.done" follow only a complete download. If the server cannot give the size,
+    the local file is used only with a correct marker (SRS.md, REQ-077).
+    """
     target = path_of(folder, model_file)
     target.parent.mkdir(parents=True, exist_ok=True)
     try:
         size = await _remote_size(http, model_file.url)
     except (aiohttp.ClientError, asyncio.TimeoutError, DownloadError) as exc:
-        if target.is_file():
-            log.warning("%s: the size could not be checked (%s); the local file is used", target.name, exc)
+        if _marked(target) and _hash_ok(model_file, target):
+            log.warning("%s: the size could not be checked (%s); the completed download is used", target.name, exc)
             return target
-        raise DownloadError(f"{target.name}: {exc}") from None
+        raise DownloadError(f"{target.name}: no completed download, and the size check failed: {exc}") from None
     if target.is_file() and (size is None or target.stat().st_size == size):
-        if model_file.sha256 is None or _sha256(target) == model_file.sha256.lower():
+        if _hash_ok(model_file, target):
+            if not _marked(target):
+                _mark(target)
             log.debug("%s is present", target.name)
             return target
         log.warning("%s has a wrong SHA-256; download again", target.name)
-    part = target.with_name(target.name + ".part")
+    _marker(target).unlink(missing_ok=True)
+    part = target.with_name(target.name + ".download")
     start = part.stat().st_size if part.is_file() else 0
     if size is not None and start > size:
         part.unlink()
@@ -102,10 +131,11 @@ async def fetch(http: aiohttp.ClientSession, model_file: ModelFile, folder: Path
                         next_report = (percent // 10 + 1) * 10
     if size is not None and part.stat().st_size != size:
         raise DownloadError(f"{target.name}: incomplete download ({part.stat().st_size} of {size} bytes)")
-    if model_file.sha256 is not None and _sha256(part) != model_file.sha256.lower():
+    if not _hash_ok(model_file, part):
         part.unlink()
         raise DownloadError(f"{target.name}: wrong SHA-256")
     part.replace(target)
+    _mark(target)
     log.info("%s is complete", target.name)
     return target
 

@@ -229,3 +229,19 @@
 - 20261019-194932-00 authored Nestor b54a0c401654 Each machine that runs a part opens the vault with its own clone key from enrol; no master.key
 - 20261019-194932-01 authored Nestor b54a0c401654 Open the vault only with a clone key; remove the --passphrase option
 - 20261019-194932-02 generated Opus-5.5 b54a0c401654 Pin keyring, so that a clone key with a key passphrase in the OS keyring opens
+- 20261025-132239-00 authored Nestor f01958c59997 A change of claude.model or claude.effort applies to the open Claude session at once
+- 20261025-132239-01 authored Nestor f01958c59997 A configuration key that cannot apply safely at run time applies only after a restart; the menus show for each key if a change applies now or after a restart
+- 20261025-132239-02 generated Opus-5.5 f01958c59997 Each process keeps the start values of the restart keys; the voice client lists the keys that apply at once, and all other keys apply after a restart
+- 20261025-132239-03 generated Opus-5.5 f01958c59997 The server applies claude.effort with an internal /effort command when the session is idle; clients see no reply and no state change
+- 20261025-132239-04 generated Opus-5.5 f01958c59997 The voice client refuses a menu value that stops its next start
+- 20261025-132239-05 authored Nestor f01958c59997 The log channel merges similar lines into one line with a count; if too many lines wait, it drops the lowest level and reports the dropped lines for each component and level
+- 20261025-132239-06 generated Opus-5.5 f01958c59997 Similar log lines have the same level and component, and the same text when the numbers are ignored; the oldest line of the lowest level is dropped first
+- 20261025-132239-07 authored Nestor f01958c59997 A command that cannot go to Claude gets a spoken notice with the reason every 5 seconds; the client retries for up to 30 seconds, then reports that the delivery failed
+- 20261025-132239-08 generated Opus-5.5 f01958c59997 An error answer other than busy stops the delivery at once with the reason refused
+- 20261025-132239-09 authored Nestor f01958c59997 A download goes to a .download file; a marker records each completed download; without the server, only a file with a correct marker is used, else the voice client does not start
+- 20261025-132239-10 authored Nestor f01958c59997 The launcher gets the latest commit of the current branch, not main
+- 20261025-132239-11 authored Nestor f01958c59997 CLAUDE_REPO must not be in the clone of the system and must not be a submodule
+- 20261025-143044-00 authored Nestor f01958c59997 A typed command that meets a busy server gets the reaction ⏳ and waits in a queue with no time limit; it goes out when the server is no longer busy, and ⏳ is removed
+- 20261025-143044-01 authored Nestor f01958c59997 A typed command that meets another failure than busy follows the delivery with spoken notices and the 30 second limit
+- 20261025-143044-02 authored Nestor f01958c59997 The one-time "unreachable" message does not play while a command is in delivery
+- 20261025-143044-03 generated Opus-5.5 f01958c59997 A typed command that leaves the busy queue for another reason gets a new delivery time limit; queued commands go out in the order that they came

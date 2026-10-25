@@ -319,3 +319,18 @@ def test_git_commit_and_memory():
 def test_public_context_checks_certificates():
     context = tls.public_context()
     assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+
+
+def test_start_values_keep_restart_keys(tmp_path):
+    path = tmp_path / "c.yaml"
+    path.write_text("a:\n  live: 1\n  fixed: 2\nm:\n  x: [1, 2]\n", encoding="utf-8")
+    conf = cfg.ConfigFile(path)
+    values = cfg.StartValues(conf, lambda key: not key.startswith("a.live"))
+    conf.set("a.live", 10)
+    conf.set("a.fixed", 20)
+    conf.set("m.x", [3])
+    assert values.get("a.live") == 10                   # applies at once
+    assert values.get("a.fixed") == 2                   # the start value until a restart
+    assert values.get("m") == {"x": [1, 2]} and values.section("m") == {"x": [1, 2]}
+    assert values.get("nothing", None) is None
+    assert cfg.ConfigFile(path).get("a.fixed") == 20     # the file has the new value

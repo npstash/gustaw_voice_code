@@ -50,6 +50,7 @@ NOTICE_CRASHED = "Claude Code stopped. The session resumes."
 NOTICE_GAVE_UP = "Claude Code stopped too often. Claude is stopped. Use Start Claude."
 NOTICE_LOGIN = "Claude login expired"
 REPLY_DONE = "Done."
+VAULT_HOME_ENV = "VOICE_CODE_VAULT_HOME"
 REPLY_UNKNOWN = "Unknown command /{name}"
 # A slash command whose confirmation starts with this text is kept in the configuration key.
 KEPT = {"model": ("Set model to", "claude.model"), "effort": ("Set effort level to", "claude.effort")}
@@ -66,6 +67,7 @@ class Command:
     mode: str
     prompt: str
     slash: Slash | None = None
+    internal: bool = False      # a setting of the server; no reply, no state change for the clients
 
 
 def _git_root(path: Path) -> Path | None:
@@ -75,14 +77,35 @@ def _git_root(path: Path) -> Path | None:
     return None
 
 
+OWN_CLONE = _git_root(Path(__file__).resolve())    # the clone of the server; tests change it
+
+
+def _is_submodule(root: Path) -> bool:
+    """A submodule has a .git file that points into the modules folder of its parent."""
+    marker = root / ".git"
+    if not marker.is_file():
+        return False
+    try:
+        text = marker.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return "/modules/" in text.replace("\\", "/")
+
+
 def check_repo_path(value: str) -> Path:
-    """The working repository must exist and must not be the clone of the server or the bot."""
+    """The working repository (SRS.md, REQ-113) must exist.
+
+    It must not be in the clone of the server, and it must not be a submodule.
+    """
     path = Path(value).expanduser().resolve()
     if not path.is_dir():
         raise ValueError(f"claude.repo_path is not a folder: {path}")
-    own = _git_root(Path(__file__).resolve())
-    if own is not None and _git_root(path) == own:
-        raise ValueError(f"claude.repo_path must not be the clone of the server: {path}")
+    own = OWN_CLONE
+    if own is not None and (path == own or own in path.parents):
+        raise ValueError(f"claude.repo_path must not be in the clone of the server: {path}")
+    root = _git_root(path)
+    if root is not None and _is_submodule(root):
+        raise ValueError(f"claude.repo_path must not be a submodule: {path}")
     return path
 
 
@@ -140,6 +163,7 @@ class ClaudeSession:
         self._idle = asyncio.Event()
         self._idle.set()
         self._lock = asyncio.Lock()
+        self._pending_effort: str | None = None
 
     # --- state ----------------------------------------------------------------
 
@@ -198,6 +222,7 @@ class ClaudeSession:
 
     async def _open(self, resume: str | None, announce: bool) -> None:
         self.language.reset(self.get("language.default"))
+        self._pending_effort = None     # the options give the effort of the configuration
         client = self._factory(self.options(resume))
         try:
             await client.connect()
@@ -254,7 +279,8 @@ class ClaudeSession:
                 with contextlib.suppress(asyncio.TimeoutError):
                     await asyncio.wait_for(self._idle.wait(), STOP_WAIT_S)
                 if self.current is not None:
-                    self.hub.notice("lifecycle", NOTICE_INTERRUPTED, self.current.id)
+                    if not self.current.internal:
+                        self.hub.notice("lifecycle", NOTICE_INTERRUPTED, self.current.id)
                     self.current = None
             await self._close()
             self._set_state("stopped")
@@ -291,6 +317,8 @@ class ClaudeSession:
             return "duplicate"
         if self.state != "idle" or self._client is None:
             raise Busy(f"the session is {self.state}")
+        if self.current is not None:
+            raise Busy("the session applies a setting")
         self.last_command_id = command_id
         slash = parse(text)
         if slash is not None:
@@ -311,13 +339,39 @@ class ClaudeSession:
         await self._send(Command(command_id, text, mode, prompt))
         return "accepted"
 
+    async def apply_setting(self, key: str, value: Any) -> None:
+        """Apply claude.model or claude.effort to the open session at once (SRS.md, REQ-107).
+
+        Without an open session, the next start reads the value from the configuration.
+        The SDK changes the model directly. The effort has no SDK call: the server sends
+        /effort when the session is idle, or after the open command.
+        """
+        if self._client is None:
+            return
+        if key == "claude.model":
+            await self._client.set_model(value or None)
+            log.info("Model of the session: %s", value)
+        elif key == "claude.effort":
+            self._pending_effort = value
+            if self.current is None and self.state == "idle":
+                await self._apply_effort()
+
+    async def _apply_effort(self) -> None:
+        value, self._pending_effort = self._pending_effort, None
+        if value is None or self._client is None:
+            return
+        text = f"/effort {value}"
+        log.info("Effort of the session: %s", value)
+        await self._send(Command(f"setting-effort-{self._clock()}", text, "text", text, parse(text), internal=True))
+
     async def _send(self, command: Command) -> None:
         self.current = command
         self._tracker.reset()
         self._last_text = ""
         self._auth_failed = False
         self._last_event = self._clock()
-        self._set_state("working")
+        if not command.internal:
+            self._set_state("working")
         try:
             await self._client.query(command.prompt)
         except Exception as exc:  # noqa: BLE001
@@ -346,7 +400,7 @@ class ClaudeSession:
         await self._process_ended(reason)
 
     def _status(self, text: str | None) -> None:
-        if text and self.current is not None:
+        if text and self.current is not None and not self.current.internal:
             self.hub.status(text)
 
     def _handle(self, message: Any) -> None:
@@ -389,6 +443,10 @@ class ClaudeSession:
             log.info("A result came with no open command: %s", (message.result or "")[:200])
             return
         self.current = None
+        if command.internal:
+            log.info("Setting %s: %s", command.text, (message.result or message.subtype or "").strip())
+            self._after_command()
+            return
         if message.terminal_reason in ABORTED:
             log.info("Command %s interrupted", command.id)
             self.hub.notice("lifecycle", NOTICE_INTERRUPTED, command.id)
@@ -410,6 +468,11 @@ class ClaudeSession:
             log.info("Reply %s (%s): %s", command.id, language, reply)
             self.hub.reply(command.id, reply, language)
         self._set_state("idle")
+        self._after_command()
+
+    def _after_command(self) -> None:
+        if self._pending_effort is not None:
+            asyncio.get_running_loop().create_task(self._apply_effort())
 
     def _keep_setting(self, slash: Slash, reply: str) -> None:
         """/model and /effort: write the value into the configuration, so that it stays after a restart."""
@@ -430,6 +493,8 @@ class ClaudeSession:
 
     async def _process_ended(self, reason: str) -> None:
         command, self.current = self.current, None
+        if command is not None and command.internal:
+            command = None      # the next session reads the setting from the configuration
         resume_failed = self._resumed and not self._seen_session
         await self._close()
         if resume_failed:
@@ -500,11 +565,12 @@ class ClaudeSession:
                                self.session_id, self.current.id if self.current else None, extra())
 
 
-def claude_env(token: str, helper: Path | None, python: str) -> dict[str, str]:
+def claude_env(token: str, helper: Path | None, python: str, vault_home: Path | None = None) -> dict[str, str]:
     """The environment of Claude Code: the OAuth token and the git credential helper.
 
     GIT_CONFIG_* sets credential.helper without a change to a file. The empty
     first value clears the helpers of the other git configuration files.
+    VOICE_CODE_VAULT_HOME gives the helper the vault home from the start of the server.
     """
     env = {
         "CLAUDE_CODE_OAUTH_TOKEN": token,
@@ -519,4 +585,6 @@ def claude_env(token: str, helper: Path | None, python: str) -> dict[str, str]:
             "GIT_CONFIG_VALUE_1": f'!"{Path(python).as_posix()}" "{Path(helper).as_posix()}"',
             "GIT_TERMINAL_PROMPT": "0",
         })
+        if vault_home is not None:
+            env[VAULT_HOME_ENV] = str(vault_home)
     return env

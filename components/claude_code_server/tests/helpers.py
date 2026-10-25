@@ -89,6 +89,7 @@ class FakeClient:
         self.disconnected = False
         self.interrupted = False
         self.session_id = None
+        self.models: list[str | None] = []
         behaviour.clients.append(self)
 
     async def connect(self) -> None:
@@ -106,6 +107,9 @@ class FakeClient:
         self.prompts.append(prompt)
         for message in self.behaviour.answer(self, prompt):
             self.queue.put_nowait(message)
+
+    async def set_model(self, model: str | None = None) -> None:
+        self.models.append(model)
 
     async def get_server_info(self) -> dict:
         return {"commands": self.behaviour.commands}

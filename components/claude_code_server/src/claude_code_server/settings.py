@@ -13,15 +13,13 @@ TLS_SCRATCH = PROJECT / ".local_assets" / "tls"
 COMPONENTS = ("api", "claude_session", "watchdog")
 LANGUAGES = ("en", "pl")
 
-# A change of these keys applies only after Restart server.
+# A change of these keys applies only after Restart server (DESIGN.md, section 8.5).
+# The server reads them from StartValues. A change of the other keys applies at once.
 RESTART_PREFIXES = (
     "listen.",
     "credentials.",
     "claude.repo_path",
-    "claude.git_credentials",
     "claude.permission_mode",
-    "claude.model",
-    "claude.effort",
 )
 
 
@@ -67,7 +65,7 @@ def load(path: Path = CONFIG_FILE) -> cfg.ConfigFile:
 
 
 def applies_at_restart(key: str) -> bool:
-    return any(key == p or key.startswith(p) for p in RESTART_PREFIXES)
+    return any(key == p or key.startswith(p) or p.startswith(key + ".") for p in RESTART_PREFIXES)
 
 
 def resolve(value: str) -> Path:

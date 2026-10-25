@@ -4,7 +4,7 @@ rem   run.bat                      run the bot in a loop
 rem   run.bat cli                  the command-line mode: commands from standard input
 rem   run.bat test [pytest args]   install the dev requirements and run the tests
 rem   run.bat native               build whisper.cpp and llama.cpp from source, without AVX (CPU N4100)
-rem The loop: get the latest main, update the venv, start the bot, then read the exit code:
+rem The loop: get the latest commit of the current branch, update the venv, start the bot, then read the exit code:
 rem 0 stops the launcher, 3 restarts at once, another code restarts after 10 seconds.
 setlocal EnableExtensions
 rem The loop runs from a copy of this file, so that git pull can change run.bat safely.

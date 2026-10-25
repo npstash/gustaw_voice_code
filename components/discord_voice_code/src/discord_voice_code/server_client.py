@@ -21,17 +21,27 @@ log = logs.get("server_client")
 
 EventHandler = Callable[[str, dict], Awaitable[None] | None]
 
+DELIVERY_TIMEOUT_S = 30.0      # DELIVERY_TIMEOUT (SRS.md, REQ-027)
+DELIVERY_NOTICE_S = 5.0        # DELIVERY_NOTICE_INTERVAL
+RETRY_PAUSE_S = 1.0
+# The reason of a delivery failure for each state that the client knows.
+STATE_REASONS = {None: "unreachable", "stopped": "stopped", "working": "busy"}
+
 
 class ServerError(RuntimeError):
     """The server did not accept a request."""
 
 
-class NotIdle(ServerError):
-    """The server is not idle."""
-
-
 class Unreachable(ServerError):
     """The server did not answer."""
+
+
+class DeliveryFailed(ServerError):
+    """A command did not go to Claude. ``reason``: unreachable, busy, stopped or refused."""
+
+    def __init__(self, reason: str, detail: str = ""):
+        super().__init__(f"{reason}: {detail}" if detail else reason)
+        self.reason = reason
 
 
 class ServerClient:
@@ -52,8 +62,6 @@ class ServerClient:
         on_event: EventHandler | None = None,
         on_connection: Callable[[bool], Awaitable[None] | None] | None = None,
         request_timeout_s: float = 15.0,
-        command_attempts: int = 5,
-        stopped_grace_s: float = 10.0,
     ):
         self.url = url.rstrip("/")
         self.ssl_context = ssl_context
@@ -62,8 +70,6 @@ class ServerClient:
         self.on_event = on_event
         self.on_connection = on_connection
         self.request_timeout_s = request_timeout_s
-        self.command_attempts = command_attempts
-        self.stopped_grace_s = stopped_grace_s
         self.state: str | None = None
         self.latest_status: dict | None = None
         self.connected = False
@@ -166,43 +172,108 @@ class ServerClient:
 
     # --- commands -----------------------------------------------------------------
 
-    async def send_command(self, text: str, mode: str, wait_idle_s: float = 30.0) -> str:
-        """Send one command. Return its ID.
+    async def send_command(
+        self,
+        text: str,
+        mode: str,
+        on_wait: Callable[[str], None] | None = None,
+        on_queued: Callable[[bool], None] | None = None,
+        timeout_s: float = DELIVERY_TIMEOUT_S,
+        notice_s: float = DELIVERY_NOTICE_S,
+    ) -> str:
+        """Send one command. Return its ID (SRS.md, REQ-027).
 
-        Send only when the server reports idle. If no answer comes, send the
-        same command with the same ID again.
+        Send only when the server reports idle. Try again until ``timeout_s`` ends.
+        A retry sends the same command with the same ID. ``on_wait(reason)`` is
+        called every ``notice_s`` while the command waits. At the end of ``timeout_s``,
+        raise DeliveryFailed with the last reason.
+
+        With ``on_queued`` (typed commands, SRS.md, REQ-045), a busy server does not
+        count: the command waits in a queue with no time limit. ``on_queued(True)`` is
+        called when the command starts to wait for the busy server, ``on_queued(False)``
+        when it stops. If the reason changes from busy, a new ``timeout_s`` starts.
         """
         command_id = str(uuid.uuid4())
         body = messages.validate("CommandRequest", {"id": command_id, "text": text, "mode": mode})
-        for attempt in range(1, self.command_attempts + 1):
-            if self.state == "stopped":
-                # The server can be in the start of the session. Wait a short time.
-                try:
-                    await self.wait_state(lambda s: s != "stopped", self.stopped_grace_s)
-                except asyncio.TimeoutError:
-                    raise NotIdle("Claude is stopped") from None
+        progress = {"reason": "unreachable", "detail": ""}
+
+        async def notices() -> None:
+            elapsed = 0.0
+            while elapsed + notice_s < timeout_s:
+                await asyncio.sleep(notice_s)
+                elapsed += notice_s
+                log.info("Command %s waits: %s", command_id, progress["reason"])
+                on_wait(progress["reason"])
+
+        while True:
+            ticker = asyncio.create_task(notices()) if on_wait is not None else None
             try:
-                await self.wait_state(lambda s: s == "idle", wait_idle_s)
+                result = await asyncio.wait_for(self._deliver(body, progress, on_queued is not None), timeout_s)
             except asyncio.TimeoutError:
-                if self.state is None:
-                    raise Unreachable("the server is not reachable") from None
-                raise NotIdle(f"the server is {self.state}") from None
-            try:
-                status, answer = await self._request("POST", "/commands", body)
-            except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
-                log.warning("No answer to command %s (attempt %d): %s", command_id, attempt, exc)
-                await asyncio.sleep(min(2 * attempt, 10))
-                continue
-            if status == 202:
-                messages.validate("CommandAccepted", answer)
+                raise DeliveryFailed(progress["reason"], progress["detail"]) from None
+            finally:
+                if ticker is not None:
+                    ticker.cancel()
+            if result == "busy":
+                log.info("Command %s waits in the queue: the server is busy", command_id)
+                on_queued(True)
+                try:
+                    result = await self._deliver_queued(body, progress)
+                finally:
+                    on_queued(False)
+            if result == "sent":
                 log.info("Command sent %s (%s): %s", command_id, mode, text)
                 return command_id
-            if status == 409:
-                # The state that this client knows is old. Wait for the next idle state.
-                await self._set_state("working" if self.state == "idle" else self.state)
+
+    async def _post(self, body: dict, progress: dict) -> str:
+        """Send the command one time. Return "sent", "busy" or "unreachable"."""
+        try:
+            status, answer = await self._request("POST", "/commands", body)
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            log.warning("No answer to command %s: %s", body["id"], exc)
+            progress.update(reason="unreachable", detail=str(exc))
+            return "unreachable"
+        if status == 202:
+            messages.validate("CommandAccepted", answer)
+            return "sent"
+        if status == 409:
+            # The state that this client knows is old, or the server applies a setting.
+            progress.update(reason="busy", detail=self._error_text(status, answer))
+            return "busy"
+        raise DeliveryFailed("refused", self._error_text(status, answer))
+
+    async def _deliver(self, body: dict, progress: dict, stop_on_busy: bool) -> str:
+        """Try until the command is sent. With ``stop_on_busy``, return "busy" when the server is busy."""
+        while True:
+            if self.state != "idle":
+                progress["reason"] = STATE_REASONS.get(self.state, "busy")
+                if stop_on_busy and progress["reason"] == "busy":
+                    return "busy"
+                await self.wait_state(lambda s: s == "idle")
                 continue
-            raise ServerError(self._error_text(status, answer))
-        raise Unreachable("the server did not accept the command")
+            result = await self._post(body, progress)
+            if result == "sent" or (result == "busy" and stop_on_busy):
+                return result
+            if result == "busy":
+                with contextlib.suppress(asyncio.TimeoutError):
+                    await self.wait_state(lambda s: s != "idle", RETRY_PAUSE_S)
+            else:
+                await asyncio.sleep(RETRY_PAUSE_S)
+
+    async def _deliver_queued(self, body: dict, progress: dict) -> str:
+        """Wait while the server is busy, then send. Return "sent", or "other" for another reason."""
+        while True:
+            if self.state == "working":
+                await self.wait_state(lambda s: s != "working")
+                continue
+            if self.state != "idle":
+                progress["reason"] = STATE_REASONS.get(self.state, "busy")
+                return "other"
+            result = await self._post(body, progress)
+            if result != "busy":
+                return "sent" if result == "sent" else "other"
+            with contextlib.suppress(asyncio.TimeoutError):
+                await self.wait_state(lambda s: s != "idle", RETRY_PAUSE_S)
 
     # --- other calls ----------------------------------------------------------------
 

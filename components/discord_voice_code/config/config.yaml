@@ -1,6 +1,7 @@
 # Configuration of the voice client (DESIGN.md, section 8.5).
 # Relative paths start at the folder of the voice client.
 # The bot reads this file only at start. The menus of the command channel write it.
+# A menu change applies at once or after Restart bot: see DESIGN.md, section 8.5.
 # The file holds no secrets. It holds the names of vault entries.
 discord:
   guild_id: 630768654807728158

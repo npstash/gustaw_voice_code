@@ -23,7 +23,7 @@ Use Python 3.12 or later, 64-bit. numpy needs 3.12 or later. CI uses 3.12.
 
 ### 2.2 Git for Windows (always necessary)
 
-The launcher uses git to get the latest `main` before each start. Claude Code also uses Git Bash for its Bash tool.
+The launcher uses git to get the latest commit of the current branch before each start. Claude Code also uses Git Bash for its Bash tool.
 
 - Check: `git --version`
 - Install: `winget install -e --id Git.Git`

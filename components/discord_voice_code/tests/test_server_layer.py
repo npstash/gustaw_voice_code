@@ -7,7 +7,7 @@ import sys
 import pytest
 
 from discord_voice_code import cli, settings
-from discord_voice_code.server_client import NotIdle, ServerClient, ServerError
+from discord_voice_code.server_client import DeliveryFailed, ServerClient, ServerError
 from voice_code_common import config as cfg
 from voice_code_common import logs, messages, tls
 from voice_code_common.vault import FakeSecrets
@@ -168,8 +168,7 @@ def make_client(server, events=None, connections=None):
             connections.append(value)
 
     return ServerClient(server.url, tls.client_context(server.cert), USER, PASSWORD,
-                        reconnect_s=lambda: 0.2, on_event=on_event, on_connection=on_connection,
-                        stopped_grace_s=0.3)
+                        reconnect_s=lambda: 0.2, on_event=on_event, on_connection=on_connection)
 
 
 def test_reconnect_after_the_stream_breaks(tmp_path):
@@ -210,8 +209,10 @@ def test_stopped_server_refuses_commands_and_other_calls(tmp_path):
             await client.wait_connected(5)
             stopped = await client.session("stop")
             await client.wait_state(lambda s: s == "stopped", 5)
-            with pytest.raises(NotIdle):
-                await client.send_command("x", "voice")
+            reasons = []
+            with pytest.raises(DeliveryFailed) as failed:
+                await client.send_command("x", "voice", on_wait=reasons.append, timeout_s=0.5, notice_s=0.2)
+            assert failed.value.reason == "stopped" and reasons == ["stopped", "stopped"]
             started = await client.session("start")
             status = await client.status()
             values = await client.config()
@@ -234,6 +235,75 @@ def test_stopped_server_refuses_commands_and_other_calls(tmp_path):
     assert one == 600
     assert changed == {"key": "listen.port", "value": 9000, "applied": "at_restart"}
     assert restart == {"status": "restarting"}
+
+
+def test_delivery_notices_every_interval_then_fails_or_succeeds(tmp_path):
+    """SRS.md, REQ-027: a notice with the reason every DELIVERY_NOTICE_INTERVAL, up to DELIVERY_TIMEOUT."""
+    async def scenario():
+        server = FakeServer(tmp_path)
+        await server.start()
+        client = make_client(server)
+        await client.start()
+        try:
+            await client.wait_connected(5)
+            server.publish("state", {"state": "working"})
+            await client.wait_state(lambda s: s == "working", 5)
+            busy = []
+            with pytest.raises(DeliveryFailed) as failed:
+                await client.send_command("x", "voice", on_wait=busy.append, timeout_s=1.0, notice_s=0.3)
+            late = []
+            asyncio.get_running_loop().call_later(0.45, server.publish, "state", {"state": "idle"})
+            command_id = await client.send_command("y", "voice", on_wait=late.append, timeout_s=2.0, notice_s=0.3)
+            return failed.value.reason, busy, late, command_id, server.commands
+        finally:
+            await client.close()
+            await server.stop()
+
+    reason, busy, late, command_id, commands = asyncio.run(scenario())
+    assert reason == "busy" and busy == ["busy", "busy", "busy"]
+    assert late == ["busy"] and commands[-1]["id"] == command_id
+
+
+def test_typed_command_waits_in_the_queue_while_the_server_is_busy(tmp_path):
+    """SRS.md, REQ-045: busy does not count against DELIVERY_TIMEOUT; no notice while queued."""
+    async def scenario():
+        server = FakeServer(tmp_path)
+        await server.start()
+        client = make_client(server)
+        await client.start()
+        try:
+            await client.wait_connected(5)
+            server.publish("state", {"state": "working"})
+            await client.wait_state(lambda s: s == "working", 5)
+            notices, queued = [], []
+            asyncio.get_running_loop().call_later(0.8, server.publish, "state", {"state": "idle"})
+            command_id = await client.send_command("typed", "text", on_wait=notices.append,
+                                                   on_queued=queued.append, timeout_s=0.5, notice_s=0.2)
+            return notices, queued, command_id, server.commands
+        finally:
+            await client.close()
+            await server.stop()
+
+    notices, queued, command_id, commands = asyncio.run(scenario())
+    assert notices == [] and queued == [True, False]
+    assert commands[-1]["id"] == command_id
+
+
+def test_delivery_to_an_unreachable_server(tmp_path):
+    async def scenario():
+        client = ServerClient("https://127.0.0.1:9", tls.client_context(FakeServer(tmp_path).cert), USER, PASSWORD,
+                              reconnect_s=lambda: 0.1)
+        await client.start()
+        try:
+            reasons = []
+            with pytest.raises(DeliveryFailed) as failed:
+                await client.send_command("x", "voice", on_wait=reasons.append, timeout_s=0.5, notice_s=0.2)
+            return failed.value.reason, reasons
+        finally:
+            await client.close()
+
+    reason, reasons = asyncio.run(scenario())
+    assert reason == "unreachable" and reasons == ["unreachable", "unreachable"]
 
 
 def test_cli_loads_no_discord_and_no_audio_library():

@@ -46,8 +46,12 @@ class CommandChannel:
         components: tuple[str, ...],
         bot_status: Callable[[], list[str]],
         restart_bot: Callable[[], Any],
+        at_restart: Callable[[str], bool] = lambda key: True,
+        check: Callable[[cfg.ConfigFile], None] = lambda conf: None,
     ):
         self.conf = conf
+        self.at_restart = at_restart
+        self.check = check
         self.server = server
         self.components = components
         self.bot_status = bot_status
@@ -74,10 +78,14 @@ class CommandChannel:
                      "The bot levels apply to the log channel. The log files get all levels.")
         return lines
 
+    def _when(self, key: str) -> str:
+        return "after Restart bot" if self.at_restart(key) else "now"
+
     def _config_list(self) -> list[str]:
-        lines = [BACK] + [f"{i}. {k} = {_show(v)}" for i, (k, v) in enumerate(self.conf.items(), 1)]
+        lines = [BACK] + [f"{i}. {k} = {_show(v)} ({'restart' if self.at_restart(k) else 'now'})"
+                          for i, (k, v) in enumerate(self.conf.items(), 1)]
         lines.append("Send <number> <new value>. For a list, separate the items with commas. "
-                     "The change takes effect after Restart bot.")
+                     "A change applies now, or after Restart bot for the entries marked (restart).")
         return lines
 
     def _server_list(self) -> list[str]:
@@ -217,10 +225,18 @@ class CommandChannel:
             if key.startswith("logging.levels."):
                 cfg.log_level(value)
                 value = value.upper()
-            value = self.conf.set(key, value)
+            value = self.conf.set(key, value, save=False)
+            try:
+                self.check(self.conf)       # a value that stops the next start is refused
+            except cfg.ConfigError:
+                self.conf.set(key, current, save=False)
+                raise
+            self.conf.save()
         except cfg.ConfigError as exc:
             return [f"{key}: {exc}"]
-        return [f"{key} = {_show(value)}. The change takes effect after Restart bot."]
+        if key.startswith("logging.levels."):
+            logs.set_level(key.rsplit(".", 1)[1], value)
+        return [f"{key} = {_show(value)}. The change applies {self._when(key)}."]
 
     async def _server_config(self, number: int, text: str) -> list[str]:
         if number == 0:

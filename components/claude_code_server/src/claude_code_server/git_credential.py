@@ -7,6 +7,7 @@ Log the entry name. Never log the value.
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -41,7 +42,9 @@ def answer(operation: str, stdin=sys.stdin, stdout=sys.stdout, config=None, secr
             token, username = secrets_factory(entry, key)
         else:
             credstore = vault.load_credstore()
-            home = vault.resolve_path(settings.PROJECT, conf.get("credentials.vault_home"))
+            # The vault home from the start of the server: credentials.* applies at restart.
+            home = os.environ.get("VOICE_CODE_VAULT_HOME") or vault.resolve_path(
+                settings.PROJECT, conf.get("credentials.vault_home"))
             credential = credstore.get_credential(entry, vault_home=home)
             token = credential.secrets().get(key, "")
             username = credential.secrets().get("username", "")

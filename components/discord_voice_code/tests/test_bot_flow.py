@@ -168,26 +168,43 @@ def test_guard_discards_incomplete_input(tmp_path):
 
 
 def test_empty_repair_and_repair_off(tmp_path):
-    async def scenario():
-        bot, server, spoken = await make(tmp_path)
+    async def scenario(repair: bool):
+        # repair.enabled applies only after a restart (DESIGN.md, section 8.5): one bot for each value.
+        folder = tmp_path / str(repair)
+        folder.mkdir()
+        bot, server, spoken = await make(folder, repair__enabled=repair)
         try:
             bot.repaired = "-"
-            bot._utterance(7, Utterance(b"\x00" * 32000, 1000, "pause"))
-            await wait_listening(bot)
-            bot.conf.set("repair.enabled", False, save=False)
-            bot.repairer = None
+            if not repair:
+                bot.repairer = None
             bot._utterance(7, Utterance(b"\x00" * 32000, 1000, "pause"))
             await wait_listening(bot)
             return server.commands, spoken
         finally:
             await finish(bot, server)
 
-    commands, spoken = asyncio.run(scenario())
-    assert "en|I did not get a command." in spoken
+    commands, spoken = asyncio.run(scenario(True))
+    assert "en|I did not get a command." in spoken and commands == []
+    commands, spoken = asyncio.run(scenario(False))
     assert [c["text"] for c in commands] == ["git pusch the brunch"]
 
 
-def test_typed_command_only_when_listening(tmp_path):
+def test_restart_keys_keep_the_start_value(tmp_path):
+    """DESIGN.md, section 8.5: a menu change of a restart key does not change the running bot."""
+    async def scenario():
+        bot, server, spoken = await make(tmp_path)
+        try:
+            bot.conf.set("repair.enabled", False, save=False)
+            bot.conf.set("guard.enabled", True, save=False)
+            return bot.get("repair.enabled"), bot.get("guard.enabled"), bot.conf.get("repair.enabled")
+        finally:
+            await finish(bot, server)
+
+    assert asyncio.run(scenario()) == (True, True, False)
+
+
+def test_typed_command_waits_with_an_hourglass_while_claude_is_busy(tmp_path):
+    """SRS.md, REQ-045: a typed command waits in the queue while Claude works, then goes out."""
     async def scenario():
         bot, server, spoken = await make(tmp_path)
         try:
@@ -195,24 +212,35 @@ def test_typed_command_only_when_listening(tmp_path):
 
             def message(text, user=7, channel=TEXT_CHANNEL):
                 async def add_reaction(emoji):
-                    reactions.append((text, emoji))
-                return SimpleNamespace(author=SimpleNamespace(bot=False, id=user), add_reaction=add_reaction,
+                    reactions.append((text, "+", emoji))
+
+                async def remove_reaction(emoji, member):
+                    reactions.append((text, "-", emoji))
+                return SimpleNamespace(id=hash(text), author=SimpleNamespace(bot=False, id=user),
+                                       add_reaction=add_reaction, remove_reaction=remove_reaction,
                                        channel=SimpleNamespace(id=channel), content=text)
 
             await bot._on_message(message("run the tests", user=99))       # not allowed
             await bot._on_message(message("in the voice chat", channel=VOICE_CHANNEL))   # ignored
             await bot._on_message(message("run the tests"))
-            await bot._on_message(message("while working"))               # not Listening: discarded
+            await bot.server.wait_state(lambda s: s == "working", 5)
+            await bot._on_message(message("while working"))               # waits in the queue
             await wait_listening(bot)
             return server.commands, reactions, bot.posted, spoken
         finally:
             await finish(bot, server)
 
     commands, reactions, posted, spoken = asyncio.run(scenario())
-    assert [(c["text"], c["mode"]) for c in commands] == [("run the tests", "text")]    # discord.typed_mode
-    assert reactions == [("run the tests", "\N{THUMBS UP SIGN}")]
-    assert posted == ["reply to run the tests"]       # also without a voice connection
+    assert [(c["text"], c["mode"]) for c in commands][-1] == ("while working", "text")
+    assert {c["text"] for c in commands} == {"run the tests", "while working"}
+    thumbs, hourglass = "\N{THUMBS UP SIGN}", bot_module.HOURGLASS
+    assert reactions == [("run the tests", "+", thumbs), ("while working", "+", hourglass),
+                         ("while working", "-", hourglass), ("while working", "+", thumbs)] or \
+        reactions == [("while working", "+", hourglass), ("run the tests", "+", thumbs),
+                      ("while working", "-", hourglass), ("while working", "+", thumbs)]
+    assert posted == ["reply to run the tests", "reply to while working"]   # also without a voice connection
     assert "<sent>" not in spoken                      # sound 3 is only for speech
+    assert not any("busy" in s.lower() for s in spoken if isinstance(s, str))   # no spoken notice in the queue
 
 
 def test_no_reaction_when_the_server_refuses_and_long_replies_are_split(tmp_path):
@@ -224,8 +252,9 @@ def test_no_reaction_when_the_server_refuses_and_long_replies_are_split(tmp_path
             async def add_reaction(emoji):
                 reactions.append(emoji)
 
-            async def refuse(text, mode):
-                raise bot_module.NotIdle("Claude is busy")
+            async def refuse(text, mode, on_wait=None, on_queued=None):
+                on_wait("busy")
+                raise bot_module.DeliveryFailed("busy")
 
             bot.server.send_command = refuse
             await bot._on_message(SimpleNamespace(author=SimpleNamespace(bot=False, id=7), add_reaction=add_reaction,
@@ -238,7 +267,8 @@ def test_no_reaction_when_the_server_refuses_and_long_replies_are_split(tmp_path
             await finish(bot, server)
 
     reactions, posted, spoken = asyncio.run(scenario())
-    assert reactions == [] and "en|Claude is busy." in spoken
+    assert reactions == [] and "en|Claude is busy. Please wait, retrying." in spoken
+    assert "en|Claude is busy. Command delivery failed." in spoken
     assert [len(p) for p in posted[:3]] == [1801, 1801, 900]
     assert posted[3] == "Claude gave no answer."
 
@@ -356,8 +386,7 @@ def test_restart_sends_the_reply_then_ends_with_exit_code_3(tmp_path):
 
 def test_log_lines_go_to_the_log_channel_only(tmp_path):
     async def scenario():
-        bot, server, spoken = await make(tmp_path)
-        bot.conf.set("discord.log_channel_id", 444, save=False)
+        bot, server, spoken = await make(tmp_path, discord__log_channel_id=444)
         sent = {444: [], VOICE_CHANNEL: [], TEXT_CHANNEL: []}
 
         def channel(cid):
@@ -440,13 +469,36 @@ def test_server_log_lines_go_to_the_log_channel_only(tmp_path):
             status_after_warning = bot.feedback.latest_status
             await bot._server_event("log", {"component": "api", "level": "ERROR",
                                             "time": "t", "message": "it failed"})
-            return list(bot.channel_log._lines), status_after_warning, bot.feedback.latest_status, records
+            lines = [entry.text for entry in bot.channel_log._entries]
+            return lines, status_after_warning, bot.feedback.latest_status, records
         finally:
             root.removeHandler(handler)
             await finish(bot, server)
 
     lines, after_warning, after_error, records = asyncio.run(scenario())
-    assert lines == ["watchdog: slow", "api: it failed"]
+    assert [line.split(" server ")[-1] for line in lines] == ["watchdog: slow", "api: it failed"]
     assert after_warning is None
     assert after_error == {"kind": "error", "text": "it failed"}
     assert not any(r.name == "voice_code.server" for r in records)
+
+
+def test_no_connection_notice_while_a_command_is_in_delivery(tmp_path):
+    """SRS.md, REQ-042: the command in delivery speaks the reason; the one-time notice does not play."""
+    async def scenario():
+        bot, server, spoken = await make(tmp_path)
+        try:
+            bot._delivering = 1
+            await bot._server_connection(False)
+            await asyncio.sleep(0.1)
+            during = list(spoken)
+            bot._delivering = 0
+            await bot._server_connection(True)
+            await bot._server_connection(False)
+            await asyncio.sleep(0.1)
+            return during, spoken
+        finally:
+            await finish(bot, server)
+
+    during, spoken = asyncio.run(scenario())
+    assert "en|Server not reachable." not in during
+    assert spoken.count("en|Server not reachable.") == 1

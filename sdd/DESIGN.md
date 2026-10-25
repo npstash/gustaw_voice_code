@@ -87,7 +87,7 @@ flowchart TD
 | Voice client | Python, Pycord, whisper.cpp, llama.cpp, Piper, aiohttp | All audio work: capture, segmentation, transcription, guard, repair, speech. Typed commands. The Discord maintenance channels. The command-line mode. Checks the allowed users. | [components/discord_voice_code](../components/discord_voice_code/README.md) |
 | Claude server | Python, aiohttp, Claude Agent SDK | Owns the Claude Code session. Gives the HTTPS API and the event stream. Contains nothing about audio or Discord. | [components/claude_code_server](../components/claude_code_server/README.md) |
 | Claude Code | Native binary, bundled in the SDK wheel | Runs the agent. The SDK starts it as a child process of the Claude server. | — |
-| Launcher (one for each process container) | Batch, Bash | Gets the latest `main`, updates the venv, starts the container in a loop. | `run.bat`, `run.sh` of each component |
+| Launcher (one for each process container) | Batch, Bash | Gets the latest commit of the current branch, updates the venv, starts the container in a loop. | `run.bat`, `run.sh` of each component |
 
 - The HTTPS API (section 6.1) is the only interface between the voice client and the Claude server.
 - The two containers can run on different machines. Both run on the target machine now.
@@ -148,7 +148,7 @@ flowchart TD
 | `language` | Detects the language of each reply with `lingua-language-detector` (REQ-002 to REQ-004). |
 | `slash` | Finds a slash command in a command text (REQ-132). |
 | `statefile` | Reads and writes the saved session ID. |
-| `settings` | The configuration of the server: validators, keys that apply at restart. |
+| `settings` | The configuration of the server: validators, keys that apply at restart (section 8.5). |
 | `git_credential` | The git credential helper of the working repository. Git starts it as a separate process. |
 | `app` | Starts the server: configuration, vault, logs, TLS, API, session. Gives the log lines at or above the level of each component to `hub`. Ends with the exit code. |
 
@@ -225,13 +225,13 @@ flowchart TD
 | `feedback` | Audio | Spoken output, status cues and spoken messages (REQ-033 to REQ-044). |
 | `sounds` | Audio | Makes sounds 1, 2 and 3 in code. |
 | `plan` | Audio | Selects the model files of each language (REQ-006 to REQ-010). |
-| `server_client` | Server | Commands, event stream, reconnect, calls to the server API (QAS-004, QAS-007). |
+| `server_client` | Server | Commands and their delivery (REQ-027), event stream, reconnect, calls to the server API (QAS-004, QAS-007). |
 | `menus` | — | The command channel and its menus (UI-02). |
-| `logchannel` | — | Sends the log lines of the voice client and the `log` events of the server to the log channel (REQ-087). |
-| `downloader` | — | Downloads the model files (REQ-077). |
+| `logchannel` | — | Sends the log lines of the voice client and the `log` events of the server to the log channel. Merges similar lines. Drops the lowest level when too many lines wait (REQ-087). |
+| `downloader` | — | Downloads the model files. Marks each completed download (REQ-077). |
 | `cli` | — | The command-line mode (UI-04). |
 | `install_pycord` | — | Installs Pycord from the archive of the pinned commit, with a patch. |
-| `settings` | — | The configuration of the voice client. |
+| `settings` | — | The configuration of the voice client: validators, keys that apply at once (section 8.5). |
 | `common` | — | See section 5.1. |
 
 - The audio layer and the server layer are separate. Each can be tested by hand without the other.
@@ -376,6 +376,18 @@ sequenceDiagram
     U->>D: types a message in the text channel
     D->>VC: message
     VC->>CS: POST /commands (mode TYPED_MODE)
+    opt Claude is busy
+        CS-->>VC: 409 busy, or state working
+        VC->>D: reaction ⏳; the command waits in the queue, no time limit
+        CS-->>VC: state idle
+        VC->>D: remove ⏳
+        VC->>CS: POST /commands (the same ID)
+    end
+    loop other reason, up to DELIVERY_TIMEOUT
+        CS-->>VC: no connection, or state stopped
+        VC->>D: every DELIVERY_NOTICE_INTERVAL: spoken reason, "please wait, retrying"
+        VC->>CS: POST /commands (the same ID)
+    end
     alt accepted
         CS-->>VC: 202 accepted
         VC->>D: reaction 👍
@@ -383,9 +395,8 @@ sequenceDiagram
         CC-->>CS: result
         CS-->>VC: SSE reply
         VC->>D: reply as text, and as speech in the voice channel
-    else refused
-        CS-->>VC: 409 busy, or no connection
-        VC->>D: spoken reason, no reaction
+    else DELIVERY_TIMEOUT ends
+        VC->>D: spoken reason, "command delivery failed", no reaction
     end
 ```
 
@@ -396,7 +407,7 @@ sequenceDiagram
     participant VC as Voice client
     participant CS as Claude server
     VC-xCS: event stream breaks
-    VC->>VC: speak "unreachable" one time
+    VC->>VC: speak "unreachable" one time, if no command is in delivery
     loop every RECONNECT_INTERVAL
         VC->>CS: GET /events
     end
@@ -450,7 +461,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    A["Get the latest main<br/>git pull --ff-only, submodules"] -->|failed| B["Log the error"]
+    A["Get the latest commit of the current branch<br/>git pull --ff-only, submodules"] -->|failed| B["Log the error"]
     A -->|done| C
     B --> C["Create or update the venv<br/>pinned requirements"]
     C --> D["Start the container"]
@@ -503,7 +514,7 @@ The server keeps no status or notice events.
 | Latest status | memory | The last `status` event |
 | Repair turns | memory | The last REPAIR_CONTEXT_TURNS commands and replies |
 | Loaded models | memory | The Piper voices and the language of the loaded models |
-| Log buffer | memory | Up to LOG_BUFFER_LINES lines before the Discord connection |
+| Log buffer | memory | Up to LOG_BUFFER_LINES lines that wait for the log channel, and the counts of the dropped lines |
 
 ### 8.3 Message schemas
 
@@ -699,7 +710,9 @@ How the server sees the end of a command:
 | `unreachable` | Server not reachable. | Serwer jest niedostępny. |
 | `stopped` | Claude is stopped. | Claude jest zatrzymany. |
 | `busy` | Claude is busy. | Claude jest zajęty. |
-| `failed` | The command did not go to the server. | Polecenie nie dotarło do serwera. |
+| `refused` | The server refused the command. | Serwer odrzucił polecenie. |
+| `retrying` | Please wait, retrying. | Proszę czekać, ponawiam. |
+| `delivery_failed` | Command delivery failed. | Nie udało się dostarczyć polecenia. |
 | `empty_reply` | Claude gave no answer. | Claude nie dał odpowiedzi. |
 | `error` | Error. | Błąd. |
 
@@ -727,6 +740,22 @@ Each process container has one YAML file, `config/config.yaml`. A relative path 
 | `logging` | both | The level of each component: LOG_LEVEL (client), SERVER_LOG_LEVEL (server). It selects the lines that go out: to the log channel (client), to the clients (server). |
 | `models` | client | The files of each model: URL and an optional SHA-256 |
 | `credentials` | both | The vault home and the vault entry of each secret |
+
+When a change applies:
+
+- A change by hand applies after a restart of the container.
+- A change from a menu or from `PUT /config/{key}` applies at once, except for the keys in the table below.
+- The process keeps the start values of these keys until it restarts. The menus show when each change applies.
+
+| Container | Keys that apply only after a restart |
+| --- | --- |
+| Claude server | `listen.*`, `credentials.*`, `claude.repo_path`, `claude.permission_mode` |
+| Voice client | All keys, except: `discord.text_channel_id`, `discord.command_channel_id`, `discord.allowed_user_ids`, `discord.typed_mode`, `server.reconnect_s`, `guard.*`, `feedback.narration_interval_s`, `feedback.status_cooldown_s`, `watchdog.*`, `logging.levels.*` |
+
+- `claude.model` goes to the open session through the SDK. `claude.effort` has no SDK call: the server sends `/effort` to the session when it is idle. Clients see no reply and no state change for it.
+- `claude.git_credentials` applies at the next git operation: the helper reads the configuration file each time. It gets the vault home from the start of the server.
+- `language.default` (server) applies at the next session start (REQ-004).
+- The voice client refuses a value that stops its next start: a model name that is not in `models`, or a certificate file that does not exist.
 
 ### 8.6 Vault entries
 

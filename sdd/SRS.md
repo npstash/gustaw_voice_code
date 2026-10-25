@@ -95,10 +95,13 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 - **Basic Flow:** The voice client shall send the command text to the Claude server with the mode `voice`.
 - **Exception Flow:** The text is empty after processing → the voice client speaks the message "no command" and listens again.
 
-#### REQ-027 — Send only when idle
+#### REQ-027 — Command delivery
 
-- **Basic Flow:** The voice client shall send a command only when the Claude server reports the state `idle`.
-- **Exception Flow:** The Claude server reports the state `stopped` → the voice client waits up to STOPPED_WAIT, then speaks the message "stopped".
+- **Basic Flow:** The voice client shall send a command only when the Claude server reports the state `idle`. It shall try again until the server accepts the command, for a maximum of DELIVERY_TIMEOUT. A retry sends the same command with the same ID. The reason of a wait is "unreachable", "busy" or "stopped", from the last state that the voice client knows.
+- **Alternative Flow:** The command waits for DELIVERY_NOTICE_INTERVAL → the voice client speaks the reason and "please wait, retrying". It does this again after each DELIVERY_NOTICE_INTERVAL.
+- **Exception Flow:**
+  - DELIVERY_TIMEOUT ends → the voice client speaks the reason and "command delivery failed".
+  - The server refuses the command with an error other than busy → the voice client speaks "refused" and "command delivery failed" at once.
 
 ### 1.3 Audio output
 
@@ -139,8 +142,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 - **Basic Flow:** The voice client shall tell the user about each failure with a spoken message.
 - **Exception Flow:**
-  - The Claude server becomes not reachable → the voice client speaks the message "unreachable" one time.
-  - A command cannot go to Claude → the voice client speaks the reason: "busy", "stopped" or "failed".
+  - The Claude server becomes not reachable → the voice client speaks the message "unreachable" one time. If a command is in delivery at that time, the voice client does not speak this message: the notices of REQ-027 give the reason.
   - Claude gives an empty reply → the voice client speaks "empty reply".
 
 #### REQ-044 — Language of the messages
@@ -157,8 +159,8 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 - **Basic Flow:**
   1. The voice client shall send the message to the Claude server as a command, with the mode TYPED_MODE. Audio processing does not apply. A change of TYPED_MODE applies to the next command.
   2. When the Claude server accepts the command, the voice client shall add the reaction 👍 to the message.
-- **Alternative Flow:** The message comes in a state other than Listening → the voice client logs the message and discards it.
-- **Exception Flow:** The Claude server does not accept the command → the voice client adds no reaction and speaks the reason.
+- **Alternative Flow:** The Claude server is busy → the voice client adds the reaction ⏳ and keeps the command in a queue. It sends the command when the server is no longer busy, then removes ⏳. The wait in the queue has no time limit and no spoken notices. Queued commands go out in the order that they came.
+- **Exception Flow:** Another reason stops the delivery → the voice client removes ⏳ and delivers as REQ-027 says, with a new DELIVERY_TIMEOUT. The delivery fails → the voice client adds no reaction.
 
 #### REQ-050 — Reply as text
 
@@ -172,7 +174,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-053 — Always on
 
-- **Basic Flow:** The voice client shall always accept typed commands.
+- **Basic Flow:** The voice client shall always accept typed commands, in each state of the voice client.
 
 #### REQ-139 — Text chat of the voice channel
 
@@ -231,7 +233,8 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 #### REQ-065 — Edit the configuration
 
 - **Trigger:** The user sends a parameter number and a value in the configuration menu.
-- **Basic Flow:** The voice client shall check the type of the value and save it in its configuration file. The change applies after Restart bot.
+- **Basic Flow:** The voice client shall check the type of the value and save it in its configuration file. The change applies at once, or after Restart bot, as [DESIGN.md](DESIGN.md), section 8.5 says. The menu shows for each entry when a change applies.
+- **Exception Flow:** The voice client cannot start with the value, for example a model name that is not in `models` → the voice client refuses the value and keeps the old value.
 
 #### REQ-066 — Server configuration
 
@@ -256,8 +259,8 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 #### REQ-071 — Latest code at start
 
 - **Trigger:** A launcher starts its container.
-- **Basic Flow:** The launcher shall first get the latest `main` of the clone.
-- **Exception Flow:** The launcher cannot get the latest `main` → the launcher logs the error and starts the current code.
+- **Basic Flow:** The launcher shall first get the latest commit of the current branch of the clone.
+- **Exception Flow:** The launcher cannot get the latest commit → the launcher logs the error and starts the current code.
 
 #### REQ-073 — Exit codes
 
@@ -270,7 +273,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-074 — Manual restart
 
-- **Basic Flow:** The system shall apply new code, a changed configuration file and changed secrets only at a restart. A push to `main` does not restart a container.
+- **Basic Flow:** The system shall apply new code, a changed configuration file and changed secrets only at a restart. A push to the branch does not restart a container.
 
 #### REQ-075 — Launcher output
 
@@ -289,10 +292,12 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 - **Trigger:** The voice client starts.
 - **Basic Flow:**
   1. The voice client shall check each model file that its configuration uses. If LANGUAGE_MODE is `single`, this includes the models of all languages.
-  2. The voice client shall download each missing or incomplete file to a temporary file, and log the progress.
-  3. The voice client shall rename the temporary file when it is complete.
+  2. The voice client shall download each missing or incomplete file to the file `[name].download`, and log the progress.
+  3. The voice client shall rename the file to `[name]` when it is complete, and write the marker `[name].done` with the size of the file.
 - **Alternative Flow:** The file has the size that the server gives, and the correct SHA-256 when the configuration gives one → the voice client does not download it again.
-- **Exception Flow:** A download stops → the voice client continues the partial file and tries a maximum of DOWNLOAD_ATTEMPTS times.
+- **Exception Flow:**
+  - A download stops → the voice client continues the partial file and tries a maximum of DOWNLOAD_ATTEMPTS times.
+  - The server cannot give the size of a file → the voice client uses the local file only if its marker has the size of the file, and the SHA-256 is correct when the configuration gives one. Otherwise the voice client does not start.
 
 ### 4.2 Logs
 
@@ -319,10 +324,11 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-087 — Voice client log
 
-- **Basic Flow:** The voice client shall write all its lines to its log file, and the lines at or above the level of each component to the log channel. It shall group the lines into messages of up to DISCORD_MESSAGE_MAX and send a maximum of one message in LOG_SEND_INTERVAL.
+- **Basic Flow:** The voice client shall write all its lines to its log file, and the lines at or above the level of each component to the log channel. It shall group the lines into messages of up to DISCORD_MESSAGE_MAX and send a maximum of one message in LOG_SEND_INTERVAL. The lines wait until they go out, also before the Discord connection.
 - **Alternative Flow:**
-  - The voice client connects to Discord → the voice client sends the last LOG_BUFFER_LINES lines from before the connection to the log channel.
+  - A line is similar to a line that waits → the voice client does not keep the new line. The waiting line shows the number of similar lines and the time of the last one. Similar lines have the same level and component, and the same text when the numbers are ignored.
   - A log event comes from the Claude server → the voice client writes it only into the log channel, as the component `server`. The levels of the voice client do not filter these lines.
+- **Exception Flow:** More than LOG_BUFFER_LINES lines wait → the voice client drops the oldest line of the lowest level. The next message starts with a summary: the number of dropped lines for each component and level.
 
 #### REQ-090 — Server log
 
@@ -372,7 +378,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-102 — Read at start
 
-- **Basic Flow:** The voice client shall read its configuration file only at start.
+- **Basic Flow:** The voice client shall read its configuration file only at start. A change of the file by hand applies after a restart.
 
 #### REQ-103 — Comments stay
 
@@ -392,7 +398,9 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 - **Trigger:** A client sets a server configuration value.
 - **Basic Flow:** The Claude server shall apply the value at once and save it to its configuration file.
-- **Alternative Flow:** The value applies only at restart → the Claude server saves it and answers "applies at restart". These are `listen`, `credentials`, `claude.repo_path`, `claude.git_credentials` and `claude.permission_mode`.
+- **Alternative Flow:**
+  - The value applies only at restart ([DESIGN.md](DESIGN.md), section 8.5) → the Claude server saves it and answers "applies at restart".
+  - The value is `claude.model` or `claude.effort` → the Claude server applies it to the open Claude session at once. A new effort applies after the open command.
 
 ## 5. AI agent
 
@@ -410,7 +418,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-113 — Working repository
 
-- **Basic Flow:** The Claude server shall run Claude on CLAUDE_REPO. CLAUDE_REPO must not be in the clone of the system.
+- **Basic Flow:** The Claude server shall run Claude on CLAUDE_REPO. CLAUDE_REPO must not be in the clone of the system, and it must not be a submodule.
 
 #### REQ-114 — Model and effort
 
@@ -526,7 +534,7 @@ Principles:
   - Speak a command → sounds 2 and 3, status cues, spoken reply (REQ-025 to REQ-037).
   - Type a command → reaction, spoken and written reply (REQ-045).
   - Speak while Claude works → the latest status (REQ-037).
-- **Feedback:** Sounds 1 to 3 (REQ-029 to REQ-031), the reaction 👍 (REQ-045), spoken messages (REQ-042 to REQ-044).
+- **Feedback:** Sounds 1 to 3 (REQ-029 to REQ-031), the reactions 👍 and ⏳ (REQ-045), spoken messages (REQ-027, REQ-042 to REQ-044).
 - **Realization:** The Discord voice channel for speech, and a Discord text channel for typed commands and replies. The text chat of the voice channel is not used (REQ-139). In an app: a conversation screen with a microphone button and a reply list.
 
 ### UI-02 — Commands
@@ -544,10 +552,10 @@ Principles:
   | 5 | Restart bot | REQ-061 |
   | 6 | Restart server | REQ-062 |
   | 7 | Log levels: send `[number] [level]`; one entry for all voice client components, one for all server components | REQ-064 |
-  | 8 | Edit configuration: send `[number] [value]`; a list is comma-separated; `0` goes back | REQ-065 |
+  | 8 | Edit configuration: send `[number] [value]`; a list is comma-separated; `0` goes back; each entry shows `(now)` or `(restart)` | REQ-065 |
   | 9 | Server configuration: send `[number] [value]` | REQ-066, REQ-107 |
 
-- **Feedback:** The answer of the command in text. "applies at restart" for a value that needs a restart.
+- **Feedback:** The answer of the command in text. For a changed value: "applies now", or "applies after Restart bot" or "applies at restart" for a value that needs a restart.
 - **Realization:** The Discord command channel. In an app: a maintenance screen with a list of actions and a form for each value.
 
 ### UI-03 — Log
@@ -584,7 +592,8 @@ Principles:
 | PRE_SPEECH_AUDIO | 300 | ms | — | Audio kept before the first speech |
 | GUARD_ENABLED | false | — | client `guard.enabled` | Guard on or off |
 | GUARD_PHRASE | `do it` | — | client `guard.phrase` | The phrase that must end a spoken command |
-| STOPPED_WAIT | 10 | s | — | Wait time while the server reports `stopped` |
+| DELIVERY_TIMEOUT | 30 | s | — | Maximum time to deliver a command to the Claude server |
+| DELIVERY_NOTICE_INTERVAL | 5 | s | — | Interval of the spoken notices while a command waits |
 | NARRATION_INTERVAL | 15 | s | client `feedback.narration_interval_s` | Interval of the automatic status cues |
 | STATUS_COOLDOWN | 10 | s | client `feedback.status_cooldown_s` | Minimum time between two status cues on demand |
 | TYPED_MODE | `text` | — | client `discord.typed_mode` | Mode of a typed command |
@@ -596,7 +605,7 @@ Principles:
 | SERVER_LOG_LEVEL | ERROR | — | server `logging.levels.[component]` | Default log level of each server component |
 | LOG_EVENT_RATE | 20 | events/s | — | Maximum log events that the server sends in each second |
 | LOG_SEND_INTERVAL | 2 | s | — | Minimum time between two messages in the log channel |
-| LOG_BUFFER_LINES | 500 | lines | — | Lines kept before the Discord connection |
+| LOG_BUFFER_LINES | 500 | lines | — | Maximum lines that wait for the log channel |
 | LOG_FILE_SIZE | 5 | MB | — | Size of a log file before a new file starts |
 | LOG_FILE_COUNT | 5 | files | — | Old log files kept |
 | HEARTBEAT | 60 | s | client and server `watchdog.heartbeat_s` | Interval of the health line |

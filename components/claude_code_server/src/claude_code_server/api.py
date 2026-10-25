@@ -189,7 +189,7 @@ class Api:
             return _error(404, "not_found", f"no configuration key {key}")
         try:
             body = await self._body(request, "ConfigSetRequest")
-            value = self.server.set_config(key, body["value"])
+            value = await self.server.set_config(key, body["value"])
         except (ValueError, messages.MessageError, cfg.ConfigError) as exc:
             return _error(400, "bad_request", str(exc))
         applied = "at_restart" if self.server.applies_at_restart(key) else "now"

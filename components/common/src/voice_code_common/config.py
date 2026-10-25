@@ -5,6 +5,7 @@ that is not a mapping. A list is a leaf.
 """
 from __future__ import annotations
 
+import copy
 import os
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
@@ -204,6 +205,38 @@ class ConfigFile:
         with tmp.open("w", encoding="utf-8", newline="\n") as handle:
             _yaml().dump(self.data, handle)
         os.replace(tmp, self.path)
+
+
+class StartValues:
+    """Give the values that the running process uses.
+
+    A key for which ``at_restart(key)`` is true keeps the value from the start of the
+    process. A menu can change the file, but the change applies only after a restart.
+    The other keys give the current value of the file.
+    """
+
+    def __init__(self, conf: ConfigFile, at_restart: Callable[[str], bool]):
+        self.conf = conf
+        self.at_restart = at_restart
+        self._start = plain(conf.data)
+
+    def get(self, key: str, default: Any = ...) -> Any:
+        if not self.at_restart(key):
+            return self.conf.get(key, default)
+        node: Any = self._start
+        for part in key.split("."):
+            if not isinstance(node, Mapping) or part not in node:
+                if default is ...:
+                    raise KeyError(key)
+                return default
+            node = node[part]
+        return copy.deepcopy(node)
+
+    def section(self, key: str) -> dict:
+        value = self.get(key)
+        if not isinstance(value, dict):
+            raise ConfigError(f"{key} is not a mapping")
+        return value
 
 
 # Validators that both parts use.

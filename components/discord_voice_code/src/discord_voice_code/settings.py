@@ -15,6 +15,25 @@ COMPONENTS = ("watchdog", "voice_capture", "segmenter", "transcription", "repair
               "server_client", "feedback", "downloader")
 LANGUAGES = ("en", "pl")
 
+# A change of these keys from the configuration menu applies at once (DESIGN.md, section 8.5).
+# The bot reads all other keys from StartValues: a change applies only after Restart bot.
+LIVE_PREFIXES = (
+    "discord.text_channel_id",
+    "discord.command_channel_id",
+    "discord.allowed_user_ids",
+    "discord.typed_mode",
+    "server.reconnect_s",
+    "guard.",
+    "feedback.narration_interval_s",
+    "feedback.status_cooldown_s",
+    "watchdog.",
+    "logging.levels.",
+)
+
+
+def applies_at_restart(key: str) -> bool:
+    return not any(key == p or key.startswith(p) for p in LIVE_PREFIXES)
+
 
 def _user_ids(value: Any) -> None:
     if not isinstance(value, list) or not value:
@@ -27,6 +46,11 @@ def _user_ids(value: Any) -> None:
 def _model_name(value: Any) -> None:
     if not isinstance(value, str) or not value:
         raise cfg.ConfigError("give the name of a model in the section models")
+
+
+def _existing_file(value: Any) -> None:
+    if not isinstance(value, str) or not resolve(value).is_file():
+        raise cfg.ConfigError(f"no such file: {value}")
 
 
 def _discord_id(value: Any) -> None:
@@ -43,7 +67,7 @@ VALIDATORS = {
     "discord.allowed_user_ids": _user_ids,
     "discord.typed_mode": cfg.one_of("text", "voice"),
     "server.url": lambda v: None,
-    "server.ca_file": lambda v: None,
+    "server.ca_file": _existing_file,
     "server.reconnect_s": cfg.number_range(1),
     "segmenter.frame_ms": cfg.one_of(10, 20, 30),
     "segmenter.vad_aggressiveness": cfg.one_of(0, 1, 2, 3),

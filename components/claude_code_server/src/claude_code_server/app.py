@@ -93,6 +93,7 @@ class Server:
         git_folder: Path = settings.PROJECT,
     ):
         self.config = config
+        self.values = cfg.StartValues(config, settings.applies_at_restart)
         self.secrets = secrets
         self.ssl_context = ssl_context
         self.git_commit = gitinfo.git_commit(git_folder)
@@ -103,7 +104,7 @@ class Server:
             detector_factory(config.get("language.supported")))
         kwargs = {"client_factory": client_factory} if client_factory is not None else {}
         self.session = ClaudeSession(
-            hub=self.hub, get=config.get, state_file=StateFile(state_dir), language=self.language,
+            hub=self.hub, get=self.values.get, state_file=StateFile(state_dir), language=self.language,
             env=self._claude_env, exit_request=self.request_exit, sleep=sleep,
             set_config=lambda key, value: config.set(key, value), **kwargs)
         self.api = Api(self, secrets.get("api_user"), secrets.get("api_password"))
@@ -111,7 +112,8 @@ class Server:
         self.port: int | None = None
 
     def _claude_env(self) -> dict[str, str]:
-        return claude_env(self.secrets.get("claude_code_token"), HELPER, sys.executable)
+        vault_home = settings.resolve(self.values.get("credentials.vault_home"))
+        return claude_env(self.secrets.get("claude_code_token"), HELPER, sys.executable, vault_home)
 
     def status(self) -> dict[str, Any]:
         current = self.session.current
@@ -120,19 +122,22 @@ class Server:
             "git_commit": self.git_commit,
             "session_state": self.session.state,
             "session_id": self.session.session_id,
-            "current_command": current.id if current else None,
+            "current_command": current.id if current and not current.internal else None,
             "language": self.language.current,
         }
 
     def applies_at_restart(self, key: str) -> bool:
         return settings.applies_at_restart(key)
 
-    def set_config(self, key: str, value: Any) -> Any:
+    async def set_config(self, key: str, value: Any) -> Any:
+        """Save a value. Apply it at once, unless it applies only at restart (DESIGN.md, section 8.5)."""
         value = self.config.set(key, value)
         if key.startswith("logging.levels."):
             logs.set_level(key.rsplit(".", 1)[1], value)
         elif key == "language.supported":
             self.language.set_detector(self._detector_factory(value))
+        elif key in ("claude.model", "claude.effort"):
+            await self.session.apply_setting(key, value)
         return value
 
     def request_exit(self, code: int) -> None:
@@ -146,8 +151,8 @@ class Server:
         logs.add_handler(forward, by_level=True)
         runner = web.AppRunner(self.api.app(), handle_signals=False, shutdown_timeout=2)
         await runner.setup()
-        host = host if host is not None else self.config.get("listen.host")
-        port = port if port is not None else int(self.config.get("listen.port"))
+        host = host if host is not None else self.values.get("listen.host")
+        port = port if port is not None else int(self.values.get("listen.port"))
         site = web.TCPSite(runner, host, port, ssl_context=self.ssl_context)
         tasks: list[asyncio.Task] = []
         try:

@@ -2,12 +2,14 @@ import asyncio
 import io
 import logging
 import uuid
+from pathlib import Path
 
 import pytest
 
 from claude_code_server import settings
 from claude_code_server.git_credential import answer
 from claude_code_server.language import ReplyLanguage
+from claude_code_server import session as session_module
 from claude_code_server.session import check_repo_path, claude_env, looks_like_auth_failure
 from claude_code_server.status import StatusTracker, approval_line, describe_tool
 from voice_code_common import logs, messages
@@ -17,6 +19,12 @@ from helpers import Behaviour, Harness, PASSWORD, USER, init, result, text, tool
 
 def run(coro):
     return asyncio.run(coro)
+
+
+@pytest.fixture(autouse=True)
+def own_clone(tmp_path, monkeypatch):
+    # The pytest folders are in the real clone. A fake clone lets the tests use a working repository.
+    monkeypatch.setattr(session_module, "OWN_CLONE", tmp_path / "server-clone")
 
 
 @pytest.fixture(autouse=True)
@@ -421,16 +429,30 @@ def test_claude_env():
     assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "tok"
     assert env["GIT_CONFIG_COUNT"] == "2" and env["GIT_CONFIG_VALUE_0"] == ""
     assert env["GIT_CONFIG_VALUE_1"].startswith('!"/usr/bin/python3" "')
+    assert "VOICE_CODE_VAULT_HOME" not in env
+    assert claude_env("tok", Path("/h.py"), "py", Path("/vault"))["VOICE_CODE_VAULT_HOME"] == str(Path("/vault"))
 
 
 def test_repo_path_check(tmp_path):
     with pytest.raises(ValueError):
         check_repo_path(str(tmp_path / "missing"))
-    with pytest.raises(ValueError):
-        check_repo_path(str(settings.PROJECT))
+    clone = tmp_path / "server-clone"
+    (clone / ".git").mkdir(parents=True)
+    nested = clone / "projects" / "nested"
+    (nested / ".git").mkdir(parents=True)
+    submodule = tmp_path / "parent" / "vault-home"
+    submodule.mkdir(parents=True)
+    (submodule / ".git").write_text("gitdir: ../.git/modules/vault-home\n", encoding="utf-8")
+    for refused in (clone, nested, submodule):      # SRS.md, REQ-113
+        with pytest.raises(ValueError):
+            check_repo_path(str(refused))
     other = tmp_path / "other"
     (other / ".git").mkdir(parents=True)
     assert check_repo_path(str(other)) == other.resolve()
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    (worktree / ".git").write_text("gitdir: /repos/main/.git/worktrees/x\n", encoding="utf-8")
+    assert check_repo_path(str(worktree)) == worktree.resolve()
 
 
 def test_git_credential_helper(tmp_path):
@@ -450,6 +472,69 @@ def test_committed_configuration_loads():
     assert conf.get("listen.port") == 38443
     assert settings.applies_at_restart("listen.port")
     assert not settings.applies_at_restart("server.reply_replay_s")
+
+
+def test_settings_apply_now_or_at_restart(tmp_path):
+    """claude.model and claude.effort apply to the open session at once; restart keys keep the start value."""
+    behaviour = Behaviour()
+
+    def answer(client, prompt):
+        sid = client.session_id
+        if prompt.startswith("/effort"):
+            return [init(sid), result(sid, f"Set effort level to {prompt.split()[1]} (this session only)")]
+        if "slow" in prompt:
+            return [init(sid)]          # the command stays open; the test ends it
+        return [init(sid), result(sid, "ok")]
+
+    behaviour.answer = answer
+
+    async def put(h, key, value):
+        status, body = await h.call("PUT", f"/config/{key}", {"value": value})
+        assert status == 200, body
+        return body["applied"]
+
+    async def idle(h):
+        for _ in range(300):
+            if h.server.session.current is None and h.server.session.state == "idle":
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError("the session did not become idle")
+
+    async def scenario():
+        async with Harness(tmp_path, behaviour) as h:
+            await h.connect_events()
+            client = behaviour.clients[-1]
+            applied = {"claude.model": await put(h, "claude.model", "sonnet")}
+            start = len(h.events)
+            applied["claude.effort"] = await put(h, "claude.effort", "high")
+            await idle(h)
+            internal_events = [e for e in h.events[start:] if e[0] in ("reply", "state")]
+            # A command waits while the server applies a setting, then goes to Claude.
+            cid, status, _ = await h.command("slow work", "text")
+            assert status == 202
+            await put(h, "claude.effort", "max")            # a command is open: after the command
+            prompts_while_open = list(client.prompts)
+            client.queue.put_nowait(result(client.session_id, "slow done"))
+            await h.wait_for(lambda e: e[0] == "reply" and e[1]["command_id"] == cid)
+            await idle(h)
+            old_repo = h.server.session.get("claude.repo_path")
+            new_repo = tmp_path / "other-repo"
+            (new_repo / ".git").mkdir(parents=True)
+            applied["claude.repo_path"] = await put(h, "claude.repo_path", new_repo.as_posix())
+            applied["claude.git_credentials"] = await put(h, "claude.git_credentials.entry", "GitHub other 01")
+            await h.call("POST", "/session/restart")
+            return (client, applied, internal_events, prompts_while_open, old_repo,
+                    behaviour.clients[-1].options.cwd, h.config.get("claude.repo_path"))
+
+    client, applied, internal_events, prompts_while_open, old_repo, cwd, saved = run(scenario())
+    assert applied == {"claude.model": "now", "claude.effort": "now",
+                       "claude.repo_path": "at_restart", "claude.git_credentials": "now"}
+    assert client.models == ["sonnet"]
+    assert internal_events == []                        # no reply and no state change for the clients
+    assert "/effort max" not in prompts_while_open
+    assert client.prompts == ["/effort high", "slow work", "/effort max"]
+    assert cwd == str(Path(old_repo).resolve())         # Restart Claude keeps the start value
+    assert saved.endswith("other-repo")
 
 
 # --- slash commands (SRS.md, section 5.4) ------------------------------------------------------

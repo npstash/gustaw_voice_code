@@ -5,6 +5,7 @@ These parts do no voice processing.
 import asyncio
 import hashlib
 import logging
+import socket
 
 import pytest
 from aiohttp import web
@@ -42,7 +43,7 @@ def test_menus(tmp_path):
         conf = copy_config(tmp_path)
         restarts = []
         menu = CommandChannel(conf, client, settings.COMPONENTS, lambda: ["state: Listening"],
-                              lambda: restarts.append(3))
+                              lambda: restarts.append(3), settings.applies_at_restart, settings.check_models)
         out = {}
         try:
             out["hello"] = await menu.handle("hello")
@@ -61,6 +62,12 @@ def test_menus(tmp_path):
             ids = [k for k, _ in conf.items()].index("discord.allowed_user_ids") + 1
             out["set_ids"] = await menu.handle(f"{ids} 111, 222")
             out["bad_value"] = await menu.handle(f"{number} maybe")
+            mode = [k for k, _ in conf.items()].index("language.mode") + 1
+            out["set_mode"] = await menu.handle(f"{mode} multilingual")
+            model = [k for k, _ in conf.items()].index("transcription.models.en") + 1
+            out["bad_model"] = await menu.handle(f"{model} nothing")
+            level = [k for k, _ in conf.items()].index("logging.levels.repair") + 1
+            out["set_repair_level"] = await menu.handle(f"{level} error")
             await menu.handle("0")
             out["server"] = await menu.handle("9")
             port = [k for k, _ in server.config.items()].index("listen.port") + 1
@@ -96,6 +103,13 @@ def test_menus(tmp_path):
     assert "guard.enabled = true" in out["set_guard"] and conf.get("guard.enabled") is True
     assert conf.get("discord.allowed_user_ids") == ["111", "222"]
     assert "not true or false" in out["bad_value"]
+    assert "guard.enabled = false (now)" in out["config"] and "language.mode = single (restart)" in out["config"]
+    assert out["set_guard"].startswith("guard.enabled = true. The change applies now.")
+    assert out["set_mode"].startswith("language.mode = multilingual. The change applies after Restart bot.")
+    assert "not in the section models" in out["bad_model"]
+    assert conf.get("transcription.models.en") == "whisper_tiny_en"      # the refused value is not kept
+    assert out["set_repair_level"].startswith("logging.levels.repair = ERROR. The change applies now.")
+    assert logs.levels_now(["repair"]) == {"repair": "ERROR"}
     assert "listen.port = 38443" in out["server"]
     assert out["server_set"].startswith("listen.port = 9000: applies at restart.")
     assert server_config["listen.port"] == 9000
@@ -155,8 +169,10 @@ def test_channel_handler_batches_and_keeps_lines_on_failure():
         try:
             logs.get("segmenter").info("before the connection")
             handler.attach(send)
-            for i in range(3):
-                logs.get("repair").info("line %d", i)
+            for word in ("alpha", "beta", "gamma"):
+                logs.get("repair").info("line %s", word)
+            for i in range(4):
+                logs.get("downloader").info("model.bin: %d%%", i * 10)
             await asyncio.sleep(0.3)
         finally:
             logs.remove_handler(handler)
@@ -167,7 +183,37 @@ def test_channel_handler_batches_and_keeps_lines_on_failure():
     text = "\n".join(sent)
     assert "INFO segmenter before the connection" in text
     assert text.count("INFO repair line") == 3
+    assert text.count("INFO downloader model.bin") == 1 and "model.bin: 0% (x4, last " in text
     assert len(sent) == 1
+
+
+def test_channel_handler_drops_the_lowest_level_with_a_summary():
+    """SRS.md, REQ-087: merge similar lines, then drop the lowest level and report the dropped lines."""
+    async def scenario():
+        sent = []
+
+        async def send(text):
+            sent.append(text)
+
+        handler = logchannel.ChannelLogHandler(period_s=0.05, keep_lines=3)
+        logs.add_handler(handler)
+        try:
+            logs.get("segmenter").error("disk full")
+            for word in ("one", "two", "three"):
+                logs.get("server_client").debug("event %s", word)
+            logs.get("feedback").info("spoken text")
+            logs.get("feedback").info("spoken text")
+            handler.attach(send)
+            await asyncio.sleep(0.2)
+        finally:
+            logs.remove_handler(handler)
+            await handler.close_async()
+        return sent
+
+    text = "\n".join(asyncio.run(scenario()))
+    assert text.splitlines()[0] == "WARNING log channel: 2 lines dropped: server_client DEBUG 2"
+    assert "ERROR segmenter disk full" in text and "DEBUG server_client event three" in text
+    assert "INFO feedback spoken text (x2, last " in text
 
 
 # --- downloader --------------------------------------------------------------------------
@@ -214,24 +260,46 @@ def test_downloader(tmp_path):
             count_second = len(requests) - count_first
             path = first[good]
             path.unlink()
-            part = folder / "model.bin.part"
+            part = folder / "model.bin.download"
             part.write_bytes(data[:1000])
             third = await downloader.fetch_all([good], folder)
+            marker = (folder / "model.bin.done").read_text(encoding="ascii")
             wrong = downloader.ModelFile("m", f"{base}/model.bin", "0" * 64)
             with pytest.raises(downloader.DownloadError):
                 await downloader.fetch_all([wrong], folder, attempts=1)
             with pytest.raises(downloader.DownloadError):
                 await downloader.fetch_all([downloader.ModelFile("x", f"{base}/missing.bin")], folder, attempts=1)
-            return first, second, third, count_second, requests, folder
+            return first, second, third, count_second, requests, folder, marker
         finally:
             await runner.cleanup()
 
-    first, second, third, count_second, requests, folder = asyncio.run(scenario())
+    first, second, third, count_second, requests, folder, marker = asyncio.run(scenario())
     path = list(first.values())[0]
     assert path.read_bytes() == data
     assert count_second == 1          # only the size check
     assert ("GET", "bytes=1000-") in requests
-    assert not (folder / "model.bin.part").exists()
+    assert not (folder / "model.bin.download").exists()
+    assert marker == str(len(data))
+    assert not (folder / "model.bin.done").exists()      # the wrong SHA-256 removed the marker
+
+
+def test_downloader_without_the_server_needs_a_completed_download(tmp_path):
+    """SRS.md, REQ-077: without the server, only a file with a correct marker is used."""
+    folder = tmp_path / "models"
+    folder.mkdir()
+    with socket.socket() as probe:                        # a closed port: the connection fails at once
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    model_file = downloader.ModelFile("m", f"http://127.0.0.1:{port}/files/model.bin")
+    target = folder / "model.bin"
+    target.write_bytes(b"x" * 100)
+    with pytest.raises(downloader.DownloadError):        # no marker: not a completed download
+        asyncio.run(downloader.fetch_all([model_file], folder, attempts=1))
+    (folder / "model.bin.done").write_text("100", encoding="ascii")
+    assert asyncio.run(downloader.fetch_all([model_file], folder, attempts=1))[model_file] == target
+    target.write_bytes(b"x" * 50)                         # the file changed after the download
+    with pytest.raises(downloader.DownloadError):
+        asyncio.run(downloader.fetch_all([model_file], folder, attempts=1))
 
 
 def test_model_plan(tmp_path):

@@ -24,7 +24,7 @@ from .feedback import Feedback, message
 from .logchannel import ChannelLogHandler, pack
 from .menus import CommandChannel
 from .segmenter import Segmenter, Utterance
-from .server_client import NotIdle, ServerClient, ServerError, Unreachable
+from .server_client import DeliveryFailed, ServerClient
 
 log_watchdog = logs.get("watchdog")
 log_capture = logs.get("voice_capture")
@@ -36,6 +36,7 @@ log_server = logs.get("server_client")
 LISTENING, WORKING, SPEAKING = "Listening", "Working", "Speaking"
 END_NOTICES = ("command_failed", "command_dropped", "lifecycle")
 RESTART = 3
+HOURGLASS = "\N{HOURGLASS WITH FLOWING SAND}"
 
 
 @dataclass
@@ -56,9 +57,11 @@ class VoiceBot:
         self.discord = discord
         self.Downmixer = Downmixer
         self.conf = conf
-        self.get = conf.get
+        # The keys that apply only after Restart bot keep their start values (DESIGN.md, section 8.5).
+        self.values = cfg.StartValues(conf, settings.applies_at_restart)
+        self.get = self.values.get
         self.secrets = secrets
-        self.plan = ModelPlan(conf.get, settings.MODELS_DIR)
+        self.plan = ModelPlan(self.get, settings.MODELS_DIR)
         self.language = self.get("language.default")
         self.turns = repair.Turns(int(self.get("repair.context_turns")))
         self.transcriber = WhisperTranscriber(int(self.get("transcription.threads")))
@@ -82,7 +85,8 @@ class VoiceBot:
                                  lambda: float(self.get("feedback.status_cooldown_s")))
         self.feedback.language = self.language
         self.channel_log = ChannelLogHandler()
-        self.menu = CommandChannel(conf, self.server, settings.COMPONENTS, self._bot_status, self.restart)
+        self.menu = CommandChannel(conf, self.server, settings.COMPONENTS, self._bot_status, self.restart,
+                                   settings.applies_at_restart, settings.check_models)
 
         self._segmenters: dict[int, Segmenter] = {}
         self._downmixers: dict[int, Any] = {}
@@ -94,6 +98,9 @@ class VoiceBot:
         self._current: tuple[str, str] | None = None     # (command ID, text)
         self._command_done: asyncio.Event = asyncio.Event()
         self._unreachable_spoken = False
+        self._delivering = 0                 # commands in delivery (SRS.md, REQ-027)
+        self._hourglass: set[int] = set()    # the IDs of the typed messages that show the hourglass
+        self._reaction_lock = asyncio.Lock()
         self._vc = None
         self._voice_lock = asyncio.Lock()
         self._tasks: list[asyncio.Task] = []
@@ -251,7 +258,7 @@ class VoiceBot:
             try:
                 if job.utterance is not None:
                     await self._voice_job(job)
-                elif await self._send(job.text, self.get("discord.typed_mode")):
+                elif await self._send(job.text, self.get("discord.typed_mode"), job.message):
                     await self._react(job.message)
             except Exception:  # noqa: BLE001 - one failure must not stop the bot
                 log_feedback.exception("The command failed in the bot")
@@ -297,22 +304,53 @@ class VoiceBot:
         except Exception as exc:  # noqa: BLE001 - for example no permission to add reactions
             log_server.warning("The reaction was not added: %s", exc)
 
-    async def _send(self, text: str, mode: str = "voice") -> bool:
-        """Send a command to the server. Return True if the server accepted it."""
+    def _delivery_text(self, reason: str, final: bool) -> str:
+        """The reason of a delivery failure, then "please wait" or "delivery failed" (SRS.md, REQ-027)."""
+        return f"{message(reason, self.language)} {message('delivery_failed' if final else 'retrying', self.language)}"
+
+    async def _set_hourglass(self, msg, on: bool) -> None:
+        """Show or remove the hourglass of a typed command that waits for the busy server (SRS.md, REQ-045)."""
+        if msg is None:
+            return
+        key = getattr(msg, "id", None) or id(msg)
+        async with self._reaction_lock:
+            if (key in self._hourglass) == on:
+                return
+            try:
+                if on:
+                    self._hourglass.add(key)
+                    await msg.add_reaction(HOURGLASS)
+                else:
+                    self._hourglass.discard(key)
+                    await msg.remove_reaction(HOURGLASS, self.bot.user)
+            except Exception as exc:  # noqa: BLE001 - for example no permission to add reactions
+                log_server.warning("The hourglass was not changed: %s", exc)
+
+    async def _send(self, text: str, mode: str = "voice", msg=None) -> bool:
+        """Send a command to the server. Return True if the server accepted it.
+
+        While the command waits, speak the reason every DELIVERY_NOTICE_INTERVAL.
+        A typed command (``msg``) waits in a queue with the hourglass while the server is busy.
+        """
+        def waiting(reason: str) -> None:
+            asyncio.get_running_loop().create_task(self.feedback.say(self._delivery_text(reason, False)))
+
+        queued = None
+        if msg is not None:
+            def queued(on: bool) -> None:
+                asyncio.get_running_loop().create_task(self._set_hourglass(msg, on))
+
+        self._delivering += 1
         try:
-            command_id = await self.server.send_command(text, mode)
-        except NotIdle as exc:
-            log_server.warning("Command not sent: %s", exc)
-            await self.feedback.say_key("stopped" if "stopped" in str(exc) else "busy")
-            return False
-        except Unreachable as exc:
+            command_id = await self.server.send_command(text, mode, on_wait=waiting, on_queued=queued)
+        except DeliveryFailed as exc:
             log_server.error("Command not sent: %s", exc)
-            await self.feedback.say_key("unreachable")
+            await self._set_hourglass(msg, False)
+            await self.feedback.say(self._delivery_text(exc.reason, True))
             return False
-        except ServerError as exc:
-            log_server.error("Command not sent: %s", exc)
-            await self.feedback.say_key("failed")
-            return False
+        finally:
+            self._delivering -= 1
+        await self._set_hourglass(msg, False)
         self._current = (command_id, text)
         self._command_done.clear()
         self._server_working = True
@@ -332,7 +370,9 @@ class VoiceBot:
         self._update_state()
         if not self._unreachable_spoken:
             self._unreachable_spoken = True
-            asyncio.get_running_loop().create_task(self.feedback.say_key("unreachable"))
+            # A command in delivery speaks the reason itself (SRS.md, REQ-027 and REQ-042).
+            if not self._delivering:
+                asyncio.get_running_loop().create_task(self.feedback.say_key("unreachable"))
 
     async def _server_event(self, event: str, body: dict) -> None:
         if event == "state":
@@ -566,10 +606,10 @@ class VoiceBot:
             text = msg.content.strip()
             if not text:
                 return
-            if self.state != LISTENING:
-                log_server.info("Typed text discarded (state %s): %s", self.state, text)
-                return
+            # Accept typed commands in each state (SRS.md, REQ-045 and REQ-053). They wait in the queue.
             log_server.info("Typed command: %s", text)
+            if self.server.state == "working":
+                await self._set_hourglass(msg, True)
             self._pipeline_busy = True
             self._update_state()
             self._jobs.put_nowait(Job(msg.author.id, text=text, message=msg))

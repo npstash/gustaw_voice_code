@@ -4,7 +4,7 @@
 #   run.sh cli                  the command-line mode: commands from standard input
 #   run.sh test [pytest args]   install the dev requirements and run the tests
 #   run.sh native               build whisper.cpp and llama.cpp from source, without AVX
-# The loop: get the latest main, update the venv, start the bot, then read the exit code:
+# The loop: get the latest commit of the current branch, update the venv, start the bot, then read the exit code:
 # 0 stops the launcher, 3 restarts at once, another code restarts after 10 seconds.
 set -uo pipefail
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -12,7 +12,8 @@ cd "$dir"
 log="$dir/.local_assets/logs/launcher.log"
 mkdir -p "$(dirname "$log")"
 
-note() { printf '%s launcher %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$log"; }
+# Write each step to the console and to the launcher log (SRS.md, REQ-075).
+note() { printf '%s launcher %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "$log"; }
 
 # The server and the bot share the clone. When both restart together, one git pull can fail.
 # Try again after a wait that differs between the two launchers.
