@@ -2,6 +2,8 @@
 
 The required behaviour of Voice Code. The containers are the **voice client** (the Discord bot) and the **Claude server**. See [DESIGN.md](DESIGN.md), section 4. A requirement for "the system" applies to both.
 
+**Requirement format:** EARS
+
 Values are uppercase names. Their defaults are in [Default values](#default-values), or in the document that the table names.
 
 ---
