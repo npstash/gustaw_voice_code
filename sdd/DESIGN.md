@@ -141,9 +141,9 @@ flowchart TD
 
 | Component | Responsibility |
 | --- | --- |
-| `api` | The HTTPS API and the event stream. Basic authentication. Checks each message against the schemas. Sends a keep-alive comment every KEEP_ALIVE. |
+| `api` | The HTTPS API and the event stream. Basic authentication. Checks each message against the schemas. Sends a keep-alive comment every KEEP_ALIVE (15 s). |
 | `session` | The Claude session: start, resume, stop, commands, slash commands, permissions. The watchdog: resume after a crash, silence restart (QAS-005, QAS-006). |
-| `hub` | Sends events to each subscribed client. Keeps the last reply for REPLY_REPLAY. Sends the server log lines as `log` events, a maximum of LOG_EVENT_RATE in each second. |
+| `hub` | Sends events to each subscribed client. Keeps the last reply for REPLY_REPLAY (600 s). Sends the server log lines as `log` events, a maximum of LOG_EVENT_RATE (20 events/s) in each second. |
 | `status` | Makes the short status texts from tool use and text blocks. Makes the approval log lines. |
 | `language` | Detects the language of each reply with `lingua-language-detector` (REQ-002 to REQ-004). |
 | `slash` | Finds a slash command in a command text (REQ-132). |
@@ -240,10 +240,10 @@ flowchart TD
 
 Repair:
 
-- Repair is optional (REPAIR_ENABLED). It is off on the target machine: one repair took 64 s and changed the meaning of the command (2026-10-07).
+- Repair is optional (REPAIR_ENABLED (false)). It is off on the target machine: one repair took 64 s and changed the meaning of the command (2026-10-07).
 - Engine: llama.cpp through `llama-cpp-python`. Model: Qwen2.5-0.5B-Instruct, 4-bit Q4_K_M.
 - The prompt asks for one cleaned instruction on one line. It fixes misheard technical and git words. It must never add intent. The prompt is in the current language.
-- The prompt gets the last REPAIR_CONTEXT_TURNS turns. A turn is one command and its reply, in memory. If the prompt is longer than REPAIR_CONTEXT_TOKENS, the oldest turns go first.
+- The prompt gets the last REPAIR_CONTEXT_TURNS (3) turns. A turn is one command and its reply, in memory. If the prompt is longer than REPAIR_CONTEXT_TOKENS (2048 tokens), the oldest turns go first.
 - The model writes a dash for unusable input. The client changes it to an empty text (REQ-025).
 - Without repair, the text after the guard goes to the Claude server.
 
@@ -251,17 +251,17 @@ Repair:
 
 ### 6.1 Container interfaces
 
-**Claude server: HTTPS API.** Each request needs HTTP basic authentication. Port SERVER_PORT on SERVER_HOST. Section 8.3 gives the schema of each message.
+**Claude server: HTTPS API.** Each request needs HTTP basic authentication. Port SERVER_PORT (38443) on SERVER_HOST (`0.0.0.0`). Section 8.3 gives the schema of each message.
 
 | Operation | Description |
 | --- | --- |
 | `POST /commands` | Body `CommandRequest`. Starts a command. Answer `202` `CommandAccepted`: `accepted`, or `duplicate` for the ID of the last command (runs nothing). `409` `busy` in a state other than `idle`. |
-| `GET /events` | SSE stream of `state`, `status`, `reply`, `notice` and `log` events. At each connection: the current `state`, then the last reply if it is not older than REPLY_REPLAY and was not sent. Only live events. A keep-alive comment every KEEP_ALIVE. |
+| `GET /events` | SSE stream of `state`, `status`, `reply`, `notice` and `log` events. At each connection: the current `state`, then the last reply if it is not older than REPLY_REPLAY (600 s) and was not sent. Only live events. A keep-alive comment every KEEP_ALIVE (15 s). |
 | `GET /status` | `ServerStatus`: uptime, git commit, session state and ID, current command, current language. |
 | `POST /session/start` | Opens the Claude session and resumes the saved session. `SessionResult`. |
 | `POST /session/stop` | Interrupts the running command, then closes the session. `SessionResult`. |
 | `POST /session/restart` | Stop, then start. `SessionResult`. |
-| `POST /server/restart` | `RestartResult`, then the server ends with RESTART_EXIT_CODE. |
+| `POST /server/restart` | `RestartResult`, then the server ends with RESTART_EXIT_CODE (3). |
 | `GET /config` | `ConfigValues`: all configuration values. The configuration holds no secrets. |
 | `GET /config/{key}` | `ConfigValue`: one value. Dotted key, e.g. `claude.model`. |
 | `PUT /config/{key}` | Body `ConfigSetRequest`. Applies the value at once and saves it. `ConfigSetResult` with `applied`: `now` or `at_restart`. |
@@ -512,9 +512,9 @@ The server keeps no status or notice events.
 | --- | --- | --- |
 | Bot state | memory | Listening, Working or Speaking |
 | Latest status | memory | The last `status` event |
-| Repair turns | memory | The last REPAIR_CONTEXT_TURNS commands and replies |
+| Repair turns | memory | The last REPAIR_CONTEXT_TURNS (3 turns) commands and replies |
 | Loaded models | memory | The Piper voices and the language of the loaded models |
-| Log buffer | memory | Up to LOG_BUFFER_LINES lines that wait for the log channel, and the counts of the dropped lines |
+| Log buffer | memory | Up to LOG_BUFFER_LINES (500) lines that wait for the log channel, and the counts of the dropped lines |
 
 ### 8.3 Message schemas
 
@@ -725,19 +725,19 @@ Each process container has one YAML file, `config/config.yaml`. A relative path 
 
 | Section | Container | Content |
 | --- | --- | --- |
-| `listen` | server | SERVER_HOST, SERVER_PORT, the certificate file |
-| `server` | server | REPLY_REPLAY |
-| `server` | client | SERVER_URL, the certificate file, RECONNECT_INTERVAL |
-| `claude` | server | CLAUDE_REPO, CLAUDE_GIT_CREDENTIALS, PERMISSION_MODE, CLAUDE_MODEL, CLAUDE_EFFORT, VOICE_MODE_PREFIX, SILENCE_RESTART |
-| `discord` | client | Guild ID; IDs of the voice, text, log and command channels; ALLOWED_USERS, TYPED_MODE |
-| `segmenter` | client | VAD_FRAME, VAD_AGGRESSIVENESS, PACKET_GAP, SILENCE_TIMEOUT, MIN_UTTERANCE, MAX_UTTERANCE |
-| `guard` | client | GUARD_ENABLED, GUARD_PHRASE |
-| `language` | both | LANGUAGE_MODE (client), SUPPORTED_LANGUAGES, LANGUAGE_THRESHOLD (server), DEFAULT_LANGUAGE (both) |
-| `transcription` | client | The Whisper model of each language, TRANSCRIPTION_THREADS |
-| `repair` | client | REPAIR_ENABLED, the model, REPAIR_MAX_TOKENS, REPAIR_TEMPERATURE, REPAIR_CONTEXT_TOKENS, REPAIR_CONTEXT_TURNS |
-| `feedback` | client | The Piper voice of each language, NARRATION_INTERVAL, STATUS_COOLDOWN |
-| `watchdog` | both | HEARTBEAT; VOICE_REJOIN (client); CLAUDE_RESTART_BACKOFF, CLAUDE_MAX_RESTARTS (server) |
-| `logging` | both | The level of each component: LOG_LEVEL (client), SERVER_LOG_LEVEL (server). It selects the lines that go out: to the log channel (client), to the clients (server). |
+| `listen` | server | SERVER_HOST (`0.0.0.0`), SERVER_PORT (38443), the certificate file |
+| `server` | server | REPLY_REPLAY (600 s) |
+| `server` | client | SERVER_URL (`https://192.168.100.207:38443`), the certificate file, RECONNECT_INTERVAL (5 s) |
+| `claude` | server | CLAUDE_REPO, CLAUDE_GIT_CREDENTIALS, PERMISSION_MODE (`auto`), CLAUDE_MODEL (`opus`), CLAUDE_EFFORT (`medium`), VOICE_MODE_PREFIX, SILENCE_RESTART (3600 s) |
+| `discord` | client | Guild ID; IDs of the voice, text, log and command channels; ALLOWED_USERS (the owner), TYPED_MODE (`text`) |
+| `segmenter` | client | VAD_FRAME (20 ms), VAD_AGGRESSIVENESS (2), PACKET_GAP (2000 ms), SILENCE_TIMEOUT (2000 ms), MIN_UTTERANCE (500 ms), MAX_UTTERANCE (90000 ms) |
+| `guard` | client | GUARD_ENABLED (false), GUARD_PHRASE (`do it`) |
+| `language` | both | LANGUAGE_MODE (`single`, client), SUPPORTED_LANGUAGES (`en`, `pl`), LANGUAGE_THRESHOLD (0.70, server), DEFAULT_LANGUAGE (`en`, both) |
+| `transcription` | client | The Whisper model of each language, TRANSCRIPTION_THREADS (4) |
+| `repair` | client | REPAIR_ENABLED (false), the model, REPAIR_MAX_TOKENS (640 tokens), REPAIR_TEMPERATURE (0.0), REPAIR_CONTEXT_TOKENS (2048 tokens), REPAIR_CONTEXT_TURNS (3 turns) |
+| `feedback` | client | The Piper voice of each language, NARRATION_INTERVAL (15 s), STATUS_COOLDOWN (10 s) |
+| `watchdog` | both | HEARTBEAT (60 s); VOICE_REJOIN (10 s, client); CLAUDE_RESTART_BACKOFF (1, 5, 30 s), CLAUDE_MAX_RESTARTS (3, server) |
+| `logging` | both | The level of each component: LOG_LEVEL (INFO, client), SERVER_LOG_LEVEL (ERROR, server). It selects the lines that go out: to the log channel (client), to the clients (server). |
 | `models` | client | The files of each model: URL and an optional SHA-256 |
 | `credentials` | both | The vault home and the vault entry of each secret |
 
@@ -775,7 +775,7 @@ All local files are in the gitignored `.local_assets/` of each component.
 
 | File | Component | Content |
 | --- | --- | --- |
-| `logs/` | both | Log files with all levels (LOG_FILE_SIZE, LOG_FILE_COUNT) and the launcher log |
+| `logs/` | both | Log files with all levels (LOG_FILE_SIZE (5 MB), LOG_FILE_COUNT (5 files)) and the launcher log |
 | `state/session.json` | server | The saved session ID |
 | `tls/` | server | The private key, only while the server loads it |
 | `models/` | client | The model files of the downloader |
@@ -820,8 +820,8 @@ The hardware will change. The memory measurements of 2026-10-07 are not a requir
 ### 9.2 Processes and network
 
 - Windows Task Scheduler starts both launchers at boot, also when nobody logs in. The scripts are in [components/common/tasks](../components/common/tasks/).
-- The server listens on SERVER_HOST, port SERVER_PORT. A client on another machine needs a Windows Firewall rule for the port.
-- The server uses a self-signed certificate, committed in [components/common/tls/server.crt](../components/common/tls/server.crt): ECDSA P-256, valid CERT_VALIDITY. The private key is in the vault.
+- The server listens on SERVER_HOST (`0.0.0.0`), port SERVER_PORT (38443). A client on another machine needs a Windows Firewall rule for the port.
+- The server uses a self-signed certificate, committed in [components/common/tls/server.crt](../components/common/tls/server.crt): ECDSA P-256, valid CERT_VALIDITY (10 years). The private key is in the vault.
 - At start, the server writes the key to `.local_assets/tls/` with access for its own account only, loads it and deletes the file.
 - The voice client trusts only the committed certificate and does not check the host name.
 - Connections to public services (Discord, Hugging Face) use the certificate check of the OS through `truststore`.

@@ -12,25 +12,25 @@ Tests on the target machine: create them as tests that the owner runs on the tar
 
 - **Quality attribute:** Performance
 - **Source of stimulus:** The user
-- **Stimulus:** Ends a spoken command of SAMPLE_SPEECH_LENGTH of speech. The voice client detects the end of the utterance.
+- **Stimulus:** Ends a spoken command of SAMPLE_SPEECH_LENGTH (30 s) of speech. The voice client detects the end of the utterance.
 - **Environment:** Normal operation on the target machine. Guard and repair as in the configuration.
 - **Artifact:** Voice client: audio layer and server layer
 - **Response:** The voice client transcribes the utterance, applies the guard and the repair, and sends the command to the Claude server.
-- **Response measure:** Time from the detection of the end of the utterance to the send of the command ≤ SPEECH_TO_COMMAND_MAX
+- **Response measure:** Time from the detection of the end of the utterance to the send of the command ≤ SPEECH_TO_COMMAND_MAX (2 s)
 - **Related ADR:** —
-- **Verification (test):** **MISSING:** a test on the target machine, without Discord, with a sample speech file of SAMPLE_SPEECH_LENGTH.
+- **Verification (test):** **MISSING:** a test on the target machine, without Discord, with a sample speech file of SAMPLE_SPEECH_LENGTH (30 s).
 
 ## QAS-002 — Time from reply to speech
 
 - **Quality attribute:** Performance
 - **Source of stimulus:** The Claude server
-- **Stimulus:** Sends a reply of SAMPLE_REPLY_WORDS words.
+- **Stimulus:** Sends a reply of SAMPLE_REPLY_WORDS (200) words.
 - **Environment:** Normal operation on the target machine. The models of the reply language are loaded.
 - **Artifact:** Voice client: server layer, feedback, speech engine
 - **Response:** The voice client starts to transmit the speech of the reply.
-- **Response measure:** Time from the receipt of the reply to the start of the speech transmission ≤ REPLY_TO_SPEECH_MAX
+- **Response measure:** Time from the receipt of the reply to the start of the speech transmission ≤ REPLY_TO_SPEECH_MAX (0.5 s)
 - **Related ADR:** —
-- **Verification (test):** **MISSING:** a test on the target machine, without Discord, with a sample reply of SAMPLE_REPLY_WORDS words.
+- **Verification (test):** **MISSING:** a test on the target machine, without Discord, with a sample reply of SAMPLE_REPLY_WORDS (200) words.
 
 ## QAS-003 — Push of server events
 
@@ -63,8 +63,8 @@ Tests on the target machine: create them as tests that the owner runs on the tar
 - **Stimulus:** The process ends.
 - **Environment:** Normal operation, with or without an open command.
 - **Artifact:** Claude server: session and its watchdog
-- **Response:** The server resumes the saved session after each value of CLAUDE_RESTART_BACKOFF in turn. After more than CLAUDE_MAX_RESTARTS failures in CLAUDE_RESTART_WINDOW, it stops the retries, logs an ERROR and sends a notice.
-- **Response measure:** First resume after the first value of CLAUDE_RESTART_BACKOFF. No retry after the limit.
+- **Response:** The server resumes the saved session after each value of CLAUDE_RESTART_BACKOFF (1, 5, 30 s) in turn. After more than CLAUDE_MAX_RESTARTS (3) failures in CLAUDE_RESTART_WINDOW (10 min), it stops the retries, logs an ERROR and sends a notice.
+- **Response measure:** First resume after the first value of CLAUDE_RESTART_BACKOFF (1, 5, 30 s). No retry after the limit.
 - **Related ADR:** —
 - **Verification (test):** `test_crash_resumes_session_and_fails_open_command`, `test_repeated_crashes_stop_the_retries`, `test_failed_resume_starts_new_session_and_sends_the_command_again`
 
@@ -72,11 +72,11 @@ Tests on the target machine: create them as tests that the owner runs on the tar
 
 - **Quality attribute:** Availability
 - **Source of stimulus:** Claude Code
-- **Stimulus:** Sends no event for SILENCE_RESTART while a command is open.
+- **Stimulus:** Sends no event for SILENCE_RESTART (3600 s) while a command is open.
 - **Environment:** A command is open.
 - **Artifact:** Claude server: session and its watchdog; launcher
-- **Response:** The server sends a notice of kind `command_dropped`, logs an ERROR and ends with RESTART_EXIT_CODE. The launcher starts it again, and it resumes the saved session. The dropped command is not sent again.
-- **Response measure:** Restart at SILENCE_RESTART after the last event. The dropped command runs 0 more times.
+- **Response:** The server sends a notice of kind `command_dropped`, logs an ERROR and ends with RESTART_EXIT_CODE (3). The launcher starts it again, and it resumes the saved session. The dropped command is not sent again.
+- **Response measure:** Restart at SILENCE_RESTART (3600 s) after the last event. The dropped command runs 0 more times.
 - **Related ADR:** —
 - **Verification (test):** `test_silence_check_drops_command_and_restarts`
 
@@ -87,8 +87,8 @@ Tests on the target machine: create them as tests that the owner runs on the tar
 - **Stimulus:** The event stream breaks.
 - **Environment:** Normal operation. A reply can be ready while the client is not connected.
 - **Artifact:** Voice client: server layer and watchdog; Claude server: event hub
-- **Response:** The client speaks "unreachable" one time and connects again every RECONNECT_INTERVAL. At each connection, the server sends its state, then the last reply one time if it is not older than REPLY_REPLAY and was not sent.
-- **Response measure:** Interval between tries = RECONNECT_INTERVAL. A reply not older than REPLY_REPLAY reaches the client 1 time.
+- **Response:** The client speaks "unreachable" one time and connects again every RECONNECT_INTERVAL (5 s). At each connection, the server sends its state, then the last reply one time if it is not older than REPLY_REPLAY (600 s) and was not sent.
+- **Response measure:** Interval between tries = RECONNECT_INTERVAL (5 s). A reply not older than REPLY_REPLAY (600 s) reaches the client 1 time.
 - **Related ADR:** [ADR-20261003-162900-00](adr/ADR-20261003-162900-00.md)
 - **Verification (test):** `test_reconnect_after_the_stream_breaks`, `test_server_not_reachable`, `test_server_not_reachable_is_spoken_once`, `test_last_reply_replay`, `test_reply_too_old_is_not_replayed`
 
@@ -99,8 +99,8 @@ Tests on the target machine: create them as tests that the owner runs on the tar
 - **Stimulus:** The voice connection of the bot ends.
 - **Environment:** An allowed user is in the voice channel.
 - **Artifact:** Voice client: bot watchdog
-- **Response:** The voice client joins again every VOICE_REJOIN and logs each try.
-- **Response measure:** Interval between tries = VOICE_REJOIN
+- **Response:** The voice client joins again every VOICE_REJOIN (10 s) and logs each try.
+- **Response measure:** Interval between tries = VOICE_REJOIN (10 s)
 - **Related ADR:** —
 - **Verification (test):** **MISSING:** no automatic test. `test_voice_presence_joins_for_allowed_users_and_leaves_when_empty` covers only the presence.
 
@@ -170,14 +170,14 @@ Tests on the target machine: create them as tests that the owner runs on the tar
 
 | ID | Attribute | Measure | ADR | Test |
 | :-: | :-: | :-: | :-: | :-: |
-| QAS-001 | Performance | ≤ SPEECH_TO_COMMAND_MAX | — | **MISSING** |
-| QAS-002 | Performance | ≤ REPLY_TO_SPEECH_MAX | — | **MISSING** |
+| QAS-001 | Performance | ≤ SPEECH_TO_COMMAND_MAX (2 s) | — | **MISSING** |
+| QAS-002 | Performance | ≤ REPLY_TO_SPEECH_MAX (0.5 s) | — | **MISSING** |
 | QAS-003 | Performance | ≤ EVENT_PUSH_MAX | — | **MISSING** |
 | QAS-004 | Reliability | 1 run | ADR-20261003-162900-00 | yes |
 | QAS-005 | Availability | backoff, limit | — | yes |
-| QAS-006 | Availability | restart at SILENCE_RESTART | — | yes |
-| QAS-007 | Availability | RECONNECT_INTERVAL, 1 replay | ADR-20261003-162900-00 | yes |
-| QAS-008 | Availability | VOICE_REJOIN | — | **MISSING** |
+| QAS-006 | Availability | restart at SILENCE_RESTART (3600 s) | — | yes |
+| QAS-007 | Availability | RECONNECT_INTERVAL (5 s), 1 replay | ADR-20261003-162900-00 | yes |
+| QAS-008 | Availability | VOICE_REJOIN (10 s) | — | **MISSING** |
 | QAS-009 | Security | 0 effects | — | yes |
 | QAS-010 | Security | 0 accepted | — | **MISSING** |
 | QAS-011 | Security | 0 secret values | — | partial |
