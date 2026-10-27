@@ -1,0 +1,17 @@
+# Python virtual environments
+.venv/
+venv/
+
+# Python bytecode and build metadata
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Generated and intermediate files (rule deliverables-only)
+.local_assets/
+
+# Test caches
+.pytest_cache/
+
+# Atomic-write leftovers
+*.tmp
