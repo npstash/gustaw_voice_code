@@ -246,8 +246,12 @@ async def file_server(requests, api_ok=True):
         requests.append(("API", request.path, None, request.headers.get("Authorization")))
         if not api_ok[0] if isinstance(api_ok, list) else not api_ok:
             return web.Response(status=503)
+        if "cursor" not in request.query:     # the first page links to the second page
+            next_url = f"{request.scheme}://{request.host}{request.path}?recursive=1&cursor=2"
+            return web.json_response(
+                [{"type": "file", "path": "weights/model.bin", "size": len(data), "lfs": {"oid": digest}}],
+                headers={"Link": f'<{next_url}>; rel="next"'})
         return web.json_response([
-            {"type": "file", "path": "weights/model.bin", "size": len(data), "lfs": {"oid": digest}},
             {"type": "file", "path": "config.json", "size": len(data)},
             {"type": "file", "path": ".gitattributes", "size": 10},
             {"type": "directory", "path": "weights"}])

@@ -70,11 +70,15 @@ async def repo_files(http: aiohttp.ClientSession, name: str, entry: dict, folder
     wanted = list(entry.get("files") or [])
     manifest = Path(folder) / name / MANIFEST
     try:
-        url = f"{HF}/api/models/{repo}/tree/{revision}?recursive=1"
-        async with http.get(url, headers=headers) as response:
-            if response.status >= 400:
-                raise DownloadError(f"{repo}@{revision}: the file list gives {response.status}")
-            tree = await response.json()
+        url: str | None = f"{HF}/api/models/{repo}/tree/{revision}?recursive=1"
+        tree: list = []
+        while url:                            # the API gives a large list in pages
+            async with http.get(url, headers=headers) as response:
+                if response.status >= 400:
+                    raise DownloadError(f"{repo}@{revision}: the file list gives {response.status}")
+                tree += await response.json()
+                following = response.links.get("next")
+                url = str(following["url"]) if following else None
         listing = {item["path"]: {"size": item.get("size"), "sha256": (item.get("lfs") or {}).get("oid")}
                    for item in tree if item.get("type") == "file"}
         manifest.parent.mkdir(parents=True, exist_ok=True)

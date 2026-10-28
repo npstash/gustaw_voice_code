@@ -32,6 +32,17 @@ Check from Windows on 2026-10-27: `nuc15` (LLMNR) and `nuc15.local` (mDNS) resol
 - Samba keeps its own password. If the Linux password of `nestor` changes, run `sudo smbpasswd nestor` with the new password.
 - 2026-10-27: the stock part of the Ubuntu `smb.conf` set `map to guest = bad user` later in `[global]` (line 111). It is changed to `map to guest = never`: else Windows logs in with the Windows account, gets a guest session and blocks it, instead of asking for the login. Undo: restore the backup of `smb.conf`.
 
+## Voice Code on nuc15 (user files, no system change)
+
+| Date | Item | Undo |
+| --- | --- | --- |
+| 2026-10-27 | `~/repos/personal_workspace`: pulled to the new structure. The submodule URLs use SSH (`git config submodule.<path>.url git@github.com:...` in the clone only). `projects/voice_code`, `shared` and `vaults/vault-voice_code` are on the branch `main`, for the launcher. | `git config --unset submodule.<path>.url` |
+| 2026-10-28 | `~/repos/personal_workspace/shared/tools/auth/.venv`: made with the `uv` of the benchmark folder (`uv venv --seed`), because the host has no `python3.14-venv`. | Delete the folder |
+| 2026-10-28 | The clone is enrolled in `vault-voice_code` as `nuc15`: plain key file `vaults/vault-voice_code/clone.nuc15.key` (mode 600). | `run.sh --vault-home vaults/vault-voice_code revoke nuc15` in a trusted clone; delete the key file |
+| 2026-10-28 | `~/repos/claude-code/personal_workspace-01`: the working repository of Claude (CLAUDE_REPO), a clone of `personal_workspace` with an HTTPS remote. | Delete the folder |
+| 2026-10-28 | `~/repos/personal_workspace/projects/voice_code/.env`: `CLAUDE_REPO`. | Delete the file |
+| 2026-10-28 | Docker images `voice-code-server` and `voice-code-client`, built by the launchers. | `docker image rm voice-code-server voice-code-client` |
+
 ## NAS content
 
 | Path | Content |
