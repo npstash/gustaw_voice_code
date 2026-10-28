@@ -22,6 +22,8 @@ Access during the setup: a temporary SSH helper (not committed) with the vault e
 | 2026-10-27 | New file `/etc/systemd/resolved.conf.d/voicecode-lan-names.conf`: `LLMNR=yes`, `MulticastDNS=yes` | Windows resolves the bare name `nuc15` with LLMNR; Explorer opens the discovered device by that name | `sudo rm /etc/systemd/resolved.conf.d/voicecode-lan-names.conf`, then `sudo systemctl restart systemd-resolved` |
 | 2026-10-27 | New file `/etc/systemd/network/10-netplan-wlo1.network.d/voicecode-mdns.conf`: `MulticastDNS=yes` for the Wi-Fi link | mDNS on the link: `nuc15.local` | `sudo rm -r /etc/systemd/network/10-netplan-wlo1.network.d`, then `sudo networkctl reload` |
 
+| 2026-10-27 | The owner installed Docker: `apt-get install -y docker.io docker-compose-v2 docker-buildx` (docker.io 29.1.3, Compose 2.40.3, buildx 0.30.1, with containerd and runc). The user `nestor` is in the group `docker`. The service `docker` is enabled | The containers of Voice Code (DESIGN.md, section 9) | `sudo apt-get purge docker.io docker-compose-v2 docker-buildx containerd runc`, `sudo gpasswd -d nestor docker`, `sudo rm -rf /var/lib/docker` (deletes all images) |
+
 The firewall (`ufw`) is inactive. It was not changed.
 
 Check from Windows on 2026-10-27: `nuc15` (LLMNR) and `nuc15.local` (mDNS) resolve to 192.168.100.209; `net view \\nuc15` lists the share.

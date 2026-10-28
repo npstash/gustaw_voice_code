@@ -7,7 +7,7 @@ Each item is open. When an item is done, remove it and record the decisions in [
 - The server makes a status from each text block of Claude: the first words of the block.
 - For a short reply, for example "Hello.", the status is the full reply. The bot can speak the status, then the reply.
 - Proposal (2026-10-10, not decided): make the status only from thinking and tool activity, not from reply text. Write each spoken line at INFO, so that the log can confirm the case.
-- Source: a Claude session on zotac1 (the earlier target machine) wrote this proposal into `OPEN_ITEMS.md` on the branch `claude-code-01` of another clone. That branch is not pushed.
+- Source: a Claude session on zotac2 (the earlier target machine, 192.168.100.208) wrote this proposal into `OPEN_ITEMS.md` on the branch `claude-code-01` of another clone. That branch is not pushed.
 
 ## No audio after a rejoin of the voice channel
 

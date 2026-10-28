@@ -294,9 +294,11 @@ All operations except `GET /events` are stateless REST requests.
 | `run.sh` | Host: runs the launcher loop of the voice client (section 7.6). |
 | `run.sh cli` | Host: the command-line mode in the container of the voice client: commands on standard input, events on standard output (UI-04). |
 | `run.sh qas` | Host: the tests on the target machine in the container of the voice client (QAS-001, QAS-002, QAS-014, QAS-015). |
+| `run.sh build` | Host: builds the image one time from the current commit. |
+| `run.sh download` | Host: only the model download (REQ-077), in the container. |
 | `run.sh test` | Installs the test dependencies in a venv and runs the tests. CI uses it. |
 
-**Claude server: launcher.** `run.sh` runs the launcher loop of the server on the host. `test` runs the tests in a venv.
+**Claude server: launcher.** `run.sh` runs the launcher loop of the server on the host. `build` builds the image one time. `test` runs the tests in a venv.
 
 **common: launcher.** `test` runs the tests. `cert` makes a new server key pair.
 

@@ -3,6 +3,8 @@
 #   launcher.sh <part>               the loop: git pull, image build, container run, exit code
 #   launcher.sh <part> cli           one run of the command-line mode in the container (voice client)
 #   launcher.sh <part> qas [args]    one run of the tests on the target machine in the container (voice client)
+#   launcher.sh <part> build         build the image one time, from the current commit
+#   launcher.sh <part> download      one run of the model download in the container (voice client)
 # <part> is claude_code_server or discord_voice_code.
 # The loop: exit code 0 stops the launcher, 3 restarts at once, another code restarts after 10 seconds.
 set -uo pipefail
@@ -69,6 +71,11 @@ build() {
 }
 
 case "$mode" in
+    build)
+        build 2>&1 | tee -a "$log"
+        exit "${PIPESTATUS[0]}" ;;
+    download)
+        exec docker compose --project-directory "$project" -f "$project/compose.yaml" run --rm "$service" download ;;
     cli)
         exec docker compose --project-directory "$project" -f "$project/compose.yaml" run --rm "$service" cli ;;
     qas)

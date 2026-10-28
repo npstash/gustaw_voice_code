@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Launcher of the Claude server (SRS.md, section 3; DESIGN.md, sections 6.1 and 7.6).
 #   run.sh                      on the host: the launcher loop (git pull, image build, container run)
+#   run.sh build                on the host: build the image one time
 #   run.sh test [pytest args]   in a venv: install the dev requirements and run the tests (CI)
 set -uo pipefail
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

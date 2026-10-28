@@ -640,6 +640,35 @@ class VoiceBot:
         return self.exit_code
 
 
+def fetch_models(conf: cfg.ConfigFile, secrets: vault.Secrets) -> int:
+    """Download the missing model files (SRS.md, REQ-077). Return 0, or 1 if a file is not available."""
+    plan = ModelPlan(conf.get, settings.MODELS_DIR)
+    try:
+        asyncio.run(downloader.fetch_all(conf.get("models"), plan.names(), settings.MODELS_DIR,
+                                         token=secrets.get("hf_token")))
+    except (downloader.DownloadError, OSError) as exc:
+        log_watchdog.error("Models not available: %s", exc)
+        return 1
+    return 0
+
+
+def download_main() -> int:
+    """Only the model download: run.sh download (INSTRUCTIONS.md, section 7)."""
+    try:
+        conf = settings.load()
+    except cfg.ConfigError as exc:
+        print(f"error {exc}", file=sys.stderr)
+        return 1
+    logs.setup(conf.get("logging.levels"), settings.LOG_FILE, settings.COMPONENTS)
+    logs.add_handler(logging.StreamHandler(sys.stdout))
+    try:
+        secrets = vault.from_config(settings.PROJECT, conf.section("credentials")).open(["hf_token"])
+    except vault.SecretError as exc:
+        log_watchdog.error("Start failed: %s", exc)
+        return 1
+    return fetch_models(conf, secrets)
+
+
 def main() -> int:
     try:
         conf = settings.load()
@@ -654,12 +683,7 @@ def main() -> int:
     except vault.SecretError as exc:
         log_watchdog.error("Start failed: %s", exc)
         return 1
-    plan = ModelPlan(conf.get, settings.MODELS_DIR)
-    try:
-        asyncio.run(downloader.fetch_all(conf.get("models"), plan.names(), settings.MODELS_DIR,
-                                         token=secrets.get("hf_token")))
-    except (downloader.DownloadError, OSError) as exc:
-        log_watchdog.error("Models not available: %s", exc)
+    if fetch_models(conf, secrets) != 0:
         return 1
 
     async def start() -> int:

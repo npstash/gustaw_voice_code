@@ -1,4 +1,4 @@
-"""Entry points: no argument starts the bot, "cli" starts the command-line mode."""
+"""Entry points: no argument starts the bot, "cli" starts the command-line mode, "download" only downloads the models."""
 import sys
 
 
@@ -6,6 +6,9 @@ def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] == "cli":
         from .cli import main as cli_main
         return cli_main()
+    if len(sys.argv) > 1 and sys.argv[1] == "download":
+        from .bot import download_main
+        return download_main()
     from .bot import main as bot_main
     return bot_main()
 

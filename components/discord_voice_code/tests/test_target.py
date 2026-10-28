@@ -11,16 +11,16 @@ import time
 import wave
 from pathlib import Path
 
-import numpy as np
 import pytest
 
-from discord_voice_code import settings
-from discord_voice_code.engines import PiperVoices, SileroVad, WhisperTranscriber
-from discord_voice_code.feedback import sentences
-from discord_voice_code.plan import LANGUAGES, ModelPlan
-from discord_voice_code.segmenter import FRAME_BYTES, Segmenter
-
 pytestmark = pytest.mark.target
+np = pytest.importorskip("numpy")      # CI has no audio libraries (DESIGN.md, section 9.4)
+
+from discord_voice_code import settings  # noqa: E402
+from discord_voice_code.engines import PiperVoices, SileroVad, WhisperTranscriber  # noqa: E402
+from discord_voice_code.feedback import sentences  # noqa: E402
+from discord_voice_code.plan import LANGUAGES, ModelPlan  # noqa: E402
+from discord_voice_code.segmenter import FRAME_BYTES, Segmenter  # noqa: E402
 
 AUDIO = Path(__file__).parent / "fixtures" / "audio"
 REPORT = settings.LOCAL_DIR / "qas" / "report.json"

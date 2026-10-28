@@ -79,7 +79,15 @@ The menus of the command channel write this file too ([sdd/DESIGN.md](sdd/DESIGN
 
 ## 7. Start by hand
 
-Start each launcher in its own terminal, for example in `tmux`:
+Build both images and download the models one time first. This does not connect to Discord:
+
+```bash
+projects/voice_code/components/claude_code_server/run.sh build
+projects/voice_code/components/discord_voice_code/run.sh build
+projects/voice_code/components/discord_voice_code/run.sh download
+```
+
+Then start each launcher in its own terminal, for example in `tmux`:
 
 ```bash
 projects/voice_code/components/claude_code_server/run.sh
