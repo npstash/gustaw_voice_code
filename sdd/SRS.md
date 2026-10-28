@@ -341,7 +341,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-087 — Voice client log
 
-- **Basic Flow:** The voice client shall write all its lines to its log file, and the lines at or above the level of each component to the log channel. It shall group the lines into messages of up to DISCORD_MESSAGE_MAX (2000 characters) and send a maximum of one message in LOG_SEND_INTERVAL (2 s). The lines wait until they go out, also before the Discord connection.
+- **Basic Flow:** The voice client shall write all its lines to its log file, and the lines at or above the level of each component to the log channel. It shall group the lines into messages of up to DISCORD_MESSAGE_MAX (2000 characters) and send a maximum of one message in LOG_SEND_INTERVAL (2 s). The lines wait until they go out, also before the Discord connection. At start, the voice client shall write its version: the commit ID, the commit date and the commit subject, with a maximum of COMMIT_SUBJECT_MAX (80 characters).
 - **Alternative Flow:**
   - A line is similar to a line that waits → the voice client does not keep the new line. The waiting line shows the number of similar lines and the time of the last one. Similar lines have the same level and component, and the same text when the numbers are ignored.
   - A log event comes from the Claude server → the voice client writes it only into the log channel, as the component `server`. The levels of the voice client do not filter these lines.
@@ -630,6 +630,7 @@ Principles:
 | LOG_EVENT_RATE | 20 | events/s | — | Maximum log events that the server sends in each second |
 | LOG_SEND_INTERVAL | 2 | s | — | Minimum time between two messages in the log channel |
 | LOG_BUFFER_LINES | 500 | lines | — | Maximum lines that wait for the log channel |
+| COMMIT_SUBJECT_MAX | 80 | characters | — | Maximum length of the commit subject in the start line |
 | LOG_FILE_SIZE | 5 | MB | — | Size of a log file before a new file starts |
 | LOG_FILE_COUNT | 5 | files | — | Old log files kept |
 | HEARTBEAT | 60 | s | client and server `watchdog.heartbeat_s` | Interval of the health line |

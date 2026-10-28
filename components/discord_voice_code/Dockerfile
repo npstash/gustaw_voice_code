@@ -4,6 +4,8 @@
 FROM ubuntu:26.04
 
 ARG VOICE_CODE_COMMIT=unknown
+ARG VOICE_CODE_COMMIT_DATE=
+ARG VOICE_CODE_COMMIT_SUBJECT=
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
@@ -25,4 +27,6 @@ WORKDIR /workspace/projects/voice_code/components/discord_voice_code
 RUN pip install -r requirements.txt -r requirements-dev.txt && python src/discord_voice_code/install_pycord.py
 
 ENV VOICE_CODE_COMMIT=${VOICE_CODE_COMMIT}
+ENV VOICE_CODE_COMMIT_DATE="${VOICE_CODE_COMMIT_DATE}" \
+    VOICE_CODE_COMMIT_SUBJECT="${VOICE_CODE_COMMIT_SUBJECT}"
 ENTRYPOINT ["python", "-m", "discord_voice_code"]

@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 _START = time.monotonic()
+COMMIT_SUBJECT_MAX = 80
 
 
 def uptime_s() -> int:
@@ -28,6 +29,27 @@ def git_commit(folder: Path) -> str:
     except (OSError, subprocess.SubprocessError):
         return "unknown"
     return result.stdout.strip() if result.returncode == 0 and result.stdout.strip() else "unknown"
+
+
+def version(folder: Path) -> str:
+    """The commit ID, the commit date and the commit subject, for the start line (SRS.md, REQ-087).
+
+    In a Docker image the build gives the date and the subject in VOICE_CODE_COMMIT_DATE and
+    VOICE_CODE_COMMIT_SUBJECT. The subject has a maximum of COMMIT_SUBJECT_MAX characters.
+    """
+    commit = git_commit(folder)
+    date = os.environ.get("VOICE_CODE_COMMIT_DATE", "").strip()
+    subject = os.environ.get("VOICE_CODE_COMMIT_SUBJECT", "").strip()
+    if not date:
+        try:
+            result = subprocess.run(
+                ["git", "log", "-1", "--format=%cI%n%s"], cwd=folder,
+                capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            result = None
+        if result is not None and result.returncode == 0:
+            date, _, subject = result.stdout.strip().partition("\n")
+    return " ".join(part for part in (commit, date or "unknown", subject[:COMMIT_SUBJECT_MAX]) if part)
 
 
 def free_memory_mb() -> int | None:

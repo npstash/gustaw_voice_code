@@ -163,7 +163,7 @@ Components of `common`:
 | `certtool` | Makes a new server key pair. Writes the key to the vault. |
 | `messages` | Checks each message against the message schema (section 8.3). |
 | `sse` | Encodes and decodes Server-Sent Events. |
-| `gitinfo` | Uptime, git commit and free memory for the status. |
+| `gitinfo` | Uptime, git commit and free memory for the status. The version for the start line. |
 
 ### 5.2 Voice client
 
@@ -326,7 +326,7 @@ All operations except `GET /events` are stateless REST requests.
 | `certtool` | Make a key pair; write the key to the vault | owner (`run cert`) |
 | `messages` | Validate a message or an event; error body | `api`, `server_client` |
 | `sse` | Encode an event; decode a stream | `api`, `server_client` |
-| `gitinfo` | Uptime, git commit, free memory | `app`, `bot` |
+| `gitinfo` | Uptime, git commit, version, free memory | `app`, `bot` |
 | `bot` | Run the bot; audio callback | `__main__` |
 | `capture` | Audio sink and audio source for Pycord | `bot` |
 | `audio` | Downmix, resample, conversion for Discord | `capture`, `bot`, `feedback` |

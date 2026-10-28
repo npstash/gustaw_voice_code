@@ -677,7 +677,6 @@ def main() -> int:
         logs.get("watchdog").error("Configuration: %s", exc)
         return 1
     logs.setup(conf.get("logging.levels"), settings.LOG_FILE, settings.COMPONENTS)
-    log_watchdog.info("Voice client starts, commit %s", gitinfo.git_commit(settings.PROJECT))
     try:
         secrets = vault.from_config(settings.PROJECT, conf.section("credentials")).open()
     except vault.SecretError as exc:
@@ -689,6 +688,8 @@ def main() -> int:
     async def start() -> int:
         bot = VoiceBot(conf, secrets)
         logs.add_handler(bot.channel_log, by_level=True)
+        # After the log channel handler: the start line also goes to the log channel.
+        log_watchdog.info("Voice client starts, version %s", gitinfo.version(settings.PROJECT))
         return await bot.run()
 
     try:

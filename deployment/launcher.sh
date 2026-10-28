@@ -69,7 +69,10 @@ build() {
     git -C "$root/shared" archive HEAD tools/auth | tar -x -C "$context/workspace/shared" || return 1
     # One fixed time for all files: Docker then reuses the layers of files that did not change.
     find "$context" -exec touch -h -d @0 {} +
-    VOICE_CODE_COMMIT="$commit" compose build "$service"
+    VOICE_CODE_COMMIT="$commit" \
+        VOICE_CODE_COMMIT_DATE="$(git -C "$project" log -1 --format=%cI)" \
+        VOICE_CODE_COMMIT_SUBJECT="$(git -C "$project" log -1 --format=%s)" \
+        compose build "$service"
 }
 
 case "$mode" in

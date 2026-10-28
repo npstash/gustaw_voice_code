@@ -1,6 +1,6 @@
 # Docker Compose of Voice Code (DESIGN.md, section 9.5).
 # The launchers (deployment/launcher.sh) build the images and run the containers; they set
-# WORKSPACE_ROOT, HOST_UID, HOST_GID, RENDER_GID and VOICE_CODE_COMMIT. The file .env of this
+# WORKSPACE_ROOT, HOST_UID, HOST_GID, RENDER_GID and VOICE_CODE_COMMIT*. The file .env of this
 # folder gives CLAUDE_REPO and the optional EXTRA_APT_PACKAGES.
 name: voice_code
 
@@ -19,6 +19,8 @@ services:
       dockerfile: workspace/projects/voice_code/components/claude_code_server/Dockerfile
       args:
         VOICE_CODE_COMMIT: ${VOICE_CODE_COMMIT:-unknown}
+        VOICE_CODE_COMMIT_DATE: ${VOICE_CODE_COMMIT_DATE:-}
+        VOICE_CODE_COMMIT_SUBJECT: ${VOICE_CODE_COMMIT_SUBJECT:-}
         EXTRA_APT_PACKAGES: ${EXTRA_APT_PACKAGES:-}
     environment:
       HOME: /workspace/projects/voice_code/components/claude_code_server/.local_assets/home
@@ -35,6 +37,8 @@ services:
       dockerfile: workspace/projects/voice_code/components/discord_voice_code/Dockerfile
       args:
         VOICE_CODE_COMMIT: ${VOICE_CODE_COMMIT:-unknown}
+        VOICE_CODE_COMMIT_DATE: ${VOICE_CODE_COMMIT_DATE:-}
+        VOICE_CODE_COMMIT_SUBJECT: ${VOICE_CODE_COMMIT_SUBJECT:-}
     environment:
       HOME: /workspace/projects/voice_code/components/discord_voice_code/.local_assets/home
     group_add:

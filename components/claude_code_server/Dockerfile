@@ -4,6 +4,8 @@
 FROM ubuntu:26.04
 
 ARG VOICE_CODE_COMMIT=unknown
+ARG VOICE_CODE_COMMIT_DATE=
+ARG VOICE_CODE_COMMIT_SUBJECT=
 ARG EXTRA_APT_PACKAGES=""
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
@@ -28,4 +30,6 @@ WORKDIR /workspace/projects/voice_code/components/claude_code_server
 RUN pip install -r requirements.txt -r requirements-dev.txt
 
 ENV VOICE_CODE_COMMIT=${VOICE_CODE_COMMIT}
+ENV VOICE_CODE_COMMIT_DATE="${VOICE_CODE_COMMIT_DATE}" \
+    VOICE_CODE_COMMIT_SUBJECT="${VOICE_CODE_COMMIT_SUBJECT}"
 ENTRYPOINT ["python", "-m", "claude_code_server"]

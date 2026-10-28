@@ -183,7 +183,7 @@ def main() -> int:
         logs.get("api").error("Configuration: %s", exc)
         return 1
     logs.setup(conf.get("logging.levels"), settings.LOG_FILE, settings.COMPONENTS)
-    log.info("Claude server starts, commit %s", gitinfo.git_commit(settings.PROJECT))
+    log.info("Claude server starts, version %s", gitinfo.version(settings.PROJECT))
     try:
         secrets = vault.from_config(settings.PROJECT, conf.section("credentials")).open()
         context = tls.server_context(settings.resolve(conf.get("listen.cert_file")),

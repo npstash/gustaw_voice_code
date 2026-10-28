@@ -346,6 +346,20 @@ def test_git_commit_and_memory():
     assert mem is None or mem > 0
 
 
+def test_version_from_image(monkeypatch):
+    monkeypatch.setenv("VOICE_CODE_COMMIT", "0123456789abcdef")
+    monkeypatch.setenv("VOICE_CODE_COMMIT_DATE", "2026-10-28T10:00:00+01:00")
+    monkeypatch.setenv("VOICE_CODE_COMMIT_SUBJECT", "x" * 100)
+    assert gitinfo.version(Path(__file__).parent) == f"0123456789ab 2026-10-28T10:00:00+01:00 {'x' * 80}"
+
+
+def test_version_from_git(monkeypatch):
+    for name in ("VOICE_CODE_COMMIT", "VOICE_CODE_COMMIT_DATE", "VOICE_CODE_COMMIT_SUBJECT"):
+        monkeypatch.delenv(name, raising=False)
+    text = gitinfo.version(Path(__file__).parent)
+    assert text == "unknown unknown" or len(text.split(" ", 2)[0]) == 12
+
+
 def test_public_context_checks_certificates():
     context = tls.public_context()
     assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
