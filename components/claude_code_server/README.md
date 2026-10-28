@@ -4,14 +4,14 @@ The Claude server: a component of the project [Voice Code](../../README.md). It 
 
 ## Run
 
-- Server: `run.bat` (Windows) or `run.sh`. The launcher gets the latest `main`, updates the venv and starts the server in a loop. Exit code 0 stops the loop, 3 restarts at once, other codes restart after 10 seconds.
-- Tests: `run.sh test` or `run.bat test`. The tests use a fake SDK client and fake secrets.
+- Server: `run.sh`, on the host. The launcher gets the latest commit of the current branch, builds the Docker image and runs the container in a loop ([DESIGN.md](../../sdd/DESIGN.md), section 7.6). Exit code 0 stops the loop, 3 restarts at once, other codes restart after 10 seconds.
+- Tests: `run.sh test`. It runs the tests in a venv. The tests use a fake SDK client and fake secrets.
 
 ## Configuration
 
-Edit `config/config.yaml` ([DESIGN.md](../../sdd/DESIGN.md), section 8.5). Set `claude.repo_path` to the repository that Claude works on. A change by hand applies after Restart server.
+The default values are in `config/config.yaml`. Put the values of the machine into `.local_assets/config/local.yaml` ([DESIGN.md](../../sdd/DESIGN.md), section 8.5). A change by hand applies after Restart server. The repository that Claude works on is the host folder CLAUDE_REPO in the file `.env` of the voice_code folder; the container mounts it at `/repo`.
 
-The server needs these vault entries: `Voice Code server API 01`, `Claude Code voice_code 01`, `Voice Code server TLS 01` and the entry that `claude.git_credentials` names.
+The server needs these entries of `vaults/vault-voice_code`: `Voice Code server API 01`, `Claude Code voice_code 01`, `Voice Code server TLS 01` and the entry that `claude.git_credentials` names.
 
 ## Files
 
@@ -23,7 +23,9 @@ The server needs these vault entries: `Voice Code server API 01`, `Claude Code v
 | `src/claude_code_server/status.py` | The short status texts and the approval log lines. |
 | `src/claude_code_server/language.py` | The language of each reply. |
 | `src/claude_code_server/git_credential.py` | The git credential helper of the working repository. |
+| `Dockerfile` | The image of the server. |
 | `.local_assets/logs/server.log` | The log file. |
 | `.local_assets/state/session.json` | The saved session ID. |
+| `.local_assets/home/` | The home folder of Claude Code in the container. |
 
 Decisions: [ADL.md](../../sdd/ADL.md) of the project.

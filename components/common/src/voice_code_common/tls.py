@@ -4,8 +4,6 @@ from __future__ import annotations
 import contextlib
 import os
 import ssl
-import subprocess
-import sys
 import uuid
 from pathlib import Path
 
@@ -21,11 +19,7 @@ def client_context(ca_file: Path) -> ssl.SSLContext:
 
 
 def public_context() -> ssl.SSLContext:
-    """TLS for public services (Discord, Hugging Face): the certificate check of the OS.
-
-    On Windows, Python cannot get a root certificate that the OS has not loaded
-    yet. The verifier of the OS gets it. truststore gives Python that verifier.
-    """
+    """TLS for public services (Discord, Hugging Face): the certificate check of the OS, through truststore."""
     import truststore
 
     return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -33,15 +27,7 @@ def public_context() -> ssl.SSLContext:
 
 def _restrict_to_owner(path: Path) -> None:
     """Give access to the file only to the account that runs this process."""
-    if sys.platform == "win32":
-        user = os.environ.get("USERNAME", "")
-        domain = os.environ.get("USERDOMAIN", "")
-        account = f"{domain}\\{user}" if domain else user
-        subprocess.run(
-            ["icacls", str(path), "/inheritance:r", "/grant:r", f"{account}:F"],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    else:
-        os.chmod(path, 0o600)
+    os.chmod(path, 0o600)
 
 
 def server_context(cert_file: Path, key_pem: str, scratch_dir: Path) -> ssl.SSLContext:

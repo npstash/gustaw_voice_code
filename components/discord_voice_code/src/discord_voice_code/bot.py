@@ -17,19 +17,18 @@ from typing import Any
 from voice_code_common import config as cfg
 from voice_code_common import gitinfo, logs, tls, vault
 
-from . import downloader, guard, repair, settings, sounds
-from .engines import LlamaRepairer, PiperVoices, WhisperTranscriber
-from .plan import ModelPlan
+from . import downloader, guard, settings, sounds
+from .engines import PiperVoices, SileroVad, WhisperTranscriber
+from .plan import LANGUAGES, ModelPlan
 from .feedback import Feedback, message
 from .logchannel import ChannelLogHandler, pack
 from .menus import CommandChannel
-from .segmenter import Segmenter, Utterance
+from .segmenter import FRAME_BYTES, Segmenter, Utterance
 from .server_client import DeliveryFailed, ServerClient
 
 log_watchdog = logs.get("watchdog")
 log_capture = logs.get("voice_capture")
 log_transcription = logs.get("transcription")
-log_repair = logs.get("repair")
 log_feedback = logs.get("feedback")
 log_server = logs.get("server_client")
 
@@ -50,7 +49,6 @@ class Job:
 class VoiceBot:
     def __init__(self, conf: cfg.ConfigFile, secrets: vault.Secrets, files: dict | None = None):
         import discord
-        import webrtcvad
 
         from .audio import Downmixer
 
@@ -63,13 +61,13 @@ class VoiceBot:
         self.secrets = secrets
         self.plan = ModelPlan(self.get, settings.MODELS_DIR)
         self.language = self.get("language.default")
-        self.turns = repair.Turns(int(self.get("repair.context_turns")))
-        self.transcriber = WhisperTranscriber(int(self.get("transcription.threads")))
-        self.repairer = LlamaRepairer(int(self.get("transcription.threads")), int(self.get("repair.context_tokens")),
-                                      int(self.get("repair.max_tokens")), float(self.get("repair.temperature")))
+        accurate, fast = self.plan.whisper_names()
+        self.transcriber = WhisperTranscriber(
+            self.plan.folder(accurate), self.plan.folder(fast), self.get("transcription.device"),
+            float(self.get("transcription.switch_s")), self.get("transcription.vocabulary_prompt"),
+            settings.OV_CACHE_DIR)
         self.voices = PiperVoices()
-        self.vad = webrtcvad.Vad(int(self.get("segmenter.vad_aggressiveness")))
-        self.frame_ms = int(self.get("segmenter.frame_ms"))
+        self.vad = SileroVad(self.plan.file(self.plan.vad_name(), ".onnx"), float(self.get("segmenter.vad_threshold")))
         self.started = time.monotonic()
         self.commit = gitinfo.git_commit(settings.PROJECT)
         self.exit_code = 0
@@ -90,6 +88,8 @@ class VoiceBot:
 
         self._segmenters: dict[int, Segmenter] = {}
         self._downmixers: dict[int, Any] = {}
+        self._work_vad: dict[int, Any] = {}       # speech while Claude works: one VAD stream for each speaker
+        self._work_audio: dict[int, bytes] = {}
         self._jobs: asyncio.Queue[Job] = asyncio.Queue()
         self._pipeline_busy = False
         self._speaking = 0
@@ -178,39 +178,34 @@ class VoiceBot:
             language = next(iter(self.voices.languages()), language)
         return await asyncio.to_thread(self.voices.speak, text, language)
 
-    def _voice_paths(self, languages: list[str]) -> dict[str, Path]:
-        return {lang: self.plan.first_path(self.plan.voice_name(lang), ".onnx") for lang in languages}
+    def load_models(self) -> None:
+        """Load all models before the bot connects (SRS.md, REQ-006; QAS-015)."""
+        started = time.monotonic()
+        self.transcriber.load()
+        self.voices.load({lang: self.plan.file(self.plan.voice_name(lang), ".onnx") for lang in LANGUAGES})
+        self.vad.load()
+        log_watchdog.info("All models loaded in %.1f s", time.monotonic() - started)
 
-    async def _load_language(self, language: str) -> None:
-        """Load the models of a language (SRS.md, REQ-008). Do not listen during the reload."""
-        if self.plan.mode == "multilingual":
-            wanted = ["en", "pl"]
-        else:
-            wanted = [language]
-        if set(wanted) != self.voices.languages():
-            log_feedback.info("Models change to the language %s", language)
-            await asyncio.to_thread(self.voices.load, self._voice_paths(wanted))
+    def _set_language(self, language: str) -> None:
+        """The current language: the language of the last reply (SRS.md, REQ-002 and REQ-044)."""
         self.language = language
         self.feedback.language = language
 
     # --- audio input -------------------------------------------------------------------
 
-    def _is_speech(self, frame: bytes) -> bool:
-        try:
-            return self.vad.is_speech(frame, 16000)
-        except Exception:  # noqa: BLE001 - a frame with a wrong size is not speech
-            return False
-
     def _segmenter(self, user_id: int) -> Segmenter:
         if user_id not in self._segmenters:
+            stream = self.vad.stream()
             self._segmenters[user_id] = Segmenter(
-                self._is_speech, frame_ms=self.frame_ms,
-                packet_gap_ms=int(self.get("segmenter.packet_gap_ms")),
+                stream.is_speech,
                 silence_timeout_ms=int(self.get("segmenter.silence_timeout_ms")),
+                post_speech_ms=int(self.get("segmenter.post_speech_ms")),
                 min_utterance_ms=int(self.get("segmenter.min_utterance_ms")),
                 max_utterance_ms=int(self.get("segmenter.max_utterance_ms")),
-                name=str(user_id))
+                name=str(user_id), reset_vad=stream.reset)
             self._downmixers[user_id] = self.Downmixer()
+            self._work_vad[user_id] = self.vad.stream()
+            self._work_audio[user_id] = b""
             log_capture.debug("New speaker %s", user_id)
         return self._segmenters[user_id]
 
@@ -225,8 +220,13 @@ class VoiceBot:
             if utterance is not None:
                 self._utterance(user_id, utterance)
         elif self.state == WORKING and self._server_working and not self._pipeline_busy:
-            frame_bytes = 16000 * self.frame_ms // 1000 * 2
-            if len(mono) >= frame_bytes and self._is_speech(mono[:frame_bytes]):
+            pending = self._work_audio[user_id] + mono
+            speech = False
+            while len(pending) >= FRAME_BYTES:
+                speech = self._work_vad[user_id].is_speech(pending[:FRAME_BYTES]) or speech
+                pending = pending[FRAME_BYTES:]
+            self._work_audio[user_id] = pending
+            if speech:
                 asyncio.get_running_loop().create_task(self.feedback.on_demand())
 
     def _utterance(self, user_id: int, utterance: Utterance) -> None:
@@ -269,10 +269,8 @@ class VoiceBot:
 
     async def _voice_job(self, job: Job) -> None:
         await self.feedback.sound(sounds.work_sound())
-        model = self.plan.first_path(self.plan.whisper_name(self.language))
-        raw = await asyncio.to_thread(self.transcriber.transcribe, job.utterance.audio, model,
-                                      self.plan.whisper_language(self.language))
-        log_transcription.debug("Raw text: %s", raw)
+        raw, detected = await asyncio.to_thread(self.transcriber.transcribe, job.utterance.audio)
+        log_transcription.debug("Raw text (%s): %s", detected, raw)
         text = raw
         if self.get("guard.enabled"):
             guarded = guard.apply(raw, self.get("guard.phrase"))
@@ -281,14 +279,6 @@ class VoiceBot:
                 await self.feedback.say_key("incomplete")
                 return
             text = guarded
-        if self.get("repair.enabled"):
-            messages = repair.build_messages(text, self.turns.recent(), self.language)
-            path = self.plan.first_path(self.get("repair.model"))
-            output = await asyncio.to_thread(self.repairer.repair, messages, path)
-            repaired = repair.clean_output(output)
-            if repaired != text:
-                log_repair.info("Repair: %s -> %s", text, repaired)
-            text = repaired
         if not text.strip():
             await self.feedback.say_key("no_command")
             return
@@ -419,12 +409,11 @@ class VoiceBot:
         self._update_state()
         try:
             language = body["language"]
-            if language not in self.voices.languages() or language != self.language:
-                await self._load_language(language)
+            if language in self.voices.languages():
+                self._set_language(language)
             text = body["message"] or message("empty_reply", language)
             await self.feedback.say(text, language)
             if self._current and body["command_id"] == self._current[0]:
-                self.turns.add(self._current[1], body["message"])
                 self._current = None
         finally:
             self._speaking -= 1
@@ -617,10 +606,11 @@ class VoiceBot:
     def _bot_status(self) -> list[str]:
         vc = self._vc
         files = []
-        for model_file in self.plan.files():
-            path = downloader.path_of(settings.MODELS_DIR, model_file)
-            size = f"{path.stat().st_size // (1024 * 1024)} MB" if path.is_file() else "missing"
-            files.append(f"{model_file.name} ({size})")
+        for name in self.plan.names():
+            folder = self.plan.folder(name)
+            size = sum(p.stat().st_size for p in folder.rglob("*")
+                       if p.is_file() and not p.name.endswith((".done", ".download"))) if folder.is_dir() else 0
+            files.append(f"{name} ({size // (1024 * 1024)} MB)" if size else f"{name} (missing)")
         levels = logs.levels_now(settings.COMPONENTS)
         return [
             f"uptime: {int(time.monotonic() - self.started)} s",
@@ -634,7 +624,7 @@ class VoiceBot:
         ]
 
     async def run(self) -> int:
-        await self._load_language(self.language)
+        await asyncio.to_thread(self.load_models)
         try:
             await self.bot.start(self.secrets.get("discord_bot_token"))
         except Exception:  # noqa: BLE001
@@ -666,7 +656,8 @@ def main() -> int:
         return 1
     plan = ModelPlan(conf.get, settings.MODELS_DIR)
     try:
-        asyncio.run(downloader.fetch_all(plan.files(), settings.MODELS_DIR))
+        asyncio.run(downloader.fetch_all(conf.get("models"), plan.names(), settings.MODELS_DIR,
+                                         token=secrets.get("hf_token")))
     except (downloader.DownloadError, OSError) as exc:
         log_watchdog.error("Models not available: %s", exc)
         return 1

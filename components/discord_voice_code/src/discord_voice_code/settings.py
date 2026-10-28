@@ -1,4 +1,4 @@
-"""The configuration file of the voice client (DESIGN.md, section 8.5)."""
+"""The configuration of the voice client (DESIGN.md, section 8.5)."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -9,9 +9,12 @@ from voice_code_common.vault import resolve_path
 
 PROJECT = Path(__file__).resolve().parents[2]
 CONFIG_FILE = PROJECT / "config" / "config.yaml"
-LOG_FILE = PROJECT / ".local_assets" / "logs" / "voice_client.log"
-MODELS_DIR = PROJECT / ".local_assets" / "models"
-COMPONENTS = ("watchdog", "voice_capture", "segmenter", "transcription", "repair",
+LOCAL_DIR = PROJECT / ".local_assets"
+LOCAL_CONFIG = LOCAL_DIR / "config" / "local.yaml"
+LOG_FILE = LOCAL_DIR / "logs" / "voice_client.log"
+MODELS_DIR = LOCAL_DIR / "models"
+OV_CACHE_DIR = LOCAL_DIR / "ov_cache"
+COMPONENTS = ("watchdog", "voice_capture", "segmenter", "transcription",
               "server_client", "feedback", "downloader")
 LANGUAGES = ("en", "pl")
 
@@ -58,6 +61,11 @@ def _discord_id(value: Any) -> None:
         raise cfg.ConfigError("give a Discord ID (a number)")
 
 
+def _text(value: Any) -> None:
+    if not isinstance(value, str):
+        raise cfg.ConfigError("give a text")
+
+
 VALIDATORS = {
     "discord.guild_id": _discord_id,
     "discord.voice_channel_id": _discord_id,
@@ -69,26 +77,20 @@ VALIDATORS = {
     "server.url": lambda v: None,
     "server.ca_file": _existing_file,
     "server.reconnect_s": cfg.number_range(1),
-    "segmenter.frame_ms": cfg.one_of(10, 20, 30),
-    "segmenter.vad_aggressiveness": cfg.one_of(0, 1, 2, 3),
-    "segmenter.packet_gap_ms": cfg.number_range(20),
-    "segmenter.silence_timeout_ms": cfg.number_range(20),
+    "segmenter.vad_threshold": cfg.number_range(0.1, 0.9),
+    "segmenter.silence_timeout_ms": cfg.number_range(100),
+    "segmenter.post_speech_ms": cfg.number_range(0, 2000),
     "segmenter.min_utterance_ms": cfg.number_range(0),
     "segmenter.max_utterance_ms": cfg.number_range(1000),
     "guard.enabled": lambda v: None,
     "guard.phrase": lambda v: None,
-    "language.mode": cfg.one_of("single", "multilingual"),
     "language.default": cfg.one_of(*LANGUAGES),
-    "transcription.models.en": _model_name,
-    "transcription.models.pl": _model_name,
-    "transcription.models.multilingual": _model_name,
-    "transcription.threads": cfg.number_range(1, 64),
-    "repair.enabled": lambda v: None,
-    "repair.model": _model_name,
-    "repair.max_tokens": cfg.number_range(1),
-    "repair.temperature": cfg.number_range(0.0, 0.2),
-    "repair.context_tokens": cfg.number_range(256),
-    "repair.context_turns": cfg.number_range(0),
+    "transcription.device": cfg.one_of("GPU", "CPU"),
+    "transcription.models.accurate": _model_name,
+    "transcription.models.fast": _model_name,
+    "transcription.switch_s": cfg.number_range(0, 30),
+    "transcription.vocabulary_prompt": _text,
+    "vad.model": _model_name,
     "feedback.voices.en": _model_name,
     "feedback.voices.pl": _model_name,
     "feedback.narration_interval_s": cfg.number_range(1),
@@ -97,26 +99,37 @@ VALIDATORS = {
     "watchdog.voice_rejoin_s": cfg.number_range(1),
     **{f"logging.levels.{c}": cfg.log_level for c in COMPONENTS},
     "credentials.vault_home": lambda v: None,
+    "credentials.vault_tool": lambda v: None,
     **{f"credentials.secrets.{n}": cfg.secret_ref
-       for n in ("discord_bot_token", "server_user", "server_password")},
+       for n in ("discord_bot_token", "server_user", "server_password", "hf_token")},
 }
 
+MODEL_KEYS = ("transcription.models.accurate", "transcription.models.fast", "vad.model",
+              "feedback.voices.en", "feedback.voices.pl")
 
-def load(path: Path = CONFIG_FILE) -> cfg.ConfigFile:
-    conf = cfg.ConfigFile(path, VALIDATORS)
+
+def load(path: Path = CONFIG_FILE, local_path: Path | None = LOCAL_CONFIG) -> cfg.ConfigFile:
+    """Load the default values and the local values of this machine (REQ-101)."""
+    conf = cfg.ConfigFile(path, VALIDATORS, local_path=local_path)
     check_models(conf)
     return conf
 
 
 def check_models(conf: cfg.ConfigFile) -> None:
+    """Each model that a key names exists in the section models and has a source."""
     models = conf.get("models")
-    names = [conf.get(f"transcription.models.{k}") for k in ("en", "pl", "multilingual")]
-    names += [conf.get("repair.model"), conf.get("feedback.voices.en"), conf.get("feedback.voices.pl")]
-    for name in names:
+    for name in (conf.get(key) for key in MODEL_KEYS):
         entry = models.get(name)
-        if not entry or not entry.get("files"):
+        if not entry:
             raise cfg.ConfigError(f"{conf.path}: the model '{name}' is not in the section models")
-        for item in entry["files"]:
+        if "repo" in entry:
+            if not str(entry.get("revision", "")).strip():
+                raise cfg.ConfigError(f"{conf.path}: the model '{name}' has a repo but no revision")
+            continue
+        files = entry.get("files")
+        if not files:
+            raise cfg.ConfigError(f"{conf.path}: the model '{name}' has no repo and no files")
+        for item in files:
             if not isinstance(item, dict) or not str(item.get("url", "")).startswith(("https://", "http://")):
                 raise cfg.ConfigError(f"{conf.path}: the model '{name}' has a file without a URL")
 

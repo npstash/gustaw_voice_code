@@ -6,20 +6,20 @@ import asyncio
 
 import pytest
 
-from discord_voice_code import guard, repair
-from discord_voice_code.feedback import Feedback
-from discord_voice_code.segmenter import Segmenter
+from discord_voice_code import guard
+from discord_voice_code.feedback import Feedback, sentences
+from discord_voice_code.segmenter import FRAME_BYTES, Segmenter
 
 pytestmark = pytest.mark.voice
 
-FRAME = 640          # 20 ms of 16 kHz mono 16-bit
+FRAME = FRAME_BYTES  # 32 ms of 16 kHz mono 16-bit
+STEP = 0.032
 SPEECH = b"\x01" * FRAME
 SILENCE = b"\x00" * FRAME
 
 
 def segmenter(**changes):
-    params = dict(frame_ms=20, packet_gap_ms=2000, silence_timeout_ms=2000,
-                  min_utterance_ms=500, max_utterance_ms=90000)
+    params = dict(silence_timeout_ms=2500, post_speech_ms=150, min_utterance_ms=500, max_utterance_ms=90000)
     params.update(changes)
     return Segmenter(lambda frame: frame[0] == 1, **params)
 
@@ -28,7 +28,7 @@ def feed(seg, frames, start=0.0):
     t = start
     for frame in frames:
         out = seg.feed(frame, t)
-        t += 0.02
+        t += STEP
         if out is not None:
             return out, t
     return None, t
@@ -36,26 +36,36 @@ def feed(seg, frames, start=0.0):
 
 # --- segmenter ---------------------------------------------------------------------------
 
-def test_speech_pause_ends_utterance_without_trailing_silence():
+def test_speech_pause_ends_utterance_and_cuts_after_the_last_speech():
     seg = segmenter()
-    utterance, _ = feed(seg, [SILENCE] * 5 + [SPEECH] * 50 + [SILENCE] * 100)
+    utterance, t = feed(seg, [SILENCE] * 5 + [SPEECH] * 40 + [SILENCE] * 100)
     assert utterance.reason == "pause"
-    assert utterance.speech_ms == 1000
-    assert len(utterance.audio) == (5 + 50) * FRAME        # pre-roll + speech, no trailing silence
+    assert utterance.speech_ms == 40 * 32
+    post = 16000 * 150 // 1000 * 2
+    assert len(utterance.audio) == (5 + 40) * FRAME + post   # pre-roll, speech, 150 ms after it
+    assert 0.0 <= t - (45 * STEP + 2.5) <= 2 * STEP          # the end comes 2.5 s after the last speech
     assert not seg.active
 
 
-def test_packet_gap_ends_utterance():
+def test_pauses_shorter_than_the_silence_time_stay_inside():
+    seg = segmenter()
+    pause = int(2.4 / STEP)                                    # SAMPLE_PAUSE (2.4 s)
+    utterance, _ = feed(seg, [SPEECH] * 20 + [SILENCE] * pause + [SPEECH] * 20 + [SILENCE] * 100)
+    assert utterance.speech_ms == 40 * 32                      # one utterance with both parts
+
+
+def test_packet_gap_counts_as_silence():
     seg = segmenter()
     _, t = feed(seg, [SPEECH] * 30)
-    assert seg.check(t + 1.0) is None
-    utterance = seg.check(t + 2.1)
-    assert utterance.reason == "gap" and utterance.speech_ms == 600
+    last_speech = t - STEP
+    assert seg.check(last_speech + 2.0) is None
+    utterance = seg.check(last_speech + 2.6)
+    assert utterance.reason == "pause" and utterance.speech_ms == 30 * 32
 
 
 def test_noise_is_discarded():
     seg = segmenter()
-    utterance, _ = feed(seg, [SPEECH] * 20 + [SILENCE] * 100)
+    utterance, _ = feed(seg, [SPEECH] * 10 + [SILENCE] * 100)
     assert utterance is None and not seg.active
 
 
@@ -63,20 +73,28 @@ def test_maximum_length_and_timer_start_at_first_speech():
     seg = segmenter(max_utterance_ms=1000)
     utterance, t = feed(seg, [SILENCE] * 100 + [SPEECH] * 200)
     assert utterance.reason == "max"
-    assert 0.98 <= t - 2.0 <= 1.1          # the timer starts at the first speech, not at the silence
+    assert 0.98 <= t - 100 * STEP <= 1.1     # the timer starts at the first speech, not at the silence
     again, _ = feed(seg, [SPEECH] * 30, start=t)
-    assert again is None and seg.active   # a new utterance with a new timer
+    assert again is None and seg.active      # a new utterance with a new timer
 
 
 def test_frames_split_over_packets():
     seg = segmenter()
-    data = (SPEECH * 30) + (SILENCE * 101)
+    data = (SPEECH * 30) + (SILENCE * 100)
     out = None
     t = 0.0
-    for i in range(0, len(data), 1000):
-        out = seg.feed(data[i:i + 1000], t) or out
-        t += 0.03
-    assert out is not None and out.speech_ms == 600
+    for i in range(0, len(data), 640):                           # 20 ms packets
+        out = seg.feed(data[i:i + 640], t) or out
+        t += 0.02
+    assert out is not None and out.speech_ms == 30 * 32
+
+
+def test_reset_resets_the_vad_state():
+    resets = []
+    seg = Segmenter(lambda frame: frame[0] == 1, silence_timeout_ms=2500, post_speech_ms=150,
+                    min_utterance_ms=500, max_utterance_ms=90000, reset_vad=lambda: resets.append(1))
+    feed(seg, [SPEECH] * 20 + [SILENCE] * 100)
+    assert len(resets) >= 2                  # at start and at the end of the utterance
 
 
 # --- guard ---------------------------------------------------------------------------------
@@ -94,38 +112,12 @@ def test_guard(raw, phrase, expected):
     assert guard.apply(raw, phrase) == expected
 
 
-# --- repair ---------------------------------------------------------------------------------
+# --- sentences ------------------------------------------------------------------------------
 
-def test_repair_prompt_and_context_fit():
-    turns = repair.Turns(3)
-    for i in range(5):
-        turns.add(f"command {i}", f"reply {i}")
-    recent = turns.recent()
-    assert [t.command for t in recent] == ["command 2", "command 3", "command 4"]
-    messages = repair.build_messages("git pusch the brunch", recent, "en")
-    assert messages[0]["role"] == "system" and "never add intent" in messages[0]["content"].lower()
-    assert "command 2" in messages[1]["content"] and messages[1]["content"].endswith("git pusch the brunch")
-    words = lambda text: len(text.split())
-    full = repair.fit_messages(messages, words, 10_000)
-    assert "command 2" in full[1]["content"]
-    small = repair.fit_messages(messages, words, sum(words(m["content"]) + 8 for m in full) - 1)
-    assert "command 2" not in small[1]["content"] and "command 4" in small[1]["content"]
-    none = repair.fit_messages(messages, words, 1)
-    assert "command" not in none[1]["content"] and none[1]["content"].endswith("git pusch the brunch")
-    assert all(m["role"] != "_meta" for m in none)
-    polish = repair.build_messages("zrób komit", [], "pl")
-    assert "Poprawiasz" in polish[0]["content"]
-
-
-@pytest.mark.parametrize("output,expected", [
-    ("Push the branch.", "Push the branch."),
-    ('"Push the branch."\nThis is the cleaned command.', "Push the branch."),
-    ("-", ""),
-    ("  ", ""),
-    ("—", ""),
-])
-def test_repair_output(output, expected):
-    assert repair.clean_output(output) == expected
+def test_sentences():
+    assert sentences("First one. Second one? Third!\nFourth line") == ["First one.", "Second one?", "Third!", "Fourth line"]
+    assert sentences("Version 1.5 is out. Done.") == ["Version 1.5 is out.", "Done."]
+    assert sentences("  ") == []
 
 
 # --- status cues ------------------------------------------------------------------------------
@@ -206,3 +198,27 @@ def test_reply_waits_for_the_cue():
 
     played = asyncio.run(scenario())
     assert played == [("start", "en:cue"), ("end", "en:cue"), ("start", "pl:the reply"), ("end", "pl:the reply")]
+
+
+def test_text_is_spoken_sentence_by_sentence_and_the_next_is_made_while_one_plays():
+    async def scenario():
+        events = []
+
+        async def play(pcm):
+            events.append(("play", pcm.decode()))
+            await asyncio.sleep(0.05)
+            events.append(("played", pcm.decode()))
+
+        async def speak(text, language):
+            events.append(("make", text))
+            await asyncio.sleep(0.01)
+            return text.encode()
+
+        fb = Feedback(play, speak, lambda: 10, lambda: 0)
+        await fb.say("One. Two. Three.", "en")
+        return events
+
+    events = asyncio.run(scenario())
+    assert events[:2] == [("make", "One."), ("play", "One.")]
+    assert events.index(("make", "Two.")) < events.index(("played", "One."))      # made while One plays
+    assert [e for e in events if e[0] == "play"] == [("play", "One."), ("play", "Two."), ("play", "Three.")]

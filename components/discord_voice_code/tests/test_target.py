@@ -1,0 +1,229 @@
+"""Tests on the target machine with the real models (QAS.md: QAS-001, QAS-002, QAS-014, QAS-015).
+
+Run them in the container of the voice client: run.sh qas. They need the model files
+(the first start of the bot downloads them) and the GPU. They use no Discord and no server.
+Each test writes its measured values to .local_assets/qas/report.json.
+"""
+from __future__ import annotations
+
+import json
+import time
+import wave
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from discord_voice_code import settings
+from discord_voice_code.engines import PiperVoices, SileroVad, WhisperTranscriber
+from discord_voice_code.feedback import sentences
+from discord_voice_code.plan import LANGUAGES, ModelPlan
+from discord_voice_code.segmenter import FRAME_BYTES, Segmenter
+
+pytestmark = pytest.mark.target
+
+AUDIO = Path(__file__).parent / "fixtures" / "audio"
+REPORT = settings.LOCAL_DIR / "qas" / "report.json"
+RATE = 16000
+
+# QAS.md and SRS.md, default values
+SPEECH_TO_COMMAND_MAX = 2.0
+SAMPLE_SPEECH_SHORT = 10.0
+SAMPLE_SPEECH_LENGTH = 30.0
+REPLY_TO_SPEECH_MAX = 0.5
+NOISE_SPEECH_MAX = 0.01
+SAMPLE_PAUSE = 2.4
+START_MAX = 60.0
+
+REPLY = {
+    "en": ("I changed the configuration loader so that it keeps the comments of the file when a menu writes a value. "
+           "The tests pass, and I added two new tests for the comment handling. There is one open point. "
+           "The validator of the server port accepts the value zero, which the operating system treats as any free port. "
+           "I think that we should refuse it, because the voice client needs a fixed port to connect. "
+           "I did not change it yet, because it changes the behaviour for existing configuration files. "
+           "Next, I looked at the reconnect logic of the event stream. When the server restarts, the client now waits "
+           "five seconds and then connects again. It speaks the message about the unreachable server only one time. "
+           "I also found a small problem in the log channel. Similar lines were merged only when the numbers were at "
+           "the end of the line. Now the comparison ignores all numbers, so the merge works for lines like the health "
+           "line. Do you want me to commit these changes and open a pull request, or do you want to review the port "
+           "validator first?"),
+    "pl": ("Zmieniłem moduł konfiguracji tak, aby zachowywał komentarze w pliku, kiedy menu zapisuje nową wartość. "
+           "Testy przechodzą, a do tego dodałem dwa nowe testy obsługi komentarzy. Jest jedna otwarta kwestia. "
+           "Walidator portu serwera przyjmuje wartość zero, którą system operacyjny traktuje jako dowolny wolny port. "
+           "Uważam, że powinniśmy ją odrzucać, ponieważ klient głosowy potrzebuje stałego portu do połączenia. "
+           "Jeszcze tego nie zmieniłem, bo to zmienia zachowanie dla istniejących plików konfiguracji. "
+           "Następnie przejrzałem logikę ponownego łączenia ze strumieniem zdarzeń. Kiedy serwer się restartuje, "
+           "klient czeka teraz pięć sekund i łączy się ponownie. Komunikat o niedostępnym serwerze wypowiada tylko "
+           "jeden raz. Znalazłem też drobny problem w kanale logów. Podobne linie były łączone tylko wtedy, gdy liczby "
+           "były na końcu linii. Teraz porównanie pomija wszystkie liczby. Czy mam zatwierdzić te zmiany i otworzyć "
+           "pull request, czy wolisz najpierw przejrzeć walidator portu?"),
+}
+
+
+def read(name: str) -> np.ndarray:
+    with wave.open(str(AUDIO / name)) as handle:
+        assert handle.getframerate() == RATE and handle.getnchannels() == 1
+        return np.frombuffer(handle.readframes(handle.getnframes()), dtype=np.int16).astype(np.float32) / 32768
+
+
+def clips(language: str) -> list[tuple[np.ndarray, str]]:
+    index = json.loads((AUDIO / "fleurs.json").read_text(encoding="utf-8"))
+    return [(read(c["file"]), c["text"]) for c in index if c["language"] == language]
+
+
+def joined(language: str, seconds: float) -> np.ndarray:
+    """Speech samples of the language, joined with 0.4 s pauses, up to the length."""
+    parts, total = [], 0.0
+    for audio, _ in clips(language) * 3:
+        if total + len(audio) / RATE > seconds:
+            break
+        parts += [audio, np.zeros(int(0.4 * RATE), np.float32)]
+        total += len(audio) / RATE + 0.4
+    return np.concatenate(parts)
+
+
+def pcm(audio: np.ndarray) -> bytes:
+    return (np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes()
+
+
+def record(key: str, value) -> None:
+    REPORT.parent.mkdir(parents=True, exist_ok=True)
+    data = json.loads(REPORT.read_text(encoding="utf-8")) if REPORT.is_file() else {}
+    data[key] = value
+    REPORT.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
+    print(key, value)
+
+
+@pytest.fixture(scope="module")
+def engines():
+    """Load all models as the bot does (REQ-006). The time is QAS-015."""
+    conf = settings.load()
+    plan = ModelPlan(conf.get, settings.MODELS_DIR)
+    missing = [name for name in plan.names() if not plan.folder(name).is_dir()]
+    if missing:
+        pytest.skip(f"the model files are not downloaded: {', '.join(missing)}; start the bot one time")
+    accurate, fast = plan.whisper_names()
+    transcriber = WhisperTranscriber(plan.folder(accurate), plan.folder(fast), conf.get("transcription.device"),
+                                     float(conf.get("transcription.switch_s")),
+                                     conf.get("transcription.vocabulary_prompt"), settings.OV_CACHE_DIR)
+    voices = PiperVoices()
+    vad = SileroVad(plan.file(plan.vad_name(), ".onnx"), float(conf.get("segmenter.vad_threshold")))
+    started = time.monotonic()
+    transcriber.load()
+    voices.load({lang: plan.file(plan.voice_name(lang), ".onnx") for lang in LANGUAGES})
+    vad.load()
+    load_s = time.monotonic() - started
+    return {"conf": conf, "transcriber": transcriber, "voices": voices, "vad": vad, "load_s": load_s}
+
+
+def test_qas_015_start_time(engines):
+    record("QAS-015 load_s", round(engines["load_s"], 2))
+    assert engines["load_s"] <= START_MAX
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize("seconds", [SAMPLE_SPEECH_SHORT, SAMPLE_SPEECH_LENGTH])
+def test_qas_001_speech_to_command(engines, language, seconds):
+    transcriber = engines["transcriber"]
+    audio = pcm(joined(language, seconds))
+    transcriber.transcribe(audio)                         # warm-up
+    times = []
+    for _ in range(3):
+        started = time.monotonic()
+        text, detected = transcriber.transcribe(audio)
+        times.append(time.monotonic() - started)
+    worst = max(times)
+    record(f"QAS-001 {language} {seconds:.0f}s", {"audio_s": round(len(audio) / 2 / RATE, 1),
+                                                  "max_s": round(worst, 3), "detected": detected,
+                                                  "model": transcriber.model_for(len(audio) / 2 / RATE)})
+    assert text.strip()
+    assert worst <= SPEECH_TO_COMMAND_MAX
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_qas_002_reply_to_speech(engines, language):
+    voices = engines["voices"]
+    first = sentences(REPLY[language])[0]
+    assert len(first.split()) <= 30 and len(REPLY[language].split()) >= 150
+    voices.speak("Start.", language)                      # warm-up
+    times = []
+    for _ in range(5):
+        started = time.monotonic()
+        voices.speak(sentences(REPLY[language])[0], language)
+        times.append(time.monotonic() - started)
+    worst = max(times)
+    record(f"QAS-002 {language}", {"first_sentence_words": len(first.split()), "max_s": round(worst, 3)})
+    assert worst <= REPLY_TO_SPEECH_MAX
+
+
+def run_segmenter(vad, audio: np.ndarray, conf) -> list:
+    """Feed 20 ms packets in real time steps; return the utterances and the end times."""
+    stream = vad.stream()
+    seg = Segmenter(stream.is_speech, silence_timeout_ms=int(conf.get("segmenter.silence_timeout_ms")),
+                    post_speech_ms=int(conf.get("segmenter.post_speech_ms")),
+                    min_utterance_ms=int(conf.get("segmenter.min_utterance_ms")),
+                    max_utterance_ms=int(conf.get("segmenter.max_utterance_ms")), reset_vad=stream.reset)
+    data = pcm(audio)
+    out, t = [], 0.0
+    for i in range(0, len(data), 640):
+        utterance = seg.feed(data[i:i + 640], t) or seg.check(t)
+        if utterance is not None:
+            out.append((utterance, t))
+        t += 0.02
+    return out
+
+
+def test_qas_014_silence_detection(engines):
+    vad, conf = engines["vad"], engines["conf"]
+    noise = read("car_noise_prius.wav")
+    # 1. Noise only: almost no speech frames and no utterance.
+    long_noise = np.tile(noise, 4)
+    stream = vad.stream()
+    data = pcm(long_noise)
+    frames = [stream.is_speech(data[i:i + FRAME_BYTES]) for i in range(0, len(data) - FRAME_BYTES + 1, FRAME_BYTES)]
+    share = float(np.mean(frames))
+    noise_utterances = run_segmenter(vad, long_noise, conf)
+    # 2. Pauses up to SAMPLE_PAUSE inside one utterance, in car noise at 10 dB.
+    speech = [a for a, _ in clips("en")[:2]]
+    with_pause = np.concatenate([speech[0], np.zeros(int(SAMPLE_PAUSE * RATE), np.float32), speech[1],
+                                 np.zeros(4 * RATE, np.float32)])
+    noisy = with_pause + mix_noise(noise, with_pause, 10)
+    pause_utterances = run_segmenter(vad, noisy, conf)
+    # 3. The detected end of speech against the reference end, at 20, 10 and 5 dB.
+    errors = {}
+    for snr in (20, 10, 5):
+        for language in LANGUAGES:
+            for audio, _ in clips(language)[:3]:
+                lead, tail = np.zeros(RATE, np.float32), np.zeros(4 * RATE, np.float32)
+                full = np.concatenate([lead, audio, tail])
+                noisy = full + mix_noise(noise, full, snr)
+                found = run_segmenter(vad, noisy, conf)
+                if not found:
+                    errors.setdefault(snr, []).append(None)
+                    continue
+                utterance, _ = found[0]
+                post = int(conf.get("segmenter.post_speech_ms")) / 1000
+                # The utterance audio is a slice of the input: find where it starts.
+                start = pcm(noisy).find(utterance.audio[:FRAME_BYTES]) / 2 / RATE
+                detected_end = start + len(utterance.audio) / 2 / RATE - post
+                reference_end = len(lead) / RATE + reference_last_speech(audio)
+                errors.setdefault(snr, []).append(round(detected_end - reference_end, 3))
+    record("QAS-014", {"noise_speech_share": round(share, 4), "noise_utterances": len(noise_utterances),
+                       "pause_utterances": len(pause_utterances), "end_error_s": errors})
+    assert share <= NOISE_SPEECH_MAX and not noise_utterances
+    assert len(pause_utterances) == 1
+
+
+def mix_noise(noise: np.ndarray, speech: np.ndarray, snr_db: float) -> np.ndarray:
+    level = np.sqrt(np.mean(speech[np.abs(speech) > 0.02] ** 2))
+    tiled = np.tile(noise, int(np.ceil(len(speech) / len(noise))))[: len(speech)]
+    return (tiled / np.sqrt(np.mean(tiled ** 2)) * level / 10 ** (snr_db / 20)).astype(np.float32)
+
+
+def reference_last_speech(audio: np.ndarray) -> float:
+    """The end of the clean speech: the last 20 ms frame within 30 dB of the loudest frame."""
+    frame = int(0.02 * RATE)
+    rms = np.array([np.sqrt(np.mean(audio[i:i + frame] ** 2) + 1e-12) for i in range(0, len(audio) - frame, frame)])
+    db = 20 * np.log10(rms)
+    loud = np.nonzero(db > db.max() - 30)[0]
+    return (loud[-1] + 1) * frame / RATE

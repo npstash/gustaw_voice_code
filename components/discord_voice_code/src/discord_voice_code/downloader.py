@@ -1,12 +1,22 @@
-"""The model downloader (SRS.md, REQ-077)."""
+"""The model downloader (SRS.md, REQ-077; DESIGN.md, section 8.5).
+
+A model is one of:
+
+- a Hugging Face repository at a fixed revision: ``{repo, revision, files?}``. Without
+  ``files``, all files of the repository. The file list comes from the API of Hugging Face.
+- a list of file URLs: ``{files: [{url, sha256?}]}``.
+
+Each model has its own folder in the models folder. A file keeps its path in the repository.
+"""
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 import aiohttp
 
@@ -14,6 +24,8 @@ from voice_code_common import logs, tls
 
 log = logs.get("downloader")
 CHUNK = 1024 * 1024
+HF = "https://huggingface.co"
+MANIFEST = ".manifest.json"
 
 
 class DownloadError(RuntimeError):
@@ -24,23 +36,77 @@ class DownloadError(RuntimeError):
 class ModelFile:
     model: str
     url: str
+    rel: str                       # the path in the folder of the model
     sha256: str | None = None
+    size: int | None = None
 
     @property
     def name(self) -> str:
-        return Path(unquote(urlparse(self.url).path)).name
-
-
-def files_of(models: dict, names: Iterable[str]) -> list[ModelFile]:
-    out: list[ModelFile] = []
-    for name in dict.fromkeys(names):
-        for item in models[name]["files"]:
-            out.append(ModelFile(name, item["url"], item.get("sha256")))
-    return out
+        return f"{self.model}/{self.rel}"
 
 
 def path_of(folder: Path, model_file: ModelFile) -> Path:
-    return Path(folder) / model_file.name
+    return Path(folder) / model_file.model / model_file.rel
+
+
+def url_files(name: str, entry: dict) -> list[ModelFile]:
+    """The files of a model that gives file URLs."""
+    return [ModelFile(name, item["url"], Path(unquote(urlparse(item["url"]).path)).name, item.get("sha256"))
+            for item in entry["files"]]
+
+
+def repo_url(repo: str, revision: str, path: str) -> str:
+    return f"{HF}/{repo}/resolve/{revision}/{quote(path)}"
+
+
+async def repo_files(http: aiohttp.ClientSession, name: str, entry: dict, folder: Path,
+                     headers: dict) -> list[ModelFile]:
+    """The files of a model in a Hugging Face repository at its revision.
+
+    The list comes from the API and is saved in the folder of the model. Without the API,
+    the saved list is used.
+    """
+    repo, revision = entry["repo"], str(entry["revision"])
+    wanted = list(entry.get("files") or [])
+    manifest = Path(folder) / name / MANIFEST
+    try:
+        url = f"{HF}/api/models/{repo}/tree/{revision}?recursive=1"
+        async with http.get(url, headers=headers) as response:
+            if response.status >= 400:
+                raise DownloadError(f"{repo}@{revision}: the file list gives {response.status}")
+            tree = await response.json()
+        listing = {item["path"]: {"size": item.get("size"), "sha256": (item.get("lfs") or {}).get("oid")}
+                   for item in tree if item.get("type") == "file"}
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text(json.dumps({"repo": repo, "revision": revision, "files": listing}, indent=1),
+                            encoding="utf-8")
+    except (aiohttp.ClientError, asyncio.TimeoutError, DownloadError) as exc:
+        try:
+            saved = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise DownloadError(f"{repo}@{revision}: no file list: {exc}") from None
+        if saved.get("repo") != repo or saved.get("revision") != revision:
+            raise DownloadError(f"{repo}@{revision}: no file list: {exc}") from None
+        log.warning("%s: the file list could not be read (%s); the saved list is used", name, exc)
+        listing = saved["files"]
+    paths = wanted or sorted(p for p in listing if not p.startswith(".") and "/." not in p)
+    missing = [p for p in paths if p not in listing]
+    if missing:
+        raise DownloadError(f"{repo}@{revision}: no such files: {', '.join(missing)}")
+    return [ModelFile(name, repo_url(repo, revision, p), p, listing[p]["sha256"], listing[p]["size"])
+            for p in paths]
+
+
+async def resolve(http: aiohttp.ClientSession, models: dict, names: Iterable[str], folder: Path,
+                  headers: dict | None = None) -> list[ModelFile]:
+    out: list[ModelFile] = []
+    for name in dict.fromkeys(names):
+        entry = models[name]
+        if "repo" in entry:
+            out += await repo_files(http, name, entry, folder, headers or {})
+        else:
+            out += url_files(name, entry)
+    return out
 
 
 def _sha256(path: Path) -> str:
@@ -51,8 +117,8 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-async def _remote_size(http: aiohttp.ClientSession, url: str) -> int | None:
-    async with http.head(url, allow_redirects=True) as response:
+async def _remote_size(http: aiohttp.ClientSession, url: str, headers: dict) -> int | None:
+    async with http.head(url, allow_redirects=True, headers=headers) as response:
         if response.status >= 400:
             raise DownloadError(f"{url}: the server answered {response.status}")
         length = response.headers.get("Content-Length")
@@ -80,44 +146,55 @@ def _hash_ok(model_file: ModelFile, path: Path) -> bool:
     return model_file.sha256 is None or _sha256(path) == model_file.sha256.lower()
 
 
-async def fetch(http: aiohttp.ClientSession, model_file: ModelFile, folder: Path) -> Path:
+def _headers_for(url: str, headers: dict) -> dict:
+    """Send the Hugging Face token only to the host of Hugging Face."""
+    return headers if urlparse(url).hostname == urlparse(HF).hostname else {}
+
+
+async def fetch(http: aiohttp.ClientSession, model_file: ModelFile, folder: Path,
+                headers: dict | None = None) -> Path:
     """Make sure that one file is complete. Download it if necessary.
 
     A download goes to "<name>.download". The rename to "<name>" and the marker
-    "<name>.done" follow only a complete download. If the server cannot give the size,
-    the local file is used only with a correct marker (SRS.md, REQ-077).
+    "<name>.done" follow only a complete download. If the size is not known, the local
+    file is used only with a correct marker (SRS.md, REQ-077).
     """
     target = path_of(folder, model_file)
     target.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        size = await _remote_size(http, model_file.url)
-    except (aiohttp.ClientError, asyncio.TimeoutError, DownloadError) as exc:
-        if _marked(target) and _hash_ok(model_file, target):
-            log.warning("%s: the size could not be checked (%s); the completed download is used", target.name, exc)
-            return target
-        raise DownloadError(f"{target.name}: no completed download, and the size check failed: {exc}") from None
+    auth = _headers_for(model_file.url, headers or {})
+    size = model_file.size
+    if size is None:
+        try:
+            size = await _remote_size(http, model_file.url, auth)
+        except (aiohttp.ClientError, asyncio.TimeoutError, DownloadError) as exc:
+            if _marked(target) and _hash_ok(model_file, target):
+                log.warning("%s: the size could not be checked (%s); the completed download is used",
+                            model_file.name, exc)
+                return target
+            raise DownloadError(f"{model_file.name}: no completed download, and the size check failed: {exc}") from None
     if target.is_file() and (size is None or target.stat().st_size == size):
-        if _hash_ok(model_file, target):
+        if _marked(target) or _hash_ok(model_file, target):
             if not _marked(target):
                 _mark(target)
-            log.debug("%s is present", target.name)
+            log.debug("%s is present", model_file.name)
             return target
-        log.warning("%s has a wrong SHA-256; download again", target.name)
+        log.warning("%s has a wrong SHA-256; download again", model_file.name)
     _marker(target).unlink(missing_ok=True)
     part = target.with_name(target.name + ".download")
     start = part.stat().st_size if part.is_file() else 0
     if size is not None and start > size:
         part.unlink()
         start = 0
-    headers = {"Range": f"bytes={start}-"} if start else {}
-    async with http.get(model_file.url, headers=headers, allow_redirects=True) as response:
+    request_headers = dict(auth)
+    if start:
+        request_headers["Range"] = f"bytes={start}-"
+    async with http.get(model_file.url, headers=request_headers, allow_redirects=True) as response:
         if response.status == 200:
             start = 0
         elif response.status != 206:
-            raise DownloadError(f"{target.name}: the server answered {response.status}")
+            raise DownloadError(f"{model_file.name}: the server answered {response.status}")
         total = size or (start + int(response.headers.get("Content-Length", "0")) or None)
-        log.info("Download of %s starts%s", target.name,
-                 f" at {start // CHUNK} MB" if start else "")
+        log.info("Download of %s starts%s", model_file.name, f" at {start // CHUNK} MB" if start else "")
         done = start
         next_report = 10
         with part.open("ab" if start else "wb") as handle:
@@ -127,29 +204,32 @@ async def fetch(http: aiohttp.ClientSession, model_file: ModelFile, folder: Path
                 if total:
                     percent = done * 100 // total
                     if percent >= next_report:
-                        log.info("%s: %d%% (%d of %d MB)", target.name, percent, done // CHUNK, total // CHUNK)
+                        log.info("%s: %d%% (%d of %d MB)", model_file.name, percent, done // CHUNK, total // CHUNK)
                         next_report = (percent // 10 + 1) * 10
     if size is not None and part.stat().st_size != size:
-        raise DownloadError(f"{target.name}: incomplete download ({part.stat().st_size} of {size} bytes)")
+        raise DownloadError(f"{model_file.name}: incomplete download ({part.stat().st_size} of {size} bytes)")
     if not _hash_ok(model_file, part):
         part.unlink()
-        raise DownloadError(f"{target.name}: wrong SHA-256")
+        raise DownloadError(f"{model_file.name}: wrong SHA-256")
     part.replace(target)
     _mark(target)
-    log.info("%s is complete", target.name)
+    log.info("%s is complete", model_file.name)
     return target
 
 
-async def fetch_all(files: list[ModelFile], folder: Path, attempts: int = 3) -> dict[ModelFile, Path]:
-    """Make sure that all files are complete. Try each download up to ``attempts`` times."""
+async def fetch_all(models: dict, names: Iterable[str], folder: Path, token: str | None = None,
+                    attempts: int = 3) -> dict[ModelFile, Path]:
+    """Make sure that all files of the models are complete. Try each download up to ``attempts`` times."""
     timeout = aiohttp.ClientTimeout(total=None, sock_connect=30, sock_read=120)
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
     result: dict[ModelFile, Path] = {}
     connector = aiohttp.TCPConnector(ssl=tls.public_context())
     async with aiohttp.ClientSession(timeout=timeout, connector=connector) as http:
+        files = await resolve(http, models, names, folder, headers)
         for model_file in files:
             for attempt in range(1, attempts + 1):
                 try:
-                    result[model_file] = await fetch(http, model_file, folder)
+                    result[model_file] = await fetch(http, model_file, folder, headers)
                     break
                 except (aiohttp.ClientError, asyncio.TimeoutError, DownloadError) as exc:
                     log.error("%s: download failed (attempt %d of %d): %s",

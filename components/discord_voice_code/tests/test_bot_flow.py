@@ -10,7 +10,6 @@ import pytest
 
 pytestmark = pytest.mark.voice
 pytest.importorskip("discord")
-pytest.importorskip("webrtcvad")
 pytest.importorskip("soxr")
 
 from discord_voice_code import bot as bot_module, settings  # noqa: E402
@@ -30,7 +29,7 @@ class FakeVoices:
         self.loads = []
 
     def load(self, paths):
-        self.loaded = set(paths)
+        self.loaded |= set(paths)
         self.loads.append(sorted(paths))
 
     def languages(self):
@@ -38,6 +37,14 @@ class FakeVoices:
 
     def speak(self, text, language):
         return f"{language}|{text}".encode()
+
+
+def said(spoken, text, language="en"):
+    """True if the sentences of the text were spoken one after the other (REQ-034)."""
+    from discord_voice_code.feedback import sentences
+
+    parts = [f"{language}|{s}" for s in sentences(text)]
+    return any(spoken[i:i + len(parts)] == parts for i in range(len(spoken)))
 
 
 def script(command_id, text, mode):
@@ -52,13 +59,12 @@ async def make(tmp_path, **changes):
     await server.start()
     path = tmp_path / "config.yaml"
     path.write_text(settings.CONFIG_FILE.read_text(encoding="utf-8"), encoding="utf-8")
-    conf = settings.load(path)
+    conf = settings.load(path, None)
     conf.set("server.url", server.url)
     conf.set("server.ca_file", server.cert.as_posix())
     conf.set("discord.voice_channel_id", VOICE_CHANNEL)
     conf.set("discord.text_channel_id", TEXT_CHANNEL)
     conf.set("discord.allowed_user_ids", ["7"])
-    conf.set("repair.enabled", True)    # the tests cover repair; the committed file can have it off
     for key, value in changes.items():
         conf.set(key.replace("__", "."), value)
     bot = bot_module.VoiceBot(conf, FakeSecrets({"server_user": USER, "server_password": PASSWORD,
@@ -80,12 +86,10 @@ async def make(tmp_path, **changes):
     chat = SimpleNamespace(id=TEXT_CHANNEL, send=post)
     bot.bot = SimpleNamespace(user=SimpleNamespace(id=999), guilds=[], get_channel={TEXT_CHANNEL: chat}.get)
     bot.voices = FakeVoices()
-    bot.plan.first_path = lambda name, suffix="": tmp_path / f"{name}{suffix}"
-    bot.raw_text = "git pusch the brunch"
-    bot.transcriber = SimpleNamespace(transcribe=lambda audio, model, lang: bot.raw_text)
-    bot.repaired = "git push the branch"
-    bot.repairer = SimpleNamespace(repair=lambda messages, path: bot.repaired)
-    await bot._load_language("en")
+    bot.voices.load({"en": None, "pl": None})              # all voices at start (REQ-006)
+    bot.raw_text = "git push the branch"
+    bot.transcriber = SimpleNamespace(transcribe=lambda audio: (bot.raw_text, "en"))
+    bot.load_models = lambda: None                         # no real models in these tests
     await bot.server.start()
     await bot.server.wait_connected(5)
     bot._tasks.append(asyncio.get_running_loop().create_task(bot._pipeline()))
@@ -109,31 +113,30 @@ async def wait_listening(bot, timeout=5.0):
     raise AssertionError(f"state {bot.state}")
 
 
-def test_spoken_command_is_repaired_sent_and_the_reply_spoken(tmp_path):
+def test_spoken_command_is_sent_unchanged_and_the_reply_spoken(tmp_path):
     async def scenario():
         bot, server, spoken = await make(tmp_path)
         try:
             bot._utterance(7, Utterance(b"\x00" * 32000, 1000, "pause"))
             assert bot.state == bot_module.WORKING
             await wait_listening(bot)
-            return server.commands, spoken, bot.turns.recent(), bot.posted
+            return server.commands, spoken, bot.posted
         finally:
             await finish(bot, server)
 
-    commands, spoken, turns, posted = asyncio.run(scenario())
+    commands, spoken, posted = asyncio.run(scenario())
     assert [(c["text"], c["mode"]) for c in commands] == [("git push the branch", "voice")]
     assert "en|reply to git push the branch" in spoken
     assert spoken[0] == "<work>" and spoken[-1] == "<listen>"      # sound 2 first, sound 1 last
     assert spoken.count("<sent>") == 1 and spoken.index("<sent>") > 0   # sound 3 after the send
     assert posted == ["reply to git push the branch"]
-    assert [(t.command, t.reply) for t in turns] == [("git push the branch", "reply to git push the branch")]
 
 
-def test_reply_in_another_language_loads_its_models(tmp_path):
+def test_reply_in_another_language_uses_its_voice_without_a_load(tmp_path):
     async def scenario():
         bot, server, spoken = await make(tmp_path)
         try:
-            bot.repaired = "odpowiedz po polsku"
+            bot.raw_text = "odpowiedz po polsku"
             bot._utterance(7, Utterance(b"\x00" * 32000, 1000, "pause"))
             await wait_listening(bot)
             return spoken, bot.voices.loads, bot.language
@@ -141,7 +144,7 @@ def test_reply_in_another_language_loads_its_models(tmp_path):
             await finish(bot, server)
 
     spoken, loads, language = asyncio.run(scenario())
-    assert loads == [["en"], ["pl"]]
+    assert loads == [["en", "pl"]]             # only the load at start
     assert language == "pl"
     assert "pl|reply to odpowiedz po polsku" in spoken
 
@@ -154,7 +157,6 @@ def test_guard_discards_incomplete_input(tmp_path):
             bot._utterance(7, Utterance(b"\x00" * 32000, 1000, "pause"))
             await wait_listening(bot)
             bot.raw_text = "delete the branch, do it."
-            bot.repairer = SimpleNamespace(repair=lambda messages, path: messages[1]["content"].splitlines()[-1])
             bot._utterance(7, Utterance(b"\x00" * 32000, 1000, "pause"))
             await wait_listening(bot)
             return server.commands, spoken
@@ -162,31 +164,24 @@ def test_guard_discards_incomplete_input(tmp_path):
             await finish(bot, server)
 
     commands, spoken = asyncio.run(scenario())
-    assert "en|The input was incomplete. Say it again." in spoken
+    assert said(spoken, "The input was incomplete. Say it again.")
     assert [c["text"] for c in commands] == ["delete the branch"]
     assert spoken.count("<sent>") == 1         # no sound 3 for discarded input
 
 
-def test_empty_repair_and_repair_off(tmp_path):
-    async def scenario(repair: bool):
-        # repair.enabled applies only after a restart (DESIGN.md, section 8.5): one bot for each value.
-        folder = tmp_path / str(repair)
-        folder.mkdir()
-        bot, server, spoken = await make(folder, repair__enabled=repair)
+def test_empty_transcription_sends_nothing(tmp_path):
+    async def scenario():
+        bot, server, spoken = await make(tmp_path)
         try:
-            bot.repaired = "-"
-            if not repair:
-                bot.repairer = None
+            bot.raw_text = "  "
             bot._utterance(7, Utterance(b"\x00" * 32000, 1000, "pause"))
             await wait_listening(bot)
             return server.commands, spoken
         finally:
             await finish(bot, server)
 
-    commands, spoken = asyncio.run(scenario(True))
+    commands, spoken = asyncio.run(scenario())
     assert "en|I did not get a command." in spoken and commands == []
-    commands, spoken = asyncio.run(scenario(False))
-    assert [c["text"] for c in commands] == ["git pusch the brunch"]
 
 
 def test_restart_keys_keep_the_start_value(tmp_path):
@@ -194,13 +189,14 @@ def test_restart_keys_keep_the_start_value(tmp_path):
     async def scenario():
         bot, server, spoken = await make(tmp_path)
         try:
-            bot.conf.set("repair.enabled", False, save=False)
+            bot.conf.set("segmenter.silence_timeout_ms", 3000, save=False)
             bot.conf.set("guard.enabled", True, save=False)
-            return bot.get("repair.enabled"), bot.get("guard.enabled"), bot.conf.get("repair.enabled")
+            return (bot.get("segmenter.silence_timeout_ms"), bot.get("guard.enabled"),
+                    bot.conf.get("segmenter.silence_timeout_ms"))
         finally:
             await finish(bot, server)
 
-    assert asyncio.run(scenario()) == (True, True, False)
+    assert asyncio.run(scenario()) == (2500, True, 3000)
 
 
 def test_typed_command_waits_with_an_hourglass_while_claude_is_busy(tmp_path):
@@ -267,8 +263,8 @@ def test_no_reaction_when_the_server_refuses_and_long_replies_are_split(tmp_path
             await finish(bot, server)
 
     reactions, posted, spoken = asyncio.run(scenario())
-    assert reactions == [] and "en|Claude is busy. Please wait, retrying." in spoken
-    assert "en|Claude is busy. Command delivery failed." in spoken
+    assert reactions == [] and said(spoken, "Claude is busy. Please wait, retrying.")
+    assert said(spoken, "Claude is busy. Command delivery failed.")
     assert [len(p) for p in posted[:3]] == [1801, 1801, 900]
     assert posted[3] == "Claude gave no answer."
 
@@ -431,10 +427,12 @@ def _segmenter_records(frames, min_ms):
     logger.setLevel(logging.DEBUG)
     logger.addHandler(handler)
     try:
-        seg = Segmenter(lambda f: f[0] == 1, frame_ms=20, packet_gap_ms=2000, silence_timeout_ms=200,
+        seg = Segmenter(lambda f: f[0] == 1, silence_timeout_ms=200, post_speech_ms=150,
                         min_utterance_ms=min_ms, max_utterance_ms=90000)
+        t = 0.0
         for frame in frames:
-            seg.feed(frame, 0.0)
+            seg.feed(frame, t)
+            t += 0.032
     finally:
         logger.removeHandler(handler)
         logger.setLevel(old)
@@ -444,7 +442,7 @@ def _segmenter_records(frames, min_ms):
 def test_noise_and_end_of_utterance_are_debug():
     import logging
 
-    speech, silence = b"\x01" * 640, b"\x00" * 640
+    speech, silence = b"\x01" * 1024, b"\x00" * 1024
     noise = _segmenter_records([speech] * 5 + [silence] * 20, 500)
     ends = _segmenter_records([speech] * 20 + [silence] * 20, 100)
     assert any("Noise discarded" in r.getMessage() for r in noise)

@@ -2,9 +2,6 @@
 # rewrite shell scripts, which have to keep LF even on Windows/WSL.
 * text=auto eol=lf
 
-# Windows launchers are the one exception.
-*.bat text eol=crlf
-*.cmd text eol=crlf
 
-# Built wheels (projects/voice_code/deployment/celeron)
-*.whl binary
+# Audio samples of the tests
+*.wav binary

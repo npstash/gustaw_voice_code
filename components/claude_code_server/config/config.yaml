@@ -1,6 +1,8 @@
-# Configuration of the Claude server (DESIGN.md, section 8.5).
+# Default configuration of the Claude server (DESIGN.md, section 8.5).
+# Do not change this file for one machine. Put the values of the machine into
+# .local_assets/config/local.yaml: only the keys that differ. The configuration API writes that file.
 # Relative paths start at the folder of the Claude server.
-# Change values by hand (then restart the server) or with the server configuration menu.
+# A change by hand applies after a restart of the server.
 listen:
   host: 0.0.0.0              # all network interfaces
   port: 38443
@@ -10,12 +12,12 @@ server:
   reply_replay_s: 600        # how long a client that connects again gets the last reply
 
 claude:
-  repo_path: "C:/storage/repo/personal_workspace-claude-code-01"   # the repository that Claude works on
-  git_credentials: {entry: "GitHub npstash/all 01", key: token}   # an example
+  repo_path: /repo             # CLAUDE_REPO in the container: the launcher mounts the host folder here
+  git_credentials: {entry: "GitHub npstash/all 01", key: token}
   permission_mode: auto
   model: opus                # an alias or a full model ID; /model <name> changes it
   effort: medium             # low, medium, high, xhigh or max; /effort <level> changes it
-  voice_mode_prefix: "[Voice mode] This command was spoken. The reply will be spoken."
+  voice_mode_prefix: "[Voice mode] This command was spoken and transcribed by speech recognition. It can contain recognition errors. The reply will be spoken."
   silence_restart_s: 3600    # an open command with no SDK event for this time restarts the server
 
 language:
@@ -35,7 +37,8 @@ logging:
     watchdog: ERROR
 
 credentials:
-  vault_home: ../../../../vault-home
+  vault_home: ../../../../vaults/vault-voice_code
+  vault_tool: ../../../../shared/tools/auth
   secrets:
     api_user: {entry: "Voice Code server API 01", key: username}
     api_password: {entry: "Voice Code server API 01", key: password}

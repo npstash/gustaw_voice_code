@@ -19,8 +19,8 @@ Change the stable core of this document only through a pull request. User storie
 | Metric | Current state | Target |
 | :-: | :-: | :-: |
 | An app created hands-free by voice, from the design to the implementation | **MISSING** | 1 app, a complete success |
-| Time from speech to command | 15 s for 1 s of speech (zotac1, 2026-10-07) | QAS-001 |
-| Time from reply to speech | **MISSING** | QAS-002 |
+| Time from speech to command | 1.4 s for 4–8 s of speech, 0.9–1.7 s for 26–30 s of speech (benchmark on nuc15, 2026-10-27) | QAS-001 |
+| Time from reply to speech | 0.18–0.27 s to the first sentence (benchmark on nuc15, 2026-10-27) | QAS-002 |
 
 ## 4. Scope
 
@@ -33,7 +33,7 @@ Change the stable core of this document only through a pull request. User storie
 - Maintenance through Discord text channels: status, start and stop, restarts, log levels, configuration.
 - English and Polish.
 - A command-line client for tests.
-- Operation on one Windows machine, with free components. The only remote services are Discord and the Claude service.
+- Operation on one Ubuntu Server machine, in Docker containers, with free components. The only remote services are Discord and the Claude service.
 
 ### Out of scope (non-goals)
 
@@ -47,7 +47,7 @@ Write the required behaviour of the system as requirements in [SRS.md](SRS.md).
 
 Write measurable quality attributes as scenarios in [QAS.md](QAS.md). Each line links to its QAS.
 
-- **Performance:** QAS-001, QAS-002, QAS-003
+- **Performance:** QAS-001, QAS-002, QAS-003, QAS-014, QAS-015
 - **Security:** QAS-009, QAS-010, QAS-011
 - **Scalability:** Not applicable. The system has one user and one Claude session.
 - **Availability:** QAS-005, QAS-006, QAS-007, QAS-008
@@ -61,5 +61,5 @@ Add them progressively. Each entry links to its issue.
 
 | # | Story | Requirements | Milestone | Status | Link |
 | :-: | :-: | :-: | :-: | :-: | :-: |
-| 1 | As the owner, I talk hands-free with Claude Code by voice, so that I can develop software while I drive. | REQ-001 to REQ-053, REQ-109 to REQ-139 | **MISSING** | Implemented; bring-up on zotac1 in progress | **MISSING** |
-| 2 | As the owner, I do maintenance actions and troubleshooting remotely, so that the system stays usable without access to the machine. | REQ-054 to REQ-107 | **MISSING** | Implemented; bring-up on zotac1 in progress | **MISSING** |
+| 1 | As the owner, I talk hands-free with Claude Code by voice, so that I can develop software while I drive. | REQ-001 to REQ-053, REQ-109 to REQ-139 | **MISSING** | Implemented; move to nuc15 and Docker in progress | **MISSING** |
+| 2 | As the owner, I do maintenance actions and troubleshooting remotely, so that the system stays usable without access to the machine. | REQ-054 to REQ-107 | **MISSING** | Implemented; move to nuc15 and Docker in progress | **MISSING** |

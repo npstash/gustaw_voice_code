@@ -24,8 +24,8 @@ guard:
   phrase: "do it"
 discord:
   allowed_user_ids: ["1", "2"]   # users
-repair:
-  temperature: 0.0             # 0.0-0.2
+segmenter:
+  vad_threshold: 0.5           # 0.1-0.9
 logging:
   levels:
     segmenter: INFO
@@ -45,7 +45,7 @@ def test_get_and_items(tmp_path):
     assert conf.get("missing.key", None) is None
     keys = [k for k, _ in conf.items()]
     assert keys == ["server.url", "server.reconnect_s", "guard.enabled", "guard.phrase",
-                    "discord.allowed_user_ids", "repair.temperature", "logging.levels.segmenter"]
+                    "discord.allowed_user_ids", "segmenter.vad_threshold", "logging.levels.segmenter"]
 
 
 def test_set_keeps_comments_and_types(tmp_path):
@@ -53,25 +53,55 @@ def test_set_keeps_comments_and_types(tmp_path):
     conf.set("server.reconnect_s", 7)
     conf.set("guard.enabled", True)
     conf.set("discord.allowed_user_ids", ["3"])
-    conf.set("repair.temperature", 0.1)
+    conf.set("segmenter.vad_threshold", 0.6)
     text = (tmp_path / "config.yaml").read_text(encoding="utf-8")
-    assert "# top comment" in text and "# the server" in text and "# 0.0-0.2" in text
+    assert "# top comment" in text and "# the server" in text and "# 0.1-0.9" in text
     assert "reconnect_s: 7" in text
     assert "allowed_user_ids: [" in text and "# users" in text
     again = cfg.ConfigFile(tmp_path / "config.yaml")
     assert again.get("guard.enabled") is True
     assert again.get("discord.allowed_user_ids") == ["3"]
-    assert again.get("repair.temperature") == 0.1
+    assert again.get("segmenter.vad_threshold") == 0.6
 
 
 def test_set_rejects_wrong_type_and_validator(tmp_path):
-    conf = make_config(tmp_path, validators={"repair.temperature": cfg.number_range(0.0, 0.2)})
+    conf = make_config(tmp_path, validators={"segmenter.vad_threshold": cfg.number_range(0.1, 0.9)})
     with pytest.raises(cfg.ConfigError):
         conf.set("server.reconnect_s", "five")
     with pytest.raises(cfg.ConfigError):
-        conf.set("repair.temperature", 0.5)
+        conf.set("segmenter.vad_threshold", 0.95)
     with pytest.raises(KeyError):
         conf.set("server.nothing", 1)
+
+
+def test_local_values_replace_defaults_and_take_the_changes(tmp_path, caplog):
+    make_config(tmp_path)
+    local = tmp_path / "state" / "local.yaml"
+    local.parent.mkdir()
+    local.write_text("# my machine\nserver:\n  reconnect_s: 9   # slower\nold:\n  key: 1\n", encoding="utf-8")
+    defaults_before = (tmp_path / "config.yaml").read_text(encoding="utf-8")
+    with caplog.at_level("WARNING"):
+        conf = cfg.ConfigFile(tmp_path / "config.yaml", local_path=local)
+    assert conf.get("server.reconnect_s") == 9                  # the local value
+    assert conf.get("guard.phrase") == "do it"                  # a default value
+    assert conf.unknown_keys == ["old.key"] and "old.key" in caplog.text
+    conf.set("discord.allowed_user_ids", ["3"])
+    conf.set("segmenter.vad_threshold", 0.6)
+    assert (tmp_path / "config.yaml").read_text(encoding="utf-8") == defaults_before   # defaults stay
+    text = local.read_text(encoding="utf-8")
+    assert "# my machine" in text and "# slower" in text and "allowed_user_ids: [" in text
+    again = cfg.ConfigFile(tmp_path / "config.yaml", local_path=local)
+    assert again.get("discord.allowed_user_ids") == ["3"] and again.get("segmenter.vad_threshold") == 0.6
+    assert again.get("server.reconnect_s") == 9
+
+
+def test_missing_local_file_is_made_at_the_first_change(tmp_path):
+    make_config(tmp_path)
+    local = tmp_path / "state" / "config" / "local.yaml"
+    conf = cfg.ConfigFile(tmp_path / "config.yaml", local_path=local)
+    assert conf.get("server.reconnect_s") == 5 and not local.exists()
+    conf.set("guard.enabled", True)
+    assert local.read_text(encoding="utf-8").strip() == "guard:\n  enabled: true"
 
 
 def test_validator_at_load(tmp_path):
@@ -139,10 +169,10 @@ def test_vault_secrets_with_a_real_vault(tmp_path):
 
 def test_log_lines_and_levels(tmp_path):
     log_file = tmp_path / "logs" / "part.log"
-    logs.setup({"segmenter": "INFO", "repair": "DEBUG"}, log_file)
+    logs.setup({"segmenter": "INFO", "transcription": "DEBUG"}, log_file)
     logs.get("segmenter").debug("hidden")
     logs.get("segmenter").info("start of utterance")
-    logs.get("repair").debug("shown")
+    logs.get("transcription").debug("shown")
     logs.set_level("segmenter", "debug")
     logs.get("segmenter").debug("now shown")
     for handler in logging.getLogger(logs.ROOT).handlers:
@@ -150,9 +180,9 @@ def test_log_lines_and_levels(tmp_path):
     lines = log_file.read_text(encoding="utf-8").splitlines()
     # The file gets all lines, at each level setting.
     assert [line.split(" ", 2)[2] for line in lines] == [
-        "DEBUG segmenter hidden", "INFO segmenter start of utterance", "DEBUG repair shown",
+        "DEBUG segmenter hidden", "INFO segmenter start of utterance", "DEBUG transcription shown",
         "DEBUG segmenter now shown"]
-    assert logs.levels_now(["segmenter", "repair"]) == {"segmenter": "DEBUG", "repair": "DEBUG"}
+    assert logs.levels_now(["segmenter", "transcription"]) == {"segmenter": "DEBUG", "transcription": "DEBUG"}
     with pytest.raises(ValueError):
         logs.set_level("segmenter", "LOUD")
     logs.setup({}, None)

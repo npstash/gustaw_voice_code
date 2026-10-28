@@ -164,7 +164,8 @@ logging:
     claude_session: INFO
     watchdog: INFO
 credentials:
-  vault_home: ../../../../vault-home
+  vault_home: ../../../../vaults/vault-voice_code
+  vault_tool: ../../../../shared/tools/auth
   secrets:
     api_user: {{entry: "Voice Code server API 01", key: username}}
     api_password: {{entry: "Voice Code server API 01", key: password}}
@@ -198,7 +199,7 @@ class Harness:
         self.cert.write_bytes(cert_pem)
         conf_file = tmp_path / "config.yaml"
         conf_file.write_text(CONFIG.format(cert=self.cert.as_posix(), repo=repo.as_posix()), encoding="utf-8")
-        self.config = settings.load(conf_file)
+        self.config = settings.load(conf_file, None)
         for key, value in config_changes.items():
             self.config.set(key.replace("__", "."), value)
         self.secrets = FakeSecrets({"api_user": USER, "api_password": PASSWORD,

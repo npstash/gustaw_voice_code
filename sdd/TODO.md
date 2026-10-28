@@ -7,7 +7,7 @@ Each item is open. When an item is done, remove it and record the decisions in [
 - The server makes a status from each text block of Claude: the first words of the block.
 - For a short reply, for example "Hello.", the status is the full reply. The bot can speak the status, then the reply.
 - Proposal (2026-10-10, not decided): make the status only from thinking and tool activity, not from reply text. Write each spoken line at INFO, so that the log can confirm the case.
-- Source: a Claude session on zotac1 wrote this proposal into `OPEN_ITEMS.md` on the branch `claude-code-01` of another clone. That branch is not pushed.
+- Source: a Claude session on zotac1 (the earlier target machine) wrote this proposal into `OPEN_ITEMS.md` on the branch `claude-code-01` of another clone. That branch is not pushed.
 
 ## No audio after a rejoin of the voice channel
 
@@ -15,29 +15,19 @@ Each item is open. When an item is done, remove it and record the decisions in [
 - The cause is not confirmed. Possible cause: Pycord drops packets with an SSRC that is not in its SSRC-to-user map, after the DAVE encryption starts.
 - The receive diagnostics are on the branch `claude_code/audio_monitoring`. Run that branch to collect data when the fault occurs again.
 
-## Planned changes to the OS of zotac1
-
-These items have the status Planned in [deployment/os_changes.md](../deployment/os_changes.md). That file is the source.
-
-- S1, S2: [reduce_memory.ps1](../deployment/reduce_memory.ps1).
-- S3: disable startup apps.
-- P1, P2, P3: power and Windows Update settings.
-- T1: scheduled tasks that start the server and the voice client at boot.
-
 ## Performance targets
 
-- On zotac1, the transcription of 1 s of speech took 15 s (2026-10-07). QAS-001 allows SPEECH_TO_COMMAND_MAX for SAMPLE_SPEECH_LENGTH of speech ([QAS.md](QAS.md)).
-- QAS-002 can need speech output that starts before Piper makes the speech of the full reply.
-- QAS-003 has no value for EVENT_PUSH_MAX.
-- The tests of QAS-001, QAS-002, QAS-003, QAS-008 and QAS-010 do not exist. QAS-011 needs a test that checks the logs for secret values.
+- END_TOLERANCE of QAS-014 has no value. Set it after the first run of `test_qas_014_silence_detection` on nuc15.
+- QAS-003 has no test that measures the time. QAS-008 and QAS-010 have no test. QAS-011 needs a test that checks the logs for secret values.
 
-## Bring-up on zotac1
+## Bring-up on nuc15
 
-- Both containers run from their launchers. The scheduled tasks are not installed.
-- [INSTRUCTIONS.md](../INSTRUCTIONS.md) has steps to confirm on the machine.
-- Windows can turn the real-time protection of Defender on again ([os_changes.md](../deployment/os_changes.md), D2).
-- The target machine will change. [DESIGN.md](DESIGN.md), section 9.1, and the Celeron wheels can change with it.
+- Docker Engine is installed by the owner. Record it in [deployment/nuc15_changes.md](../deployment/nuc15_changes.md).
+- Enrol the clone of nuc15 in `vault-voice_code`, and approve it in a trusted clone.
+- Write the file `.env` of the host: CLAUDE_REPO. Clone the working repository there.
+- First build and start of both containers. Then the tests on the target machine (`run.sh qas`) and the values of QAS-001, QAS-002, QAS-014 and QAS-015.
+- The start units are not installed. The owner installs them by hand ([INSTRUCTIONS.md](../INSTRUCTIONS.md)).
 
-## Open question: `run.bat cli --voice`
+## Open question: `run.sh cli --voice`
 
 - Question A1 of 2026-10-07: add a `--voice` option to the command-line mode, so that it sends commands with the mode `voice`. Not answered.

@@ -1,8 +1,9 @@
-# Configuration of the voice client (DESIGN.md, section 8.5).
+# Default configuration of the voice client (DESIGN.md, section 8.5).
+# Do not change this file for one machine. Put the values of the machine into
+# .local_assets/config/local.yaml: only the keys that differ. The menus write that file.
 # Relative paths start at the folder of the voice client.
-# The bot reads this file only at start. The menus of the command channel write it.
-# A menu change applies at once or after Restart bot: see DESIGN.md, section 8.5.
-# The file holds no secrets. It holds the names of vault entries.
+# The bot reads the files only at start. A menu change applies at once or after Restart bot.
+# The files hold no secrets. They hold the names of vault entries.
 discord:
   guild_id: 630768654807728158
   voice_channel_id: 1557105709378703360
@@ -13,16 +14,15 @@ discord:
   typed_mode: text             # the mode of typed commands: text or voice (SRS.md, REQ-045)
 
 server:
-  url: https://192.168.100.207:38443
+  url: https://127.0.0.1:38443
   ca_file: ../common/tls/server.crt   # the committed server certificate
   reconnect_s: 5
 
 segmenter:
-  frame_ms: 20                 # 10, 20 or 30
-  vad_aggressiveness: 2        # 0-3, integers only
-  packet_gap_ms: 2000
-  silence_timeout_ms: 2000
-  min_utterance_ms: 500        # speech only, without trailing silence
+  vad_threshold: 0.5           # minimum speech probability of a frame, 0.1-0.9
+  silence_timeout_ms: 2500     # time without speech, or without packets, that ends an utterance
+  post_speech_ms: 150          # audio kept after the last speech
+  min_utterance_ms: 500        # speech only, without the silence at the end
   max_utterance_ms: 90000      # safety limit
 
 guard:
@@ -30,28 +30,23 @@ guard:
   phrase: "do it"
 
 language:
-  mode: single                 # single or multilingual
   default: en                  # en or pl
 
 transcription:
+  device: GPU                  # GPU or CPU
   models:                      # names in "models"
-    en: whisper_tiny_en
-    pl: whisper_tiny
-    multilingual: whisper_tiny
-  threads: 4
+    accurate: whisper_large_v3          # utterances up to switch_s
+    fast: whisper_large_v3_turbo        # longer utterances
+  switch_s: 10
+  vocabulary_prompt: "Claude, Claude Code, Cloud, Cowork, GitHub, GitHub Actions, README, commit, push, force push, pull request, branch, main, merge, rebase, pytest, traceback, fixture, Docker, Python, YAML, JSON, API, SDK."
 
-repair:
-  enabled: false               # off on zotac1: 64 s for each command, and it changed the meaning (2026-10-07)
-  model: qwen25_0_5b           # a name in "models"
-  max_tokens: 640
-  temperature: 0.0             # 0.0-0.2
-  context_tokens: 2048         # context window of the model
-  context_turns: 3             # recent turns in the repair prompt
+vad:
+  model: silero_vad            # a name in "models"
 
 feedback:
   voices:                      # names in "models"
-    en: piper_en
-    pl: piper_gosia
+    en: piper_en_lessac_medium
+    pl: piper_pl_gosia_medium
   narration_interval_s: 15
   status_cooldown_s: 10
 
@@ -65,33 +60,41 @@ logging:
     voice_capture: INFO
     segmenter: INFO
     transcription: INFO
-    repair: INFO
     server_client: INFO
     feedback: INFO
     downloader: INFO
 
+# A model is a Hugging Face repository at a fixed revision (all its files, or the listed files),
+# or a list of file URLs with SHA-256 (SRS.md, REQ-077).
 models:
-  whisper_tiny_en:
+  whisper_large_v3:
+    repo: OpenVINO/whisper-large-v3-int8-ov
+    revision: e197310d1fe6d5b40d0ce84c2614a547de21cb62
+  whisper_large_v3_turbo:
+    repo: OpenVINO/whisper-large-v3-turbo-int8-ov
+    revision: b568445dd5dc8c695bde596f8acbb4694fd6ba64
+  piper_en_lessac_medium:
+    repo: rhasspy/piper-voices
+    revision: 5041a7a49ae5b3a0f30e6837769eb03fdbb231bd
     files:
-      - url: https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin
-  whisper_tiny:
+      - en/en_US/lessac/medium/en_US-lessac-medium.onnx
+      - en/en_US/lessac/medium/en_US-lessac-medium.onnx.json
+  piper_pl_gosia_medium:
+    repo: rhasspy/piper-voices
+    revision: 5041a7a49ae5b3a0f30e6837769eb03fdbb231bd
     files:
-      - url: https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin
-  qwen25_0_5b:
+      - pl/pl_PL/gosia/medium/pl_PL-gosia-medium.onnx
+      - pl/pl_PL/gosia/medium/pl_PL-gosia-medium.onnx.json
+  silero_vad:
     files:
-      - url: https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf
-  piper_en:
-    files:
-      - url: https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx
-      - url: https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json
-  piper_gosia:
-    files:
-      - url: https://huggingface.co/rhasspy/piper-voices/resolve/main/pl/pl_PL/gosia/medium/pl_PL-gosia-medium.onnx
-      - url: https://huggingface.co/rhasspy/piper-voices/resolve/main/pl/pl_PL/gosia/medium/pl_PL-gosia-medium.onnx.json
+      - url: https://github.com/snakers4/silero-vad/raw/v6.2/src/silero_vad/data/silero_vad.onnx
+        sha256: 1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3
 
 credentials:
-  vault_home: ../../../../vault-home
+  vault_home: ../../../../vaults/vault-voice_code
+  vault_tool: ../../../../shared/tools/auth
   secrets:
     discord_bot_token: {entry: "Discord bot voice_code 01", key: token}
     server_user: {entry: "Voice Code server API 01", key: username}
     server_password: {entry: "Voice Code server API 01", key: password}
+    hf_token: {entry: "Hugging Face nespambox@gmail.com", key: token}

@@ -1,11 +1,17 @@
-"""Read and write a YAML configuration file. Keep the comments of the user.
+"""Read and write the YAML configuration of a part. Keep the comments of the user.
 
-A key is a dotted path, for example ``segmenter.frame_ms``. A leaf is a value
-that is not a mapping. A list is a leaf.
+A part has default values (committed, in the image) and local values (the state
+folder of the part, on the host). A local value replaces the default value of the
+same key. A change from a menu or from the API goes only into the local file
+(DESIGN.md, section 8.5; SRS.md, REQ-101 to REQ-105).
+
+A key is a dotted path, for example ``segmenter.silence_timeout_ms``. A leaf is a
+value that is not a mapping. A list is a leaf.
 """
 from __future__ import annotations
 
 import copy
+import logging
 import os
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
@@ -119,23 +125,56 @@ def check_type(value: Any, current: Any) -> Any:
     return value
 
 
-class ConfigFile:
-    """One YAML configuration file.
+def _load(path: Path) -> CommentedMap:
+    with path.open("r", encoding="utf-8") as handle:
+        data = _yaml().load(handle) or CommentedMap()
+    if not isinstance(data, Mapping):
+        raise ConfigError(f"{path}: the top level must be a mapping")
+    return data
 
-    ``validators`` maps a dotted key to a function that raises ConfigError
+
+class ConfigFile:
+    """The configuration of one part: a file of default values and an optional local file.
+
+    Without ``local_path``, the default file is the only file, and ``set`` writes it.
+    With ``local_path``, ``set`` writes only the local file; the default file is read only.
+    ``unknown_keys`` lists the local keys that the default file does not have; they are
+    not used. ``validators`` maps a dotted key to a function that raises ConfigError
     for a value that is not permitted.
     """
 
-    def __init__(self, path: Path | str, validators: Mapping[str, Validator] | None = None):
+    def __init__(self, path: Path | str, validators: Mapping[str, Validator] | None = None,
+                 local_path: Path | str | None = None):
         self.path = Path(path)
+        self.local_path = Path(local_path) if local_path is not None else None
         self.validators = dict(validators or {})
         if not self.path.is_file():
             raise ConfigError(f"configuration file not found: {self.path}")
-        with self.path.open("r", encoding="utf-8") as handle:
-            self.data = _yaml().load(handle) or CommentedMap()
-        if not isinstance(self.data, Mapping):
-            raise ConfigError(f"{self.path}: the top level must be a mapping")
+        self.data = _load(self.path)
+        self.local: CommentedMap | None = None
+        self.unknown_keys: list[str] = []
+        if self.local_path is not None:
+            self.local = _load(self.local_path) if self.local_path.is_file() else CommentedMap()
+            for key, _ in leaves(self.local):
+                try:
+                    node, last = self._parent(key)
+                except KeyError:
+                    self.unknown_keys.append(key)
+                    continue
+                if isinstance(node[last], Mapping) and node[last]:
+                    self.unknown_keys.append(key)
+                    continue
+                node[last] = copy.deepcopy(self._local_node(key))
+            for key in self.unknown_keys:
+                logging.getLogger("voice_code.config").warning(
+                    "%s: the key %s is not a configuration key; the value is not used", self.local_path, key)
         self.validate_all()
+
+    def _local_node(self, key: str) -> Any:
+        node: Any = self.local
+        for part in key.split("."):
+            node = node[part]
+        return node
 
     def validate_all(self) -> None:
         for key, check in self.validators.items():
@@ -187,24 +226,43 @@ class ConfigFile:
         check = self.validators.get(key)
         if check is not None:
             check(value)
-        if isinstance(value, list):
-            seq = CommentedSeq(value)
-            old = node[last]
-            if isinstance(old, CommentedSeq) and old.fa.flow_style():
-                seq.fa.set_flow_style()
-            node[last] = seq
-        else:
-            node[last] = value
+        node[last] = self._yaml_value(value, node[last])
+        if self.local is not None:
+            self._set_local(key, value)
         if save:
             self.save()
         return value
 
+    @staticmethod
+    def _yaml_value(value: Any, old: Any) -> Any:
+        if isinstance(value, list):
+            seq = CommentedSeq(value)
+            if isinstance(old, CommentedSeq) and old.fa.flow_style():
+                seq.fa.set_flow_style()
+            return seq
+        return value
+
+    def _set_local(self, key: str, value: Any) -> None:
+        """Write the value into the local document. Make the parent mappings if necessary."""
+        parts = key.split(".")
+        node: Any = self.local
+        default_node: Any = _load(self.path)
+        for part in parts[:-1]:
+            default_node = default_node[part]
+            if part not in node or not isinstance(node[part], Mapping):
+                node[part] = CommentedMap()
+            node = node[part]
+        old = node[parts[-1]] if parts[-1] in node else default_node[parts[-1]]
+        node[parts[-1]] = self._yaml_value(value, old)
+
     def save(self) -> None:
-        """Write the file through a temporary file, then replace the old file."""
-        tmp = self.path.with_name(self.path.name + ".tmp")
+        """Write the local file (or, without one, the default file) through a temporary file."""
+        target, data = (self.local_path, self.local) if self.local is not None else (self.path, self.data)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(target.name + ".tmp")
         with tmp.open("w", encoding="utf-8", newline="\n") as handle:
-            _yaml().dump(self.data, handle)
-        os.replace(tmp, self.path)
+            _yaml().dump(data, handle)
+        os.replace(tmp, target)
 
 
 class StartValues:

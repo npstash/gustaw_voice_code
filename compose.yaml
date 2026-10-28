@@ -1,0 +1,46 @@
+# Docker Compose of Voice Code (DESIGN.md, section 9.5).
+# The launchers (deployment/launcher.sh) build the images and run the containers; they set
+# WORKSPACE_ROOT, HOST_UID, HOST_GID, RENDER_GID and VOICE_CODE_COMMIT. The file .env of this
+# folder gives CLAUDE_REPO and the optional EXTRA_APT_PACKAGES.
+name: voice_code
+
+x-part: &part
+  network_mode: host
+  user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+  stop_grace_period: 20s
+  init: true
+
+services:
+  server:
+    <<: *part
+    image: voice-code-server:latest
+    build:
+      context: components/claude_code_server/.local_assets/build
+      dockerfile: workspace/projects/voice_code/components/claude_code_server/Dockerfile
+      args:
+        VOICE_CODE_COMMIT: ${VOICE_CODE_COMMIT:-unknown}
+        EXTRA_APT_PACKAGES: ${EXTRA_APT_PACKAGES:-}
+    environment:
+      HOME: /workspace/projects/voice_code/components/claude_code_server/.local_assets/home
+    volumes:
+      - ./components/claude_code_server/.local_assets:/workspace/projects/voice_code/components/claude_code_server/.local_assets
+      - ${WORKSPACE_ROOT:-../..}/vaults/vault-voice_code:/workspace/vaults/vault-voice_code
+      - ${CLAUDE_REPO:-./components/claude_code_server/.local_assets/home}:/repo
+
+  client:
+    <<: *part
+    image: voice-code-client:latest
+    build:
+      context: components/discord_voice_code/.local_assets/build
+      dockerfile: workspace/projects/voice_code/components/discord_voice_code/Dockerfile
+      args:
+        VOICE_CODE_COMMIT: ${VOICE_CODE_COMMIT:-unknown}
+    environment:
+      HOME: /workspace/projects/voice_code/components/discord_voice_code/.local_assets/home
+    group_add:
+      - "${RENDER_GID:-991}"
+    devices:
+      - /dev/dri:/dev/dri
+    volumes:
+      - ./components/discord_voice_code/.local_assets:/workspace/projects/voice_code/components/discord_voice_code/.local_assets
+      - ${WORKSPACE_ROOT:-../..}/vaults/vault-voice_code:/workspace/vaults/vault-voice_code

@@ -440,9 +440,9 @@ def test_repo_path_check(tmp_path):
     (clone / ".git").mkdir(parents=True)
     nested = clone / "projects" / "nested"
     (nested / ".git").mkdir(parents=True)
-    submodule = tmp_path / "parent" / "vault-home"
+    submodule = tmp_path / "parent" / "work-sub"
     submodule.mkdir(parents=True)
-    (submodule / ".git").write_text("gitdir: ../.git/modules/vault-home\n", encoding="utf-8")
+    (submodule / ".git").write_text("gitdir: ../.git/modules/work-sub\n", encoding="utf-8")
     for refused in (clone, nested, submodule):      # SRS.md, REQ-113
         with pytest.raises(ValueError):
             check_repo_path(str(refused))
@@ -456,7 +456,7 @@ def test_repo_path_check(tmp_path):
 
 
 def test_git_credential_helper(tmp_path):
-    conf = settings.load()
+    conf = settings.load(local_path=None)
     out = io.StringIO()
     code = answer("get", io.StringIO("protocol=https\nhost=github.com\n\n"), out, conf,
                   lambda entry, key: ("ghp_token", ""))
@@ -468,7 +468,9 @@ def test_git_credential_helper(tmp_path):
 
 
 def test_committed_configuration_loads():
-    conf = settings.load()
+    conf = settings.load(local_path=None)
+    assert conf.get("claude.repo_path") == "/repo"
+    assert "recognition errors" in conf.get("claude.voice_mode_prefix")
     assert conf.get("listen.port") == 38443
     assert settings.applies_at_restart("listen.port")
     assert not settings.applies_at_restart("server.reply_replay_s")

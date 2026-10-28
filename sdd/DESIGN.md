@@ -11,17 +11,17 @@ Voice Code lets the owner speak to Claude Code while driving and hear the result
 ## 2. Architectural drivers
 
 - Functional requirements: [SRS.md](SRS.md). Main features: audio input and output (1), text interaction (2), lifecycle (3), administration (4), AI agent (5).
-- Quality attributes: [QAS.md](QAS.md). Main drivers: time from speech to command (QAS-001), time from reply to speech (QAS-002), push of server events (QAS-003), recovery (QAS-004 to QAS-008), security of the API (QAS-009 to QAS-011), new clients without server changes (QAS-012).
+- Quality attributes: [QAS.md](QAS.md). Main drivers: time from speech to command (QAS-001), time from reply to speech (QAS-002), push of server events (QAS-003), recovery (QAS-004 to QAS-008), security of the API (QAS-009 to QAS-011), new clients without server changes (QAS-012), silence detection in a car (QAS-014), start time (QAS-015).
 - Constraints:
   - All components are free. Discord and the Claude service are the only remote services for the conversation. GitHub and Hugging Face are used only for git and for model downloads.
-  - The target platform is Windows. Python 3.12 or later.
-  - The target machine is small (section 9.1). The CPU has no AVX.
+  - The target platform is Ubuntu Server 26.04 LTS. Each process container runs in a Docker container (section 9). Python 3.14 in the images; 3.12 or later for the tests.
+  - The target machine has an Intel Arc GPU (section 9.1). The speech recognition runs on it.
   - Claude Code runs only through the Claude Agent SDK for Python, never by UI automation.
-  - pip installs all dependencies. Claude Code is the only external program, and the SDK wheel bundles it.
+  - pip installs the Python dependencies. The images add the system packages (section 9.3). The SDK wheel bundles Claude Code.
 
 ## 3. System context (C4 level 1)
 
-System boundary: the Claude server, the voice client and the Claude Code process are inside the system. The vault of the repository, the working repository and the Windows Task Scheduler are outside.
+System boundary: the Claude server, the voice client and the Claude Code process are inside the system. The vault of the project, the working repository and systemd of the host are outside.
 
 ```mermaid
 flowchart TD
@@ -33,7 +33,7 @@ flowchart TD
     H["Hugging Face<br/><i>external system</i>"]
     V[("Vault<br/><i>repository tool</i>")]
     R[("Working repository<br/><i>git clone</i>")]
-    T["Task Scheduler<br/><i>Windows</i>"]
+    T["systemd<br/><i>host</i>"]
     P["Phone app<br/><i>future client</i>"]
 
     O -->|speaks, types, reads, listens| D
@@ -51,10 +51,10 @@ flowchart TD
 - **Discord:** Carries the voice channel, the text channel, the log channel and the command channel.
 - **Claude service:** The model behind Claude Code.
 - **GitHub:** The remote of the working repository.
-- **Hugging Face:** The source of the speech and repair models.
-- **Vault:** The secrets. See [shared/tools/auth](../../../shared/tools/auth/README.md).
+- **Hugging Face:** The source of the speech models and the voices.
+- **Vault:** The secrets: the repository `vault-voice_code` (VAULT_HOME). See [shared/tools/auth](https://github.com/npstash/shared/blob/main/tools/auth/README.md).
 - **Working repository:** The repository that Claude works on (CLAUDE_REPO).
-- **Task Scheduler:** Starts the launchers at boot.
+- **systemd:** Starts the launchers at boot, when the owner installed the start units.
 - **Phone app:** A future client. It is not implemented.
 
 ## 4. Containers (C4 level 2)
@@ -63,11 +63,11 @@ flowchart TD
 flowchart TD
     D["Discord"]
     subgraph S["Voice Code"]
-        VC["Voice client<br/><i>Python, Pycord, whisper.cpp, Piper</i><br/>component discord_voice_code"]
+        VC["Voice client<br/><i>Python, Pycord, OpenVINO, Piper, Silero</i><br/>component discord_voice_code"]
         CS["Claude server<br/><i>Python, aiohttp, Claude Agent SDK</i><br/>component claude_code_server"]
         CC["Claude Code<br/><i>native binary, child process</i>"]
-        L1["Launcher<br/><i>run.bat, run.sh</i>"]
-        L2["Launcher<br/><i>run.bat, run.sh</i>"]
+        L1["Launcher<br/><i>run.sh, Docker Compose</i>"]
+        L2["Launcher<br/><i>run.sh, Docker Compose</i>"]
     end
     A["Claude service"]
     R[("Working repository")]
@@ -84,14 +84,14 @@ flowchart TD
 
 | Container | Technology | Responsibility | Folder |
 | --- | --- | --- | --- |
-| Voice client | Python, Pycord, whisper.cpp, llama.cpp, Piper, aiohttp | All audio work: capture, segmentation, transcription, guard, repair, speech. Typed commands. The Discord maintenance channels. The command-line mode. Checks the allowed users. | [components/discord_voice_code](../components/discord_voice_code/README.md) |
+| Voice client | Python, Pycord, OpenVINO GenAI (Whisper), Piper, Silero VAD, aiohttp | All audio work: capture, segmentation, transcription, guard, speech. Typed commands. The Discord maintenance channels. The command-line mode. Checks the allowed users. | [components/discord_voice_code](../components/discord_voice_code/README.md) |
 | Claude server | Python, aiohttp, Claude Agent SDK | Owns the Claude Code session. Gives the HTTPS API and the event stream. Contains nothing about audio or Discord. | [components/claude_code_server](../components/claude_code_server/README.md) |
 | Claude Code | Native binary, bundled in the SDK wheel | Runs the agent. The SDK starts it as a child process of the Claude server. | — |
-| Launcher (one for each process container) | Batch, Bash | Gets the latest commit of the current branch, updates the venv, starts the container in a loop. | `run.bat`, `run.sh` of each component |
+| Launcher (one for each process container) | Bash, Docker Compose | Runs on the host. Gets the latest commit of the current branch, builds the image, runs the Docker container in a loop. | `run.sh` of each component |
 
 - The HTTPS API (section 6.1) is the only interface between the voice client and the Claude server.
 - The two containers can run on different machines. Both run on the target machine now.
-- Each process container has its own launcher, configuration file, vault location, log file and watchdog.
+- Each process container has its own launcher, Docker image, configuration files, state folder, log file and watchdog.
 
 ## 5. Components (C4 level 3)
 
@@ -156,15 +156,14 @@ Components of `common`:
 
 | Component | Responsibility |
 | --- | --- |
-| `config` | Reads and writes a YAML configuration file. Keeps the comments. Checks the types and the validators. |
-| `vault` | Gets secrets from the vault. `FakeSecrets` for tests. |
+| `config` | Reads the default values and the local values (YAML) and merges them. Writes changes only to the local file and keeps its comments. Checks the types and the validators. |
+| `vault` | Gets secrets from the vault through the vault tool, at the configured paths. `FakeSecrets` for tests. |
 | `logs` | Log lines with time, level, component and message. The log file gets all levels. One level for each component selects the lines that go out. Log file rotation. |
 | `tls` | TLS contexts: the server context, the client context with the committed certificate, the public context with the certificate check of the OS. |
 | `certtool` | Makes a new server key pair. Writes the key to the vault. |
 | `messages` | Checks each message against the message schema (section 8.3). |
 | `sse` | Encodes and decodes Server-Sent Events. |
 | `gitinfo` | Uptime, git commit and free memory for the status. |
-| `tasks` | PowerShell scripts that register and remove the scheduled tasks. |
 
 ### 5.2 Voice client
 
@@ -178,9 +177,8 @@ flowchart TD
             CAP["capture"]
             AUD["audio"]
             SEG["segmenter"]
-            ENG["engines<br/><i>Whisper, repair model, Piper</i>"]
+            ENG["engines<br/><i>Whisper, Piper, Silero</i>"]
             GRD["guard"]
-            REP["repair"]
             FB["feedback"]
             SND["sounds"]
             PLAN["plan"]
@@ -199,7 +197,6 @@ flowchart TD
     CAP --> AUD --> SEG --> BOT
     BOT --> ENG
     BOT --> GRD
-    BOT --> REP
     BOT --> FB
     FB --> SND
     FB -->|audio| D
@@ -218,17 +215,16 @@ flowchart TD
 | `bot` | — | The Discord bot: the states Listening, Working and Speaking; the pipeline; the presence in the voice channel; typed commands; the bot watchdog (QAS-008). |
 | `capture` | Audio | Receives the audio of each speaker from Pycord. Plays PCM into the voice channel. |
 | `audio` | Audio | Converts 48 kHz stereo to 16 kHz mono with soxr, and back for playback. |
-| `segmenter` | Audio | Finds the end of each utterance with webrtcvad (REQ-015). One segmenter for each speaker. |
-| `engines` | Audio | Whisper (transcription), the repair model and Piper (speech), each behind an interface. Loads and unloads the heavy models. |
+| `segmenter` | Audio | Finds the start and the end of each utterance with the voice activity detection (REQ-015, REQ-016). Cuts the audio after the last speech. One segmenter for each speaker. |
+| `engines` | Audio | Whisper (transcription), Piper (speech) and Silero (voice activity detection), each behind an interface. Loads all models at start (REQ-006). |
 | `guard` | Audio | Checks and removes the guard phrase (REQ-021). |
-| `repair` | Audio | Optional. Makes the repair prompt and cleans the output. See below. |
-| `feedback` | Audio | Spoken output, status cues and spoken messages (REQ-033 to REQ-044). |
+| `feedback` | Audio | Spoken output sentence by sentence, status cues and spoken messages (REQ-033 to REQ-044). |
 | `sounds` | Audio | Makes sounds 1, 2 and 3 in code. |
-| `plan` | Audio | Selects the model files of each language (REQ-006 to REQ-010). |
+| `plan` | Audio | Gives the model folders and files of each stage and language (REQ-006, REQ-077). |
 | `server_client` | Server | Commands and their delivery (REQ-027), event stream, reconnect, calls to the server API (QAS-004, QAS-007). |
 | `menus` | — | The command channel and its menus (UI-02). |
 | `logchannel` | — | Sends the log lines of the voice client and the `log` events of the server to the log channel. Merges similar lines. Drops the lowest level when too many lines wait (REQ-087). |
-| `downloader` | — | Downloads the model files. Marks each completed download (REQ-077). |
+| `downloader` | — | Downloads the model files from Hugging Face repositories at fixed revisions, or from URLs. Marks each completed download (REQ-077). |
 | `cli` | — | The command-line mode (UI-04). |
 | `install_pycord` | — | Installs Pycord from the archive of the pinned commit, with a patch. |
 | `settings` | — | The configuration of the voice client: validators, keys that apply at once (section 8.5). |
@@ -236,16 +232,27 @@ flowchart TD
 
 - The audio layer and the server layer are separate. Each can be tested by hand without the other.
 - The server layer has three inputs: speech through the audio layer, typed commands and the command-line mode.
-- Only one heavy model is in memory at a time: load Whisper, transcribe, unload it; load the repair model, repair, unload it. Piper voices stay in memory.
+- All models stay in memory from the start (REQ-006). The machine has enough memory; nothing is loaded on demand.
+- The text after the guard goes to the Claude server. The voice client does not change the text. Claude Code repairs recognition errors: VOICE_MODE_PREFIX tells it that the command was spoken, and the rule voice-mode of the shared rules tells it how to repair.
 
-Repair:
+Transcription:
 
-- Repair is optional (REPAIR_ENABLED (false)). It is off on the target machine: one repair took 64 s and changed the meaning of the command (2026-10-07).
-- Engine: llama.cpp through `llama-cpp-python`. Model: Qwen2.5-0.5B-Instruct, 4-bit Q4_K_M.
-- The prompt asks for one cleaned instruction on one line. It fixes misheard technical and git words. It must never add intent. The prompt is in the current language.
-- The prompt gets the last REPAIR_CONTEXT_TURNS (3) turns. A turn is one command and its reply, in memory. If the prompt is longer than REPAIR_CONTEXT_TOKENS (2048 tokens), the oldest turns go first.
-- The model writes a dash for unusable input. The client changes it to an empty text (REQ-025).
-- Without repair, the text after the guard goes to the Claude server.
+- Engine: Whisper through OpenVINO GenAI (`WhisperPipeline`), on TRANSCRIPTION_DEVICE (`GPU`). The NPU is not used: it is slower than the GPU, and its language detection fails.
+- Two models stay loaded: `whisper-large-v3` (int8) for utterances of up to TRANSCRIPTION_SWITCH (10 s), and `whisper-large-v3-turbo` (int8) for longer utterances (REQ-023). large-v3 makes fewer errors in Polish; turbo is about 3 times faster.
+- Whisper detects the language of each utterance (REQ-007). The detected language goes to the log at DEBUG.
+- Each call gives VOCABULARY_PROMPT as the initial prompt (REQ-022), and turns on timestamps. With timestamps, the decoder does not drop a sentence of a long utterance.
+- OpenVINO keeps the compiled models in the cache folder of the voice client. The first start compiles them; later starts load them from the cache (QAS-015).
+
+Voice activity detection:
+
+- Engine: Silero VAD (ONNX, onnxruntime, CPU). One model; one state for each speaker.
+- Frames of VAD_FRAME (32 ms). A frame is speech if the probability is at least VAD_THRESHOLD (0.5).
+- Silero ignores steady car noise. webrtcvad marked all car noise as speech (benchmark of 2026-10-27).
+
+Speech output:
+
+- Engine: Piper (ONNX, onnxruntime, CPU). One medium voice for each language, both in memory.
+- `feedback` cuts a text into sentences. It makes the speech of the first sentence, starts to play it, and makes the speech of the next sentence while one plays (REQ-034). The output lock stays with one text until its last sentence ends.
 
 ## 6. Interfaces
 
@@ -284,16 +291,16 @@ All operations except `GET /events` are stateless REST requests.
 
 | Operation | Description |
 | --- | --- |
-| `run.bat` / `run.sh` | Starts the bot in the launcher loop. |
-| `run.bat cli` / `run.sh cli` | The command-line mode: commands on standard input, events on standard output (UI-04). |
-| `run.bat test` / `run.sh test` | Installs the test dependencies and runs the tests. |
-| `run.bat native` | Builds the model libraries without AVX (section 9.3). |
+| `run.sh` | Host: runs the launcher loop of the voice client (section 7.6). |
+| `run.sh cli` | Host: the command-line mode in the container of the voice client: commands on standard input, events on standard output (UI-04). |
+| `run.sh qas` | Host: the tests on the target machine in the container of the voice client (QAS-001, QAS-002, QAS-014, QAS-015). |
+| `run.sh test` | Installs the test dependencies in a venv and runs the tests. CI uses it. |
 
-**Claude server: launcher.** `run.bat` / `run.sh` start the server in the launcher loop. `test` runs the tests.
+**Claude server: launcher.** `run.sh` runs the launcher loop of the server on the host. `test` runs the tests in a venv.
 
 **common: launcher.** `test` runs the tests. `cert` makes a new server key pair.
 
-**Claude Code: Claude Agent SDK.** The `session` component uses `ClaudeSDKClient`: connect with the options (working directory, resume, model, effort, permission mode, `can_use_tool`, `disallowed_tools` `AskUserQuestion`, environment with the Claude token, partial messages), send a prompt, receive the messages, interrupt, read the slash commands with `get_server_info`.
+**Claude Code: Claude Agent SDK.** The `session` component uses `ClaudeSDKClient`: connect with the options (working directory, resume, model, effort, permission mode, `can_use_tool`, `disallowed_tools` `AskUserQuestion`, environment with the Claude token, partial messages), send a prompt, receive the messages, interrupt, read the slash commands with `get_server_info`. Claude Code keeps its sessions in its home folder, in the state folder of the server: a resume works after a new image.
 
 **git_credential: git credential protocol.** Git starts the helper with `get`, `store` or `erase`. For `get`, the helper writes the GitHub token from the vault entry CLAUDE_GIT_CREDENTIALS.
 
@@ -308,7 +315,7 @@ All operations except `GET /events` are stateless REST requests.
 | `language` | Update the reply language from a text; reset to the default | `session` |
 | `slash` | Parse a slash command; names from the SDK command list | `session` |
 | `statefile` | Read and write the session ID | `session` |
-| `settings` (both containers) | Load the configuration; keys that apply at restart; resolve a path | `app`, `bot`, `cli` |
+| `settings` (both containers) | Load the default and local configuration; keys that apply at restart; resolve a path | `app`, `bot`, `cli` |
 | `git_credential` | Command-line entry point for git | git |
 | `config` | Configuration file: get, set, items, save; validators | `settings`, `menus`, `api` |
 | `vault` | Secrets: open, get; fake secrets for tests | `app`, `bot`, `cli`, `git_credential`, `certtool` |
@@ -322,10 +329,9 @@ All operations except `GET /events` are stateless REST requests.
 | `capture` | Audio sink and audio source for Pycord | `bot` |
 | `audio` | Downmix, resample, conversion for Discord | `capture`, `bot`, `feedback` |
 | `segmenter` | Feed audio, check time; returns an utterance | `bot` |
-| `engines` | Transcriber, repairer and voice interfaces | `bot`, `feedback` |
+| `engines` | Transcriber, voices and voice activity detection | `bot`, `feedback`, `segmenter` |
 | `guard` | Apply the guard phrase to a text | `bot` |
-| `repair` | Turns; build and fit the prompt; clean the output | `bot` |
-| `feedback` | Say a text or a message key; play a sound; status cues | `bot` |
+| `feedback` | Say a text sentence by sentence or a message key; play a sound; status cues | `bot` |
 | `sounds` | PCM of sounds 1, 2 and 3 | `bot` |
 | `plan` | Model names and files of each language | `bot`, `downloader` |
 | `server_client` | Start, close, send a command, wait for a state, status, session, restart, configuration; event callback | `bot`, `menus`, `cli` |
@@ -349,7 +355,7 @@ sequenceDiagram
     U->>D: speaks
     D->>VC: audio packets
     VC->>VC: segmenter ends the utterance (sound 2)
-    VC->>VC: transcribe, guard, repair
+    VC->>VC: transcribe, guard
     VC->>CS: POST /commands (mode voice)
     CS-->>VC: 202 accepted (sound 3)
     CS->>CC: VOICE_MODE_PREFIX + text
@@ -451,7 +457,7 @@ sequenceDiagram
     CS-->>VC: notice command_dropped
     CS->>CS: log ERROR
     CS->>L: exit RESTART_EXIT_CODE
-    L->>L: git pull, update venv
+    L->>L: git pull, build the image
     L->>CS: start
     CS->>CC: resume the saved session
     VC->>CS: reconnect (7.3)
@@ -461,17 +467,19 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    A["Get the latest commit of the current branch<br/>git pull --ff-only, submodules"] -->|failed| B["Log the error"]
+    A["Get the latest commit of the current branch<br/>git pull --ff-only: voice_code, shared, vault"] -->|failed| B["Log the error"]
     A -->|done| C
-    B --> C["Create or update the venv<br/>pinned requirements"]
-    C --> D["Start the container"]
+    B --> C["Build the image from the commit<br/>docker compose build"]
+    C -->|failed| H["Log the error; use the last image"] --> D
+    C -->|done| D["Run the container<br/>docker compose run --rm"]
     D --> E{"Exit code"}
     E -->|0| F["Stop the launcher"]
     E -->|RESTART_EXIT_CODE| A
     E -->|other| G["Wait CRASH_RESTART_DELAY"] --> A
 ```
 
-On Windows, the loop runs from a copy of `run.bat` in `.local_assets\launcher\`. Thus a pull can change `run.bat`. A change of `run.bat` applies at the next manual start.
+- The launcher runs on the host. The container ends with the process; `--rm` deletes it. Logs and state stay in the host folders (section 8.7).
+- Git replaces a changed `run.sh` with a new file. The running loop keeps the old file until it ends.
 
 ### 7.7 Server configuration change
 
@@ -512,8 +520,7 @@ The server keeps no status or notice events.
 | --- | --- | --- |
 | Bot state | memory | Listening, Working or Speaking |
 | Latest status | memory | The last `status` event |
-| Repair turns | memory | The last REPAIR_CONTEXT_TURNS (3 turns) commands and replies |
-| Loaded models | memory | The Piper voices and the language of the loaded models |
+| Loaded models | memory | The two Whisper models, the Piper voice of each language, the Silero model |
 | Log buffer | memory | Up to LOG_BUFFER_LINES (500) lines that wait for the log channel, and the counts of the dropped lines |
 
 ### 8.3 Message schemas
@@ -718,7 +725,12 @@ How the server sees the end of a command:
 
 ### 8.5 Configuration files
 
-Each process container has one YAML file, `config/config.yaml`. A relative path in it starts at the folder of the component. The files hold no secrets, only the names of vault entries. The committed files are the reference:
+Each process container has two YAML files (REQ-101):
+
+- The default values: `config/config.yaml`, committed, in the image.
+- The local values: `.local_assets/config/local.yaml` in the state folder of the component, on the host. It holds only the keys that differ from the defaults. The menus and `PUT /config/{key}` write only this file (REQ-103). The owner can edit it by hand.
+
+At start, the local values replace the defaults of the same keys. A local key that the defaults do not have gets a WARNING and is not used (REQ-105). A relative path starts at the folder of the component. The files hold no secrets, only the names of vault entries. The committed default files are the reference:
 
 - Claude server: [config.yaml](../components/claude_code_server/config/config.yaml)
 - Voice client: [config.yaml](../components/discord_voice_code/config/config.yaml)
@@ -727,19 +739,19 @@ Each process container has one YAML file, `config/config.yaml`. A relative path 
 | --- | --- | --- |
 | `listen` | server | SERVER_HOST (`0.0.0.0`), SERVER_PORT (38443), the certificate file |
 | `server` | server | REPLY_REPLAY (600 s) |
-| `server` | client | SERVER_URL (`https://192.168.100.207:38443`), the certificate file, RECONNECT_INTERVAL (5 s) |
-| `claude` | server | CLAUDE_REPO, CLAUDE_GIT_CREDENTIALS, PERMISSION_MODE (`auto`), CLAUDE_MODEL (`opus`), CLAUDE_EFFORT (`medium`), VOICE_MODE_PREFIX, SILENCE_RESTART (3600 s) |
+| `server` | client | SERVER_URL (`https://127.0.0.1:38443`), the certificate file, RECONNECT_INTERVAL (5 s) |
+| `claude` | server | The folder of CLAUDE_REPO in the container (`/repo`), CLAUDE_GIT_CREDENTIALS, PERMISSION_MODE (`auto`), CLAUDE_MODEL (`opus`), CLAUDE_EFFORT (`medium`), VOICE_MODE_PREFIX, SILENCE_RESTART (3600 s) |
 | `discord` | client | Guild ID; IDs of the voice, text, log and command channels; ALLOWED_USERS (the owner), TYPED_MODE (`text`) |
-| `segmenter` | client | VAD_FRAME (20 ms), VAD_AGGRESSIVENESS (2), PACKET_GAP (2000 ms), SILENCE_TIMEOUT (2000 ms), MIN_UTTERANCE (500 ms), MAX_UTTERANCE (90000 ms) |
+| `segmenter` | client | VAD_THRESHOLD (0.5), SILENCE_TIMEOUT (2500 ms), POST_SPEECH_AUDIO (150 ms), MIN_UTTERANCE (500 ms), MAX_UTTERANCE (90000 ms) |
 | `guard` | client | GUARD_ENABLED (false), GUARD_PHRASE (`do it`) |
-| `language` | both | LANGUAGE_MODE (`single`, client), SUPPORTED_LANGUAGES (`en`, `pl`), LANGUAGE_THRESHOLD (0.70, server), DEFAULT_LANGUAGE (`en`, both) |
-| `transcription` | client | The Whisper model of each language, TRANSCRIPTION_THREADS (4) |
-| `repair` | client | REPAIR_ENABLED (false), the model, REPAIR_MAX_TOKENS (640 tokens), REPAIR_TEMPERATURE (0.0), REPAIR_CONTEXT_TOKENS (2048 tokens), REPAIR_CONTEXT_TURNS (3 turns) |
+| `language` | both | SUPPORTED_LANGUAGES (`en`, `pl`), LANGUAGE_THRESHOLD (0.70, server), DEFAULT_LANGUAGE (`en`, both) |
+| `transcription` | client | TRANSCRIPTION_DEVICE (`GPU`), the accurate and the fast Whisper model, TRANSCRIPTION_SWITCH (10 s), VOCABULARY_PROMPT |
+| `vad` | client | The Silero model |
 | `feedback` | client | The Piper voice of each language, NARRATION_INTERVAL (15 s), STATUS_COOLDOWN (10 s) |
 | `watchdog` | both | HEARTBEAT (60 s); VOICE_REJOIN (10 s, client); CLAUDE_RESTART_BACKOFF (1, 5, 30 s), CLAUDE_MAX_RESTARTS (3, server) |
 | `logging` | both | The level of each component: LOG_LEVEL (INFO, client), SERVER_LOG_LEVEL (ERROR, server). It selects the lines that go out: to the log channel (client), to the clients (server). |
-| `models` | client | The files of each model: URL and an optional SHA-256 |
-| `credentials` | both | The vault home and the vault entry of each secret |
+| `models` | client | Each model: a Hugging Face repository with a fixed revision and an optional list of its files, or a list of file URLs with SHA-256 |
+| `credentials` | both | VAULT_HOME, VAULT_TOOL and the vault entry of each secret |
 
 When a change applies:
 
@@ -756,8 +768,11 @@ When a change applies:
 - `claude.git_credentials` applies at the next git operation: the helper reads the configuration file each time. It gets the vault home from the start of the server.
 - `language.default` (server) applies at the next session start (REQ-004).
 - The voice client refuses a value that stops its next start: a model name that is not in `models`, or a certificate file that does not exist.
+- The launcher reads two values of the host from the file `.env` in the voice_code folder (not committed): CLAUDE_REPO, the host folder that the server container mounts at `/repo`, and RENDER_GID, the group ID of the GPU device files. Without RENDER_GID, the launcher reads the group `render` of the host.
 
 ### 8.6 Vault entries
+
+The vault is the repository `vault-voice_code` (VAULT_HOME). It holds only the secrets of the containers.
 
 | Entry | Secrets | Used by |
 | --- | --- | --- |
@@ -765,63 +780,74 @@ When a change applies:
 | `Voice Code server API 01` | `username`, `password` | Voice client and Claude server |
 | `Claude Code voice_code 01` | `token` (from `claude setup-token`) | Claude server |
 | `Voice Code server TLS 01` | `private_key` (PEM) | Claude server |
-| CLAUDE_GIT_CREDENTIALS | `token` (GitHub) | `git_credential` |
+| `GitHub npstash/all 01` (CLAUDE_GIT_CREDENTIALS) | `token` (GitHub) | `git_credential` |
+| `Hugging Face nespambox@gmail.com` | `token` | `downloader` |
 
-Each machine that runs a container opens the vault with its own clone key from `enrol`: `vault-home/clone.[name].key`. Its key passphrase is in the OS keyring, or the key file is plain and only the account of the container can read it. See [clone-keys.md](../../../shared/tools/auth/docs/clone-keys.md).
+- The clone on the host enrols one time: `enrol`, then `approve` in a trusted clone. Its key file is `vaults/vault-voice_code/clone.[name].key`. In the containers, the key file is plain, because a container has no OS keyring. Only the account of the containers (UID 1000) can read it.
+- The launcher mounts the vault folder of the host into both containers, with write access: the vault tool writes its access log there.
+- The containers need no GitHub credential for the code: the launcher pulls on the host. See [clone-keys.md](https://github.com/npstash/shared/blob/main/tools/auth/docs/clone-keys.md).
 
 ### 8.7 Local files
 
-All local files are in the gitignored `.local_assets/` of each component.
+All local files are in the gitignored `.local_assets/` of each component. This folder is the state folder: the launcher mounts it into the container. It stays when the image or the container changes.
 
 | File | Component | Content |
 | --- | --- | --- |
+| `config/local.yaml` | both | The local configuration values (section 8.5) |
 | `logs/` | both | Log files with all levels (LOG_FILE_SIZE (5 MB), LOG_FILE_COUNT (5 files)) and the launcher log |
 | `state/session.json` | server | The saved session ID |
+| `home/` | server | The home folder of Claude Code in the container: its sessions and settings |
 | `tls/` | server | The private key, only while the server loads it |
-| `models/` | client | The model files of the downloader |
-| `launcher/` | both | The copy of `run.bat` that runs the loop |
-| `wheels/` | client | The wheels that `run.bat native` builds |
+| `models/` | client | The model files of the downloader, one folder for each model |
+| `ov_cache/` | client | The compiled models of OpenVINO |
+| `build/` | both | The build context of the last image (section 9.5) |
 
 ## 9. Deployment
 
 - Deployment and configuration: [INSTRUCTIONS.md](../INSTRUCTIONS.md).
-- The changes to the OS of the target machine and how to undo them: [deployment/](../deployment/README.md).
+- The changes to the OS of the target machine and how to undo them: [deployment/nuc15_changes.md](../deployment/nuc15_changes.md).
 
 ### 9.1 Target machine
 
 ```mermaid
 flowchart TD
-    subgraph Z["zotac1 — Windows 10 Pro"]
-        TS["Task Scheduler"]
-        subgraph C1["components/claude_code_server"]
-            L2["run.bat loop"] --> CS["Claude server<br/>Python venv"]
-            CS --> CC["Claude Code"]
+    subgraph N["nuc15 — Ubuntu Server 26.04 LTS"]
+        SD["systemd<br/><i>start units, installed by hand</i>"]
+        subgraph CL["clone: projects/voice_code, shared, vaults/vault-voice_code"]
+            L2["run.sh loop<br/>claude_code_server"]
+            L1["run.sh loop<br/>discord_voice_code"]
         end
-        subgraph C2["components/discord_voice_code"]
-            L1["run.bat loop"] --> VC["Voice client<br/>Python venv"]
+        subgraph DK["Docker, host network"]
+            CS["Claude server container<br/>+ Claude Code"]
+            VC["Voice client container<br/>GPU /dev/dri"]
         end
-        TS -->|at boot| L1
-        TS -->|at boot| L2
+        R[("CLAUDE_REPO<br/>host folder")]
+        SD -->|at boot| L1
+        SD -->|at boot| L2
+        L2 -->|build, run| CS
+        L1 -->|build, run| VC
         VC -->|"HTTPS SERVER_URL"| CS
+        CS -->|mount /repo| R
     end
 ```
 
 | Item | Value |
 | --- | --- |
-| Name | `zotac1` |
-| Model | ZOTAC ZBOX CI329 nano |
-| CPU | Intel Celeron N4100, 4 cores, 1.1–2.4 GHz. No AVX. |
-| Memory | 4 GB installed, 3.83 GB usable |
-| OS | Windows 10 Pro, version 21H2, build 19044 |
-| Python | 3.14, in `C:\Program Files\Python314`. No `py` launcher. |
-
-The hardware will change. The memory measurements of 2026-10-07 are not a requirement now.
+| Name | `nuc15`, LAN address 192.168.100.209 (Wi-Fi) |
+| Model | ASUS NUC 15 Pro+ |
+| CPU | Intel Core Ultra 5 225H, 14 cores (4 P, 8 E, 2 LP E), AVX2, AVX-VNNI |
+| GPU | Intel Arc 130T (integrated, 7 Xe cores). It uses the main memory: no own memory. |
+| NPU | Intel AI Boost (NPU 3720). Not used. |
+| Memory | 32 GB (30 GB usable) |
+| OS | Ubuntu Server 26.04.1 LTS, kernel 7.0 |
+| Host software | Docker Engine with Compose and buildx, git. The NAS of the machine is not part of the system. |
 
 ### 9.2 Processes and network
 
-- Windows Task Scheduler starts both launchers at boot, also when nobody logs in. The scripts are in [components/common/tasks](../components/common/tasks/).
-- The server listens on SERVER_HOST (`0.0.0.0`), port SERVER_PORT (38443). A client on another machine needs a Windows Firewall rule for the port.
-- The server uses a self-signed certificate, committed in [components/common/tls/server.crt](../components/common/tls/server.crt): ECDSA P-256, valid CERT_VALIDITY (10 years). The private key is in the vault.
+- systemd starts both launchers at boot, also when nobody logs in. The owner installs and removes the start units by hand with the scripts in [deployment/](../deployment/) (REQ-070).
+- Both containers use the network of the host. The server listens on SERVER_HOST (`0.0.0.0`), port SERVER_PORT (38443). The voice client connects to SERVER_URL (`https://127.0.0.1:38443`). The firewall of the host is off.
+- The containers run as UID and GID 1000, the account of the owner on the host. The voice client container gets the GPU device files (`/dev/dri`) and the group RENDER_GID.
+- The server uses a self-signed certificate, committed in [components/common/tls/server.crt](../components/common/tls/server.crt): ECDSA P-256, valid CERT_VALIDITY (10 years), host names `nuc15` and `localhost`. The private key is in the vault.
 - At start, the server writes the key to `.local_assets/tls/` with access for its own account only, loads it and deletes the file.
 - The voice client trusts only the committed certificate and does not check the host name.
 - Connections to public services (Discord, Hugging Face) use the certificate check of the OS through `truststore`.
@@ -831,33 +857,47 @@ The hardware will change. The memory measurements of 2026-10-07 are not a requir
 
 | Dependency | Container | Use |
 | --- | --- | --- |
-| `py-cord` (archive of pull request 3159) | Voice client | Discord and DAVE voice receive. Needs `davey` and `PyNaCl`. `install_pycord.py` installs it. |
+| `py-cord` (archive of pull request 3159) | Voice client | Discord and DAVE voice receive. Needs `davey`, `PyNaCl` and `libopus0`. `install_pycord.py` installs it. |
 | `davey` | Voice client | DAVE encryption |
-| `webrtcvad-wheels` | Voice client | Voice activity detection |
+| `openvino-genai` (with `openvino`) | Voice client | Whisper on the GPU |
+| `piper-tts` (with `onnxruntime`) | Voice client | Speech |
+| `onnxruntime` | Voice client | Silero VAD |
 | `soxr`, `numpy` | Voice client | Resampling |
-| `pywhispercpp` | Voice client | Whisper. On the N4100: the Celeron wheel. |
-| `llama-cpp-python` | Voice client | Repair. On the N4100: the Celeron wheel. |
-| `piper-tts` (with `onnxruntime`) | Voice client | Speech. Needs the Visual C++ Redistributable. |
 | `aiohttp` | Both | HTTPS client and server, SSE |
 | `lingua-language-detector` | Claude server | Language of replies |
-| `claude-agent-sdk` 0.2.159 | Claude server | Claude Code. The Windows wheel bundles Claude Code. |
+| `claude-agent-sdk` 0.2.159 | Claude server | Claude Code. The Linux wheel bundles Claude Code. |
 | `ruamel.yaml` | Both | Configuration |
 | `cryptography` | Both | Vault, certificate tool |
 | `jsonschema` | Both | Check of the messages |
 | `truststore` | Both | Certificate check of the OS |
 | `pytest` | Both | Tests |
-| Python 3.12 or later, Git for Windows | Both | Runtime, launcher updates, Bash tool of Claude Code |
-| Microsoft C++ Build Tools | Voice client | `run.bat native` |
+| Ubuntu packages, both images | Both | `python3`, `python3-venv`, `ca-certificates`, `git` |
+| Ubuntu packages, voice client image | Voice client | `libopus0`; the Intel GPU runtime: `libze1`, `libze-intel-gpu1`, `intel-opencl-icd`, `ocl-icd-libopencl1` |
+| Ubuntu packages, server image | Claude server | The tools of Claude Code: `nodejs`, `npm`, `build-essential`, `curl`, `ripgrep`, `jq`, and the packages in EXTRA_APT_PACKAGES |
+| Docker Engine, Compose, buildx | Host | Images and containers |
 
 - The voice client has two requirement files. `requirements.txt` holds the server layer and the command-line mode. `requirements-audio.txt` holds Discord and the model libraries. The test path installs only `requirements.txt` and `requirements-dev.txt`.
-- The prebuilt wheels of `pywhispercpp` and `llama-cpp-python` stop with an illegal instruction on the N4100. `run.bat native` builds them for SSE 4.2 only. The wheels are committed in [deployment/celeron](../deployment/celeron/README.md). The launcher installs the wheels that agree with its Python version and with the pins, when the list of wheels changes.
 
 ### 9.4 Tests
 
-- CI tests the Claude server, `common` and the server layer of the voice client. It uses a fake SDK client, a fake server and fake secrets (QAS-013).
+- CI (GitHub Actions of the repository voice_code) tests the Claude server, `common` and the server layer of the voice client. It checks out the public repository `shared` in the layout of section 9.5. It uses a fake SDK client, a fake server and fake secrets (QAS-013).
 - Tests of the voice logic have the pytest mark `voice`. CI does not run them.
-- The audio layer is tested by hand, with the bot in Discord.
-- The tests of QAS-001 and QAS-002 run on the target machine (QAS.md).
+- The tests on the target machine have the pytest mark `target`: `run.sh qas` runs them in the voice client container (QAS-001, QAS-002, QAS-014, QAS-015). Their samples are in `components/discord_voice_code/tests/fixtures/audio/`.
+- The audio of Discord is tested by hand, with the bot in Discord.
+
+### 9.5 Images
+
+- The launcher builds the image of its container from the clone of the host (`docker compose build`). The build context is `.local_assets/build/` of the component. The launcher fills it with `git archive` of the current commit of voice_code and of `shared/tools/auth`. Thus the image holds only committed code.
+- The image has the layout of the workspace: `/workspace/projects/voice_code/`, `/workspace/shared/tools/auth/`, `/workspace/vaults/vault-voice_code/` (mounted). The default paths of the configuration work in the clone, in the image and in CI.
+- Base image: `ubuntu:26.04`. Python 3.14 of Ubuntu; a venv with the pinned requirements.
+- The Compose file is `compose.yaml` in the voice_code folder. It names the images, the mounts, the devices and the network.
+
+| Mount (host → container) | Container |
+| --- | --- |
+| `components/<part>/.local_assets/` → the same path in `/workspace` | Both |
+| VAULT_HOME → `/workspace/vaults/vault-voice_code` | Both |
+| CLAUDE_REPO → `/repo` | Claude server |
+| `/dev/dri` (device) | Voice client |
 
 ## 10. Architecture decisions
 
@@ -876,13 +916,11 @@ The open issues are in [TODO.md](TODO.md).
 | KEEP_ALIVE | 15 | s | — | Interval of the SSE keep-alive comment |
 | SERVER_HOST | `0.0.0.0` | — | server `listen.host` | Interfaces that the server listens on |
 | SERVER_PORT | 38443 | — | server `listen.port` | Port of the HTTPS API |
-| SERVER_URL | `https://192.168.100.207:38443` | — | client `server.url` | Address of the server for the voice client |
+| SERVER_URL | `https://127.0.0.1:38443` | — | client `server.url` | Address of the server for the voice client |
 | CERT_VALIDITY | 10 | years | — | Validity of the server certificate |
-| VAD_FRAME | 20 | ms | client `segmenter.frame_ms` | Frame length of the voice activity detection: 10, 20 or 30 |
-| VAD_AGGRESSIVENESS | 2 | — | client `segmenter.vad_aggressiveness` | Aggressiveness of webrtcvad: 0 to 3 |
-| TRANSCRIPTION_THREADS | 4 | — | client `transcription.threads` | Threads of Whisper |
-| REPAIR_ENABLED | false | — | client `repair.enabled` | Repair on or off |
-| REPAIR_MAX_TOKENS | 640 | tokens | client `repair.max_tokens` | Maximum output of the repair model |
-| REPAIR_TEMPERATURE | 0.0 | — | client `repair.temperature` | Temperature of the repair model: 0.0 to 0.2 |
-| REPAIR_CONTEXT_TOKENS | 2048 | tokens | client `repair.context_tokens` | Context window of the repair model |
-| REPAIR_CONTEXT_TURNS | 3 | turns | client `repair.context_turns` | Recent turns in the repair prompt |
+| VAD_FRAME | 32 | ms | — | Frame length of Silero VAD at 16 kHz (512 samples) |
+| VAD_THRESHOLD | 0.5 | — | client `segmenter.vad_threshold` | Minimum speech probability of a speech frame: 0.1 to 0.9 |
+| TRANSCRIPTION_DEVICE | `GPU` | — | client `transcription.device` | OpenVINO device of Whisper: `GPU` or `CPU` |
+| VAULT_TOOL | `../../../../shared/tools/auth` | path | client and server `credentials.vault_tool` | The folder of the vault tool |
+| EXTRA_APT_PACKAGES | (none) | — | host `.env` file: `EXTRA_APT_PACKAGES` | More Ubuntu packages for the server image |
+| RENDER_GID | the group `render` of the host | — | host `.env` file: `RENDER_GID` | Group of the GPU device files |

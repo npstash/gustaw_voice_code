@@ -1,11 +1,14 @@
 """Spoken output and status cues (SRS.md, section 1.3).
 
 ``play(pcm)`` plays 48 kHz stereo PCM and returns when it ends.
-``speak(text, language)`` makes the PCM of a text.
+``speak(text, language)`` makes the PCM of one sentence.
+A text is spoken sentence by sentence: the speech of the next sentence is made
+while the sentence before plays (SRS.md, REQ-034).
 """
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from collections.abc import Awaitable, Callable
 
@@ -45,6 +48,14 @@ def message(key: str, language: str) -> str:
     return MESSAGES.get(language, MESSAGES["en"])[key]
 
 
+_SENTENCE_END = re.compile(r"(?<=[.!?…])\s+|\n+")
+
+
+def sentences(text: str) -> list[str]:
+    """Cut a text into sentences: after . ! ? or … and a space, and at each line break."""
+    return [part.strip() for part in _SENTENCE_END.split(text) if part and part.strip()]
+
+
 class Feedback:
     """Serialize all spoken output. Speak status cues while Claude works."""
 
@@ -70,12 +81,28 @@ class Feedback:
         return self._output.locked()
 
     async def say(self, text: str, language: str | None = None) -> None:
-        """Speak a text. Wait for other output to end first."""
+        """Speak a text sentence by sentence (REQ-034). Wait for other output to end first.
+
+        The speech of the first sentence is made before the wait. The speech of each next
+        sentence is made while the sentence before plays. The output stays with this text
+        until its last sentence ends.
+        """
         language = language or self.language
-        pcm = await self._speak(text, language)
+        parts = sentences(text) or [text]
+        pcm = await self._speak(parts[0], language)
         async with self._output:
             log.debug("Spoken (%s): %s", language, text)
-            await self._play(pcm)
+            for following in [*parts[1:], None]:
+                upcoming = (asyncio.get_running_loop().create_task(self._speak(following, language))
+                            if following is not None else None)
+                try:
+                    await self._play(pcm)
+                except BaseException:
+                    if upcoming is not None:
+                        upcoming.cancel()
+                    raise
+                if upcoming is not None:
+                    pcm = await upcoming
 
     async def sound(self, pcm: bytes) -> None:
         async with self._output:

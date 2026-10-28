@@ -1,12 +1,11 @@
-# Discord and the model libraries. Only the bot entry point installs this file.
+# Discord and the model libraries. Only the image of the voice client installs this file.
 # Pycord is not here: src/discord_voice_code/install_pycord.py installs the pinned archive.
---extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
 davey==0.1.6
 PyNaCl==1.6.2
-webrtcvad-wheels==2.0.14.post1
 soxr==1.1.0
-numpy==2.5.3
-pywhispercpp==1.5.1
-llama-cpp-python==0.3.36
+numpy==2.5.4
+openvino==2026.4.1
+openvino-tokenizers==2026.4.1.0
+openvino-genai==2026.4.1.0
 piper-tts==1.8.0
-onnxruntime==1.30.0
+onnxruntime==1.31.0

@@ -7,6 +7,7 @@ from voice_code_common import config as cfg
 
 PROJECT = Path(__file__).resolve().parents[2]
 CONFIG_FILE = PROJECT / "config" / "config.yaml"
+LOCAL_CONFIG = PROJECT / ".local_assets" / "config" / "local.yaml"
 LOG_FILE = PROJECT / ".local_assets" / "logs" / "server.log"
 STATE_DIR = PROJECT / ".local_assets" / "state"
 TLS_SCRATCH = PROJECT / ".local_assets" / "tls"
@@ -55,13 +56,15 @@ VALIDATORS = {
     "watchdog.claude_max_restarts": cfg.number_range(1),
     **{f"logging.levels.{c}": cfg.log_level for c in COMPONENTS},
     "credentials.vault_home": lambda v: None,
+    "credentials.vault_tool": lambda v: None,
     **{f"credentials.secrets.{n}": cfg.secret_ref
        for n in ("api_user", "api_password", "claude_code_token", "tls_private_key")},
 }
 
 
-def load(path: Path = CONFIG_FILE) -> cfg.ConfigFile:
-    return cfg.ConfigFile(path, VALIDATORS)
+def load(path: Path = CONFIG_FILE, local_path: Path | None = LOCAL_CONFIG) -> cfg.ConfigFile:
+    """Load the default values and the local values of this machine (REQ-101)."""
+    return cfg.ConfigFile(path, VALIDATORS, local_path=local_path)
 
 
 def applies_at_restart(key: str) -> bool:

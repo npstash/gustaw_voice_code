@@ -1,0 +1,34 @@
+name: Tests
+
+# The components of voice_code need the repository shared in the layout of the workspace
+# (INSTRUCTIONS.md, section 3; DESIGN.md, section 9.4). shared is public.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [common, claude_code_server, discord_voice_code]
+    name: ${{ matrix.component }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: projects/voice_code
+      - uses: actions/checkout@v4
+        with:
+          repository: npstash/shared
+          path: shared
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: run.sh test
+        working-directory: projects/voice_code/components/${{ matrix.component }}
+        run: bash run.sh test

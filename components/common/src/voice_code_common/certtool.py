@@ -27,7 +27,7 @@ PROJECT = Path(__file__).resolve().parents[2]
 CERT_FILE = PROJECT / "tls" / "server.crt"
 DEFAULT_ENTRY = "Voice Code server TLS 01"
 KEY_NAME = "private_key"
-HOST_NAMES = ["zotac1", "localhost"]
+HOST_NAMES = ["nuc15", "localhost"]
 ADDRESSES = ["127.0.0.1"]
 
 
@@ -70,7 +70,7 @@ def write_key_to_vault(key_pem: str, vault_home: Path, entry: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--vault-home", type=Path, default=vault.repo_root() / "vault-home"
+    parser.add_argument("--vault-home", type=Path, default=vault.repo_root() / "vaults" / "vault-voice_code"
                         if _has_repo() else None)
     parser.add_argument("--entry", default=DEFAULT_ENTRY)
     parser.add_argument("--days", type=int, default=3650)

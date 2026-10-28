@@ -33,20 +33,17 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-006 — Models in memory
 
-- **Basic Flow:** The voice client shall keep the models that LANGUAGE_MODE (`single`) selects.
-- **Alternative Flow:**
-  - LANGUAGE_MODE (`single`) is `single` → the voice client keeps the speech models of one language in memory at a time.
-  - LANGUAGE_MODE (`single`) is `multilingual` → the voice client detects the language of speech automatically and keeps a voice for each language.
+- **Trigger:** The voice client starts.
+- **Basic Flow:** The voice client shall load all its models before it joins the voice channel: the speech recognition models, the voice of each language in SUPPORTED_LANGUAGES (`en`, `pl`) and the voice activity detection model. It shall keep them in memory and never load a model on demand.
 
-#### REQ-008 — Models of a reply language
+#### REQ-007 — Language of speech
 
-- **Trigger:** A reply has a language that the loaded models do not cover.
-- **Basic Flow:** The voice client shall load the models of that language before it speaks the reply. It shall not record speech while it loads the models.
+- **Basic Flow:** The voice client shall transcribe each utterance in the language that the speech recognition detects in it. It shall not use the language of the replies for the transcription.
 
 #### REQ-010 — Language at start
 
 - **Trigger:** The voice client starts.
-- **Basic Flow:** The voice client shall load the models of DEFAULT_LANGUAGE (`en`).
+- **Basic Flow:** The voice client shall set the current language to DEFAULT_LANGUAGE (`en`).
 
 ### 1.2 Audio input
 
@@ -72,15 +69,28 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 - **Basic Flow:**
   1. The voice client shall keep PRE_SPEECH_AUDIO (300 ms) of audio before the first speech of an utterance.
-  2. The voice client shall end the utterance at the first of these events: no audio packet for PACKET_GAP (2000 ms), no speech for SILENCE_TIMEOUT (2000 ms), or a length of MAX_UTTERANCE (90000 ms). The MAX_UTTERANCE (90000 ms) time starts at the first speech after a pause.
-  3. The voice client shall start the next utterance with a new time.
+  2. The voice client shall end the utterance at the first of these events: no speech for SILENCE_TIMEOUT (2500 ms), or a length of MAX_UTTERANCE (90000 ms). Time without audio packets counts as time without speech. The MAX_UTTERANCE (90000 ms) time starts at the first speech after a pause.
+  3. The voice client shall cut the audio of the utterance POST_SPEECH_AUDIO (150 ms) after the last speech.
+  4. The voice client shall start the next utterance with a new time.
 - **Alternative Flow:**
   - The utterance has less than MIN_UTTERANCE (500 ms) of speech → the voice client discards it. Non-speech at the end does not count.
   - The guard discards an input → the voice client starts the next utterance with a new time.
 
+#### REQ-016 — Speech in noise
+
+- **Basic Flow:** The voice client shall find speech with a voice activity detector that ignores steady noise, for example the noise in a moving car. Noise without speech shall not start an utterance and shall not keep an utterance open.
+
 #### REQ-020 — Local transcription
 
 - **Basic Flow:** The voice client shall transcribe each utterance on the local machine.
+
+#### REQ-022 — Vocabulary
+
+- **Basic Flow:** The voice client shall give VOCABULARY_PROMPT to the speech recognition with each utterance, so that it writes development terms and product names correctly.
+
+#### REQ-023 — Model of an utterance
+
+- **Basic Flow:** The voice client shall transcribe an utterance of up to TRANSCRIPTION_SWITCH (10 s) with the accurate model. It shall transcribe a longer utterance with the fast model.
 
 #### REQ-021 — Guard phrase
 
@@ -131,6 +141,10 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 - **Alternative Flow:**
   - A status cue plays when a reply comes → the voice client speaks the reply after the cue ends.
   - The voice client is not in the voice channel → the voice client speaks nothing and keeps no replies or notices for later.
+
+#### REQ-034 — Speech of a long text
+
+- **Basic Flow:** The voice client shall start to speak a text when the speech of its first sentence is ready. It shall make the speech of each next sentence while it speaks the sentence before. It shall not cut a sentence into parts.
 
 #### REQ-037 — Status cues
 
@@ -249,18 +263,21 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-069 — Start at boot
 
+- **Pre-condition:** The owner installed the start units (REQ-070).
 - **Trigger:** The machine starts.
 - **Basic Flow:** The system shall start the Claude server and the voice client, also when no user logs in.
 
-#### REQ-070 — Scheduled tasks by hand
+#### REQ-070 — Start units by hand
 
-- **Basic Flow:** The system shall register and remove its start tasks only by scripts that the owner runs by hand. The install script shall show the tasks before it registers them.
+- **Basic Flow:** The system shall install and remove its start units only by scripts that the owner runs by hand. The install script shall show the units before it installs them.
 
 #### REQ-071 — Latest code at start
 
 - **Trigger:** A launcher starts its container.
-- **Basic Flow:** The launcher shall first get the latest commit of the current branch of the clone.
-- **Exception Flow:** The launcher cannot get the latest commit → the launcher logs the error and starts the current code.
+- **Basic Flow:** The launcher shall first get the latest commit of the current branch of the clone. Then it shall build the image of the container from that commit.
+- **Exception Flow:**
+  - The launcher cannot get the latest commit → the launcher logs the error and builds the image from the current code.
+  - The build fails → the launcher logs the error and starts the last image that it built.
 
 #### REQ-073 — Exit codes
 
@@ -291,10 +308,10 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 - **Trigger:** The voice client starts.
 - **Basic Flow:**
-  1. The voice client shall check each model file that its configuration uses. If LANGUAGE_MODE (`single`) is `single`, this includes the models of all languages.
+  1. The voice client shall check each model file that its configuration uses. A model is a Hugging Face repository at a fixed revision (all its files, or the files that the configuration names), or a list of file URLs.
   2. The voice client shall download each missing or incomplete file to the file `[name].download`, and log the progress.
   3. The voice client shall rename the file to `[name]` when it is complete, and write the marker `[name].done` with the size of the file.
-- **Alternative Flow:** The file has the size that the server gives, and the correct SHA-256 when the configuration gives one → the voice client does not download it again.
+- **Alternative Flow:** The file has the size that the server gives, and the correct SHA-256 when the repository or the configuration gives one → the voice client does not download it again.
 - **Exception Flow:**
   - A download stops → the voice client continues the partial file and tries a maximum of DOWNLOAD_ATTEMPTS (3) times.
   - The server cannot give the size of a file → the voice client uses the local file only if its marker has the size of the file, and the SHA-256 is correct when the configuration gives one. Otherwise the voice client does not start.
@@ -372,22 +389,28 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 ### 4.4 Configuration
 
-#### REQ-101 — One configuration file
+#### REQ-101 — Default and local values
 
-- **Basic Flow:** The system shall have one configuration file for each container. The owner can edit it by hand.
+- **Basic Flow:** The system shall have two configuration files for each container: the default values, which come with the code, and the local values of the machine. A local value replaces the default value of the same key. The owner can edit the local file by hand.
 
 #### REQ-102 — Read at start
 
-- **Basic Flow:** The voice client shall read its configuration file only at start. A change of the file by hand applies after a restart.
+- **Basic Flow:** The voice client shall read its configuration files only at start. A change of a file by hand applies after a restart.
 
-#### REQ-103 — Comments stay
+#### REQ-103 — Changes go to the local file
 
-- **Trigger:** A menu changes the configuration file.
-- **Basic Flow:** The system shall keep the comments of the file.
+- **Trigger:** A menu or the configuration API changes a value.
+- **Basic Flow:** The system shall write the value only into the local file and keep the comments of that file.
+
+#### REQ-105 — Local values after an update
+
+- **Trigger:** A container starts with new code.
+- **Basic Flow:** The system shall keep the local values. A key that is new in the default values gets its default value.
+- **Exception Flow:** A local value has a key that the default values do not have → the system logs a WARNING and does not use the value.
 
 #### REQ-104 — Secrets
 
-- **Basic Flow:** The system shall keep no secrets in the configuration files. The files give the names of vault entries. The system shall get each secret only from the vault of the repository, with no fallback.
+- **Basic Flow:** The system shall keep no secrets in the configuration files. The files give the names of vault entries. The system shall get each secret only from the vault of the project, VAULT_HOME, with no fallback.
 
 #### REQ-106 — Read the server configuration
 
@@ -418,7 +441,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-113 — Working repository
 
-- **Basic Flow:** The Claude server shall run Claude on CLAUDE_REPO. CLAUDE_REPO must not be in the clone of the system, and it must not be a submodule.
+- **Basic Flow:** The Claude server shall run Claude on CLAUDE_REPO, a folder of the host that the container of the Claude server mounts. CLAUDE_REPO must not be in the clone of the system, and it must not be a submodule.
 
 #### REQ-114 — Model and effort
 
@@ -572,7 +595,7 @@ Principles:
 - **Shows:** Each server event as its type and JSON body (REQ-096).
 - **Actions:** Type one command on each line (REQ-096).
 - **Feedback:** The events of the server.
-- **Realization:** `run.bat cli` or `run.sh cli` of the voice client.
+- **Realization:** `run.sh cli` of the voice client. It runs the command-line mode in the container of the voice client.
 
 ---
 
@@ -583,13 +606,14 @@ Principles:
 | SUPPORTED_LANGUAGES | `en`, `pl` | — | server `language.supported` | Languages of the system |
 | DEFAULT_LANGUAGE | `en` | — | client and server `language.default` | Language at start and at session start |
 | LANGUAGE_THRESHOLD | 0.70 | — | server `language.threshold` | Minimum confidence of the reply language detection |
-| LANGUAGE_MODE | `single` | — | client `language.mode` | `single` or `multilingual` models |
 | ALLOWED_USERS | the owner | Discord user IDs | client `discord.allowed_user_ids` | Users that the voice client accepts; `*` for all |
-| PACKET_GAP | 2000 | ms | client `segmenter.packet_gap_ms` | Time without audio packets that ends an utterance |
-| SILENCE_TIMEOUT | 2000 | ms | client `segmenter.silence_timeout_ms` | Time without speech that ends an utterance |
+| SILENCE_TIMEOUT | 2500 | ms | client `segmenter.silence_timeout_ms` | Time without speech, or without audio packets, that ends an utterance |
 | MAX_UTTERANCE | 90000 | ms | client `segmenter.max_utterance_ms` | Maximum length of an utterance; a safety limit |
 | MIN_UTTERANCE | 500 | ms | client `segmenter.min_utterance_ms` | Minimum speech in an utterance |
 | PRE_SPEECH_AUDIO | 300 | ms | — | Audio kept before the first speech |
+| POST_SPEECH_AUDIO | 150 | ms | client `segmenter.post_speech_ms` | Audio kept after the last speech |
+| TRANSCRIPTION_SWITCH | 10 | s | client `transcription.switch_s` | Longest utterance for the accurate model |
+| VOCABULARY_PROMPT | `Claude, Claude Code, Cloud, Cowork, GitHub, GitHub Actions, README, commit, push, force push, pull request, branch, main, merge, rebase, pytest, traceback, fixture, Docker, Python, YAML, JSON, API, SDK.` | — | client `transcription.vocabulary_prompt` | Words that the speech recognition gets with each utterance |
 | GUARD_ENABLED | false | — | client `guard.enabled` | Guard on or off |
 | GUARD_PHRASE | `do it` | — | client `guard.phrase` | The phrase that must end a spoken command |
 | DELIVERY_TIMEOUT | 30 | s | — | Maximum time to deliver a command to the Claude server |
@@ -609,10 +633,11 @@ Principles:
 | LOG_FILE_SIZE | 5 | MB | — | Size of a log file before a new file starts |
 | LOG_FILE_COUNT | 5 | files | — | Old log files kept |
 | HEARTBEAT | 60 | s | client and server `watchdog.heartbeat_s` | Interval of the health line |
-| CLAUDE_REPO | — | path | server `claude.repo_path` | The repository that Claude works on |
+| CLAUDE_REPO | — | path | host `.env` file: `CLAUDE_REPO` | The host folder of the repository that Claude works on |
+| VAULT_HOME | `../../../../vaults/vault-voice_code` | path | client and server `credentials.vault_home` | The vault of the project |
 | CLAUDE_MODEL | `opus` | — | server `claude.model` | Model of the Claude session |
 | CLAUDE_EFFORT | `medium` | — | server `claude.effort` | Effort of the Claude session |
-| VOICE_MODE_PREFIX | `[Voice mode] This command was spoken. The reply will be spoken.` | — | server `claude.voice_mode_prefix` | Line before the text of a voice command |
+| VOICE_MODE_PREFIX | `[Voice mode] This command was spoken and transcribed by speech recognition. It can contain recognition errors. The reply will be spoken.` | — | server `claude.voice_mode_prefix` | Line before the text of a voice command |
 | STATUS_WORDS | 6 | words | — | Words of a text block in a status |
 | CLAUDE_GIT_CREDENTIALS | — | vault entry | server `claude.git_credentials` | Vault entry of the GitHub token |
 | PERMISSION_MODE | `auto` | — | server `claude.permission_mode` | Permission mode of Claude Code |

@@ -27,7 +27,7 @@ def client_config(tmp_path, server: FakeServer) -> cfg.ConfigFile:
     text = settings.CONFIG_FILE.read_text(encoding="utf-8")
     path = tmp_path / "config.yaml"
     path.write_text(text, encoding="utf-8")
-    conf = settings.load(path)
+    conf = settings.load(path, None)
     conf.set("server.url", server.url)
     conf.set("server.ca_file", server.cert.as_posix())
     conf.set("server.reconnect_s", 1)
@@ -308,7 +308,7 @@ def test_delivery_to_an_unreachable_server(tmp_path):
 
 def test_cli_loads_no_discord_and_no_audio_library():
     code = ("import sys, discord_voice_code.cli, discord_voice_code.server_client\n"
-            "bad = [m for m in ('discord', 'numpy', 'soxr', 'webrtcvad', 'pywhispercpp', 'llama_cpp', 'piper')"
+            "bad = [m for m in ('discord', 'numpy', 'soxr', 'onnxruntime', 'openvino', 'openvino_genai', 'piper')"
             " if m in sys.modules]\n"
             "print(bad)\n")
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
@@ -316,7 +316,7 @@ def test_cli_loads_no_discord_and_no_audio_library():
 
 
 def test_committed_configuration_loads():
-    conf = settings.load()
+    conf = settings.load(local_path=None)
     assert conf.get("server.url").startswith("https://")
     assert settings.resolve(conf.get("server.ca_file")).name == "server.crt"
     assert settings.user_allowed(["1", "2"], 2) and not settings.user_allowed(["1"], 2)
@@ -326,13 +326,27 @@ def test_committed_configuration_loads():
 def test_configuration_checks(tmp_path):
     path = tmp_path / "config.yaml"
     path.write_text(settings.CONFIG_FILE.read_text(encoding="utf-8").replace(
-        "model: qwen25_0_5b", "model: nothing"), encoding="utf-8")
+        "model: silero_vad ", "model: nothing "), encoding="utf-8")
     with pytest.raises(cfg.ConfigError):
-        settings.load(path)
+        settings.load(path, None)
     path.write_text(settings.CONFIG_FILE.read_text(encoding="utf-8").replace(
-        "frame_ms: 20", "frame_ms: 25"), encoding="utf-8")
+        "vad_threshold: 0.5", "vad_threshold: 0.95"), encoding="utf-8")
     with pytest.raises(cfg.ConfigError):
-        settings.load(path)
+        settings.load(path, None)
+    path.write_text(settings.CONFIG_FILE.read_text(encoding="utf-8").replace(
+        "    revision: e197310d1fe6d5b40d0ce84c2614a547de21cb62\n", ""), encoding="utf-8")
+    with pytest.raises(cfg.ConfigError, match="no revision"):
+        settings.load(path, None)
+
+
+def test_local_values_of_the_machine(tmp_path):
+    """REQ-101 and REQ-105: local values replace the defaults; menus write only the local file."""
+    local = tmp_path / "local.yaml"
+    local.write_text("server:\n  reconnect_s: 9\nold_section:\n  enabled: true\n", encoding="utf-8")
+    conf = settings.load(settings.CONFIG_FILE, local)
+    assert conf.get("server.reconnect_s") == 9 and conf.unknown_keys == ["old_section.enabled"]
+    conf.set("guard.enabled", True)
+    assert "guard:" in local.read_text(encoding="utf-8")
 
 
 def test_log_event_is_not_in_the_bot_log(tmp_path):

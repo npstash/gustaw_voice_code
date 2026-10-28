@@ -1,13 +1,12 @@
-"""The model engines: transcription, repair and speech (DESIGN.md, section 5.2).
+"""The model engines: transcription, speech and voice activity detection (DESIGN.md, section 5.2).
 
-Each heavy stage is a backend behind a small interface. Whisper and the repair
-model are loaded before use and unloaded after use, one at a time.
-The libraries are imported only here, and only when a stage runs.
+Each engine is behind a small interface. All models load at start and stay in
+memory (SRS.md, REQ-006). The libraries are imported only here.
 """
 from __future__ import annotations
 
-import gc
 import threading
+import time
 from pathlib import Path
 from typing import Protocol
 
@@ -18,75 +17,72 @@ from voice_code_common import logs
 from . import audio
 
 transcription_log = logs.get("transcription")
-repair_log = logs.get("repair")
 feedback_log = logs.get("feedback")
+segmenter_log = logs.get("segmenter")
 
-# One heavy model at a time.
-HEAVY = threading.Lock()
+VAD_RATE = 16000
+VAD_FRAME = 512          # samples: 32 ms at 16 kHz (DESIGN.md, VAD_FRAME)
+VAD_CONTEXT = 64         # samples of the frame before, that Silero needs
 
 
 class Transcriber(Protocol):
-    def transcribe(self, pcm16k: bytes, model_path: Path, language: str) -> str: ...
+    def transcribe(self, pcm16k: bytes) -> tuple[str, str | None]: ...
 
 
 class WhisperTranscriber:
-    """whisper.cpp through pywhispercpp. Load, transcribe, unload."""
+    """Whisper through OpenVINO GenAI (DESIGN.md, section 5.2, "Transcription").
 
-    def __init__(self, threads: int):
-        self.threads = threads
+    Two models stay loaded. An utterance of up to ``switch_s`` seconds goes to the
+    accurate model, a longer one to the fast model (REQ-023). Whisper detects the
+    language (REQ-007). The vocabulary prompt goes with each call (REQ-022).
+    """
 
-    def transcribe(self, pcm16k: bytes, model_path: Path, language: str) -> str:
-        from pywhispercpp.model import Model
+    def __init__(self, accurate_dir: Path, fast_dir: Path, device: str, switch_s: float, prompt: str,
+                 cache_dir: Path):
+        self.dirs = {"accurate": Path(accurate_dir), "fast": Path(fast_dir)}
+        self.device = device
+        self.switch_s = switch_s
+        self.prompt = prompt
+        self.cache_dir = Path(cache_dir)
+        self._pipes: dict[str, object] = {}
+        self._lock = threading.Lock()
 
-        with HEAVY:
-            model = Model(str(model_path), n_threads=self.threads, language=language,
-                          print_progress=False, print_realtime=False, redirect_whispercpp_logs_to=None)
-            try:
-                segments = model.transcribe(audio.pcm16_to_float(pcm16k))
-            finally:
-                del model
-                gc.collect()
-        return " ".join(s.text.strip() for s in segments).strip()
+    def load(self) -> None:
+        import openvino_genai as og
 
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        for kind, folder in self.dirs.items():
+            started = time.monotonic()
+            self._pipes[kind] = og.WhisperPipeline(str(folder), self.device, CACHE_DIR=str(self.cache_dir))
+            transcription_log.info("Whisper %s model loaded on %s in %.1f s: %s", kind, self.device,
+                                   time.monotonic() - started, folder.name)
 
-class Repairer(Protocol):
-    def repair(self, messages: list[dict], model_path: Path) -> str: ...
+    def model_for(self, seconds: float) -> str:
+        return "accurate" if seconds <= self.switch_s else "fast"
 
-
-class LlamaRepairer:
-    """llama.cpp through llama-cpp-python. Load, repair, unload."""
-
-    def __init__(self, threads: int, context_tokens: int, max_tokens: int, temperature: float):
-        self.threads = threads
-        self.context_tokens = context_tokens
-        self.max_tokens = max_tokens
-        self.temperature = temperature
-
-    def repair(self, messages: list[dict], model_path: Path) -> str:
-        from llama_cpp import Llama
-
-        with HEAVY:
-            llm = Llama(model_path=str(model_path), n_ctx=self.context_tokens, n_threads=self.threads,
-                        verbose=False)
-            try:
-                from .repair import fit_messages
-                fitted = fit_messages(messages, lambda t: len(llm.tokenize(t.encode("utf-8"), add_bos=False)),
-                                      self.context_tokens - self.max_tokens)
-                answer = llm.create_chat_completion(messages=fitted, temperature=self.temperature,
-                                                    max_tokens=self.max_tokens)
-            finally:
-                llm.close()
-                del llm
-                gc.collect()
-        return (answer["choices"][0]["message"]["content"] or "").strip()
-
-
-class Voice(Protocol):
-    def speak(self, text: str) -> bytes: ...
+    def transcribe(self, pcm16k: bytes) -> tuple[str, str | None]:
+        """Return the text and the detected language (an ISO 639-1 code, or None)."""
+        samples = audio.pcm16_to_float(pcm16k)
+        kind = self.model_for(len(samples) / VAD_RATE)
+        pipe = self._pipes[kind]
+        with self._lock:
+            config = pipe.get_generation_config()
+            config.task = "transcribe"
+            config.language = None
+            config.return_timestamps = True
+            config.max_new_tokens = 440
+            if self.prompt:
+                config.initial_prompt = self.prompt
+            result = pipe.generate(samples.tolist(), config)
+        text = " ".join(t.strip() for t in result.texts).strip()
+        language = getattr(result, "language", None)
+        language = str(language).strip("<|>") if language else None
+        transcription_log.debug("Transcribed with the %s model, language %s", kind, language)
+        return text, language
 
 
 class PiperVoices:
-    """Piper voices. Keep the voices of the current languages in memory."""
+    """Piper voices: one for each language, all in memory (REQ-006)."""
 
     def __init__(self) -> None:
         self._voices: dict[str, object] = {}
@@ -95,21 +91,15 @@ class PiperVoices:
     def load(self, languages_to_paths: dict[str, Path]) -> None:
         from piper import PiperVoice
 
-        with self._lock:
-            for language in list(self._voices):
-                if language not in languages_to_paths:
-                    del self._voices[language]
-            for language, path in languages_to_paths.items():
-                if language not in self._voices:
-                    self._voices[language] = PiperVoice.load(str(path))
-                    feedback_log.info("Voice loaded: %s (%s)", path.name, language)
-            gc.collect()
+        for language, path in languages_to_paths.items():
+            self._voices[language] = PiperVoice.load(str(path))
+            feedback_log.info("Voice loaded: %s (%s)", path.name, language)
 
     def languages(self) -> set[str]:
         return set(self._voices)
 
     def speak(self, text: str, language: str) -> bytes:
-        """Return 48 kHz stereo PCM for the text."""
+        """Return 48 kHz stereo PCM for the text (one sentence)."""
         with self._lock:
             voice = self._voices[language]
             chunks = list(voice.synthesize(text))
@@ -118,3 +108,53 @@ class PiperVoices:
         rate = chunks[0].sample_rate
         samples = np.concatenate([c.audio_float_array for c in chunks]).astype(np.float32)
         return audio.to_discord(samples, rate)
+
+
+class SileroVad:
+    """Silero VAD (ONNX) on the CPU. One model; ``stream()`` gives one state for each speaker."""
+
+    def __init__(self, model_path: Path, threshold: float):
+        self.model_path = Path(model_path)
+        self.threshold = threshold
+        self._session = None
+        self._lock = threading.Lock()
+
+    def load(self) -> None:
+        import onnxruntime as ort
+
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 1
+        options.inter_op_num_threads = 1
+        self._session = ort.InferenceSession(str(self.model_path), options, providers=["CPUExecutionProvider"])
+        segmenter_log.info("Voice activity detection loaded: %s", self.model_path.name)
+
+    def stream(self) -> "VadStream":
+        return VadStream(self)
+
+    def run(self, frame: np.ndarray, state: np.ndarray) -> tuple[float, np.ndarray]:
+        with self._lock:
+            out, state = self._session.run(None, {"input": frame, "state": state,
+                                                   "sr": np.array(VAD_RATE, np.int64)})
+        return float(out[0][0]), state
+
+
+class VadStream:
+    """The state of the voice activity detection for one speaker."""
+
+    def __init__(self, vad: SileroVad):
+        self.vad = vad
+        self.reset()
+
+    def reset(self) -> None:
+        self._state = np.zeros((2, 1, 128), np.float32)
+        self._context = np.zeros((1, VAD_CONTEXT), np.float32)
+
+    def probability(self, frame_pcm16: bytes) -> float:
+        samples = np.frombuffer(frame_pcm16, dtype=np.int16).astype(np.float32)[None, :] / 32768.0
+        x = np.concatenate([self._context, samples], axis=1)
+        prob, self._state = self.vad.run(x, self._state)
+        self._context = x[:, -VAD_CONTEXT:]
+        return prob
+
+    def is_speech(self, frame_pcm16: bytes) -> bool:
+        return self.probability(frame_pcm16) >= self.vad.threshold

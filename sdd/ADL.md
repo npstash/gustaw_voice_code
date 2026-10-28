@@ -245,3 +245,32 @@
 - 20261025-143044-01 authored Nestor f01958c59997 A typed command that meets another failure than busy follows the delivery with spoken notices and the 30 second limit
 - 20261025-143044-02 authored Nestor f01958c59997 The one-time "unreachable" message does not play while a command is in delivery
 - 20261025-143044-03 generated Opus-5.5 f01958c59997 A typed command that leaves the busy queue for another reason gets a new delivery time limit; queued commands go out in the order that they came
+- 20261027-215137-00 authored Nestor 9704e122230a The target machine is nuc15 with Ubuntu Server 26.04 LTS; the support of Windows and of the small machine is removed
+- 20261027-215137-01 authored Nestor 9704e122230a Each process container runs in a Docker container; the launcher on the host builds the image from the clone, then runs the container
+- 20261027-215137-02 authored Nestor 9704e122230a The launcher loop runs on the host: pull, build the image, run the container, act on the exit code; the start units are installed only by hand
+- 20261027-215137-03 authored Nestor 9704e122230a Each process container has default configuration values in the image and local values in its state folder; menus and the configuration API write only the local values
+- 20261027-215137-04 authored Nestor 9704e122230a Log files and the launcher log are in host folders that the containers mount; standard output does not go to journald
+- 20261027-215137-05 authored Nestor 9704e122230a voice_code is its own repository with its own vault vault-voice_code; the paths of shared and of the vault are configurable
+- 20261027-215137-06 authored Nestor 9704e122230a CLAUDE_REPO is a host folder that the server container mounts
+- 20261027-215137-07 authored Nestor 9704e122230a The server image has the base developer tools for Claude Code; more Ubuntu packages come from a host setting
+- 20261027-215137-08 authored Nestor 9704e122230a Speech recognition is Whisper through OpenVINO GenAI on the GPU; the NPU is not used
+- 20261027-215137-09 authored Nestor 9704e122230a Two Whisper models stay loaded: large-v3 for utterances up to a configurable length, large-v3-turbo for longer utterances
+- 20261027-215137-10 authored Nestor 9704e122230a Whisper detects the language of each utterance
+- 20261027-215137-11 authored Nestor 9704e122230a Whisper gets a vocabulary prompt of development terms and product names
+- 20261027-215137-12 authored Nestor 9704e122230a Whisper runs with timestamps
+- 20261027-215137-13 authored Nestor 9704e122230a All models load at start and stay in memory; no model is loaded on demand
+- 20261027-215137-14 authored Nestor 9704e122230a The voices are the Piper medium voices; speech starts when the first sentence is ready and continues sentence by sentence, never in parts of a sentence
+- 20261027-215137-15 authored Nestor 9704e122230a The repair of transcriptions by a local model is removed; Claude Code repairs recognition errors of spoken commands
+- 20261027-215137-16 authored Nestor 9704e122230a Silero VAD replaces webrtcvad
+- 20261027-215137-17 authored Nestor 9704e122230a One silence time ends an utterance, for speech pauses and for packet gaps; the audio is cut a short time after the last speech
+- 20261027-215137-18 authored Nestor 9704e122230a The silence detection is tested on committed reference samples, with a real car noise recording
+- 20261027-215137-19 authored Nestor 9704e122230a A model is a Hugging Face repository at a fixed revision, or a list of file URLs with SHA-256
+- 20261027-215137-20 authored Nestor 9704e122230a Both process containers run on nuc15; the voice client connects to the server on localhost
+- 20261027-215137-21 generated Opus-5.5 9704e122230a The containers use the network of the host
+- 20261027-215137-22 generated Opus-5.5 9704e122230a The image holds only committed code: the build context comes from git archive of voice_code and of shared/tools/auth
+- 20261027-215137-23 generated Opus-5.5 9704e122230a The image has the layout of the workspace, so that the default paths work in the clone, in the image and in CI
+- 20261027-215137-24 generated Opus-5.5 9704e122230a The launcher mounts the vault folder of the host into the containers with write access; the containers use a plain clone key
+- 20261027-215137-25 generated Opus-5.5 9704e122230a The home folder of Claude Code is in the state folder of the server, so that a resume works after a new image
+- 20261027-215137-26 generated Opus-5.5 9704e122230a The voice mode prefix tells Claude that the command can contain speech recognition errors
+- 20261027-215137-27 generated Opus-5.5 9704e122230a The voice activity detection keeps one state for each speaker
+- 20261027-215137-28 generated Opus-5.5 9704e122230a A local configuration key that the default values do not have is logged as WARNING and not used

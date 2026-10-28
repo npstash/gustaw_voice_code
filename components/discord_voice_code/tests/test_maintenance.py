@@ -28,7 +28,7 @@ def levels():
 def copy_config(tmp_path):
     path = tmp_path / "config.yaml"
     path.write_text(settings.CONFIG_FILE.read_text(encoding="utf-8"), encoding="utf-8")
-    return settings.load(path)
+    return settings.load(path, None)
 
 
 # --- command channel ------------------------------------------------------------------
@@ -53,8 +53,8 @@ def test_menus(tmp_path):
             out["levels"] = await menu.handle("7")
             out["set_level"] = await menu.handle("1 debug")
             out["bad_level"] = await menu.handle("1 loud")
-            out["all"] = await menu.handle("9 warning")
-            out["server_levels"] = await menu.handle("10 debug")
+            out["all"] = await menu.handle("8 warning")
+            out["server_levels"] = await menu.handle("9 debug")
             out["back"] = await menu.handle("0")
             out["config"] = await menu.handle("8")
             number = [k for k, _ in conf.items()].index("guard.enabled") + 1
@@ -62,12 +62,12 @@ def test_menus(tmp_path):
             ids = [k for k, _ in conf.items()].index("discord.allowed_user_ids") + 1
             out["set_ids"] = await menu.handle(f"{ids} 111, 222")
             out["bad_value"] = await menu.handle(f"{number} maybe")
-            mode = [k for k, _ in conf.items()].index("language.mode") + 1
-            out["set_mode"] = await menu.handle(f"{mode} multilingual")
-            model = [k for k, _ in conf.items()].index("transcription.models.en") + 1
+            switch = [k for k, _ in conf.items()].index("transcription.switch_s") + 1
+            out["set_switch"] = await menu.handle(f"{switch} 12")
+            model = [k for k, _ in conf.items()].index("transcription.models.accurate") + 1
             out["bad_model"] = await menu.handle(f"{model} nothing")
-            level = [k for k, _ in conf.items()].index("logging.levels.repair") + 1
-            out["set_repair_level"] = await menu.handle(f"{level} error")
+            level = [k for k, _ in conf.items()].index("logging.levels.transcription") + 1
+            out["set_transcription_level"] = await menu.handle(f"{level} error")
             await menu.handle("0")
             out["server"] = await menu.handle("9")
             port = [k for k, _ in server.config.items()].index("listen.port") + 1
@@ -91,11 +91,11 @@ def test_menus(tmp_path):
     assert "git commit: 0123456789ab" in out["status"] and "connection: connected" in out["status"]
     assert out["stop"].startswith("Claude session: stopped")
     assert out["start"].startswith("Claude session: idle")
-    assert "9. all bot components" in out["levels"]
-    assert "10. all server components (api INFO)" in out["levels"]
+    assert "8. all bot components" in out["levels"]
+    assert "9. all server components (api INFO)" in out["levels"]
     assert out["set_level"].startswith("Log level DEBUG: bot watchdog.")
     assert out["server_levels"].startswith("Log level DEBUG: server api.")
-    assert "10. all server components (api DEBUG)" in out["server_levels"]
+    assert "9. all server components (api DEBUG)" in out["server_levels"]
     assert "the level must be one of" in out["bad_level"]
     assert out["all"].startswith("Log level WARNING:")
     assert logs.levels_now(["segmenter"]) == {"segmenter": "WARNING"}
@@ -103,13 +103,13 @@ def test_menus(tmp_path):
     assert "guard.enabled = true" in out["set_guard"] and conf.get("guard.enabled") is True
     assert conf.get("discord.allowed_user_ids") == ["111", "222"]
     assert "not true or false" in out["bad_value"]
-    assert "guard.enabled = false (now)" in out["config"] and "language.mode = single (restart)" in out["config"]
+    assert "guard.enabled = false (now)" in out["config"] and "transcription.switch_s = 10 (restart)" in out["config"]
     assert out["set_guard"].startswith("guard.enabled = true. The change applies now.")
-    assert out["set_mode"].startswith("language.mode = multilingual. The change applies after Restart bot.")
+    assert out["set_switch"].startswith("transcription.switch_s = 12. The change applies after Restart bot.")
     assert "not in the section models" in out["bad_model"]
-    assert conf.get("transcription.models.en") == "whisper_tiny_en"      # the refused value is not kept
-    assert out["set_repair_level"].startswith("logging.levels.repair = ERROR. The change applies now.")
-    assert logs.levels_now(["repair"]) == {"repair": "ERROR"}
+    assert conf.get("transcription.models.accurate") == "whisper_large_v3"   # the refused value is not kept
+    assert out["set_transcription_level"].startswith("logging.levels.transcription = ERROR. The change applies now.")
+    assert logs.levels_now(["transcription"]) == {"transcription": "ERROR"}
     assert "listen.port = 38443" in out["server"]
     assert out["server_set"].startswith("listen.port = 9000: applies at restart.")
     assert server_config["listen.port"] == 9000
@@ -170,7 +170,7 @@ def test_channel_handler_batches_and_keeps_lines_on_failure():
             logs.get("segmenter").info("before the connection")
             handler.attach(send)
             for word in ("alpha", "beta", "gamma"):
-                logs.get("repair").info("line %s", word)
+                logs.get("transcription").info("line %s", word)
             for i in range(4):
                 logs.get("downloader").info("model.bin: %d%%", i * 10)
             await asyncio.sleep(0.3)
@@ -182,7 +182,7 @@ def test_channel_handler_batches_and_keeps_lines_on_failure():
     sent = asyncio.run(scenario())
     text = "\n".join(sent)
     assert "INFO segmenter before the connection" in text
-    assert text.count("INFO repair line") == 3
+    assert text.count("INFO transcription line") == 3
     assert text.count("INFO downloader model.bin") == 1 and "model.bin: 0% (x4, last " in text
     assert len(sent) == 1
 
@@ -218,101 +218,147 @@ def test_channel_handler_drops_the_lowest_level_with_a_summary():
 
 # --- downloader --------------------------------------------------------------------------
 
-def test_downloader(tmp_path):
-    data = bytes(range(256)) * 5000
-    digest = hashlib.sha256(data).hexdigest()
+data = bytes(range(256)) * 400
+digest = hashlib.sha256(data).hexdigest()
 
+
+async def file_server(requests, api_ok=True):
+    """A server with a file, a missing file and a Hugging Face API for the repository org/repo at rev1."""
+    async def model(request):
+        requests.append((request.method, request.path, request.headers.get("Range"),
+                         request.headers.get("Authorization")))
+        if request.method == "HEAD":
+            return web.Response(headers={"Content-Length": str(len(data))})
+        start = 0
+        status = 200
+        if request.headers.get("Range"):
+            start = int(request.headers["Range"].split("=")[1].rstrip("-"))
+            status = 206
+        response = web.StreamResponse(status=status, headers={"Content-Length": str(len(data) - start)})
+        await response.prepare(request)
+        await response.write(data[start:])
+        return response
+
+    async def broken(request):
+        return web.Response(status=404)
+
+    async def tree(request):
+        requests.append(("API", request.path, None, request.headers.get("Authorization")))
+        if not api_ok[0] if isinstance(api_ok, list) else not api_ok:
+            return web.Response(status=503)
+        return web.json_response([
+            {"type": "file", "path": "weights/model.bin", "size": len(data), "lfs": {"oid": digest}},
+            {"type": "file", "path": "config.json", "size": len(data)},
+            {"type": "file", "path": ".gitattributes", "size": 10},
+            {"type": "directory", "path": "weights"}])
+
+    app = web.Application()
+    app.router.add_route("*", "/files/model.bin", model)
+    app.router.add_route("*", "/files/missing.bin", broken)
+    app.router.add_route("GET", "/api/models/org/repo/tree/rev1", tree)
+    app.router.add_route("*", "/org/repo/resolve/rev1/{path:.*}", model)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    return runner, f"http://127.0.0.1:{port}"
+
+
+def test_downloader_url_files(tmp_path):
     async def scenario():
         requests = []
-
-        async def model(request):
-            requests.append((request.method, request.headers.get("Range")))
-            if request.method == "HEAD":
-                return web.Response(headers={"Content-Length": str(len(data))})
-            start = 0
-            status = 200
-            if request.headers.get("Range"):
-                start = int(request.headers["Range"].split("=")[1].rstrip("-"))
-                status = 206
-            response = web.StreamResponse(status=status, headers={"Content-Length": str(len(data) - start)})
-            await response.prepare(request)
-            await response.write(data[start:])
-            return response
-
-        async def broken(request):
-            return web.Response(status=404)
-
-        app = web.Application()
-        app.router.add_route("*", "/files/model.bin", model)
-        app.router.add_route("*", "/files/missing.bin", broken)
-        runner = web.AppRunner(app)
-        await runner.setup()
-        site = web.TCPSite(runner, "127.0.0.1", 0)
-        await site.start()
-        port = site._server.sockets[0].getsockname()[1]
-        base = f"http://127.0.0.1:{port}/files"
+        runner, base = await file_server(requests)
         folder = tmp_path / "models"
+        good = {"m": {"files": [{"url": f"{base}/files/model.bin", "sha256": digest}]}}
         try:
-            good = downloader.ModelFile("m", f"{base}/model.bin", digest)
-            first = await downloader.fetch_all([good], folder)
+            first = await downloader.fetch_all(good, ["m"], folder)
             count_first = len(requests)
-            second = await downloader.fetch_all([good], folder)
+            await downloader.fetch_all(good, ["m"], folder)
             count_second = len(requests) - count_first
-            path = first[good]
+            path = list(first.values())[0]
             path.unlink()
-            part = folder / "model.bin.download"
-            part.write_bytes(data[:1000])
-            third = await downloader.fetch_all([good], folder)
-            marker = (folder / "model.bin.done").read_text(encoding="ascii")
-            wrong = downloader.ModelFile("m", f"{base}/model.bin", "0" * 64)
+            (folder / "m" / "model.bin.download").write_bytes(data[:1000])
+            await downloader.fetch_all(good, ["m"], folder)
+            marker = (folder / "m" / "model.bin.done").read_text(encoding="ascii")
+            wrong = {"m": {"files": [{"url": f"{base}/files/model.bin", "sha256": "0" * 64}]}}
+            (folder / "m" / "model.bin.done").unlink()
             with pytest.raises(downloader.DownloadError):
-                await downloader.fetch_all([wrong], folder, attempts=1)
+                await downloader.fetch_all(wrong, ["m"], folder, attempts=1)
             with pytest.raises(downloader.DownloadError):
-                await downloader.fetch_all([downloader.ModelFile("x", f"{base}/missing.bin")], folder, attempts=1)
-            return first, second, third, count_second, requests, folder, marker
+                await downloader.fetch_all({"x": {"files": [{"url": f"{base}/files/missing.bin"}]}}, ["x"],
+                                           folder, attempts=1)
+            return path, count_second, requests, folder, marker
         finally:
             await runner.cleanup()
 
-    first, second, third, count_second, requests, folder, marker = asyncio.run(scenario())
-    path = list(first.values())[0]
-    assert path.read_bytes() == data
+    path, count_second, requests, folder, marker = asyncio.run(scenario())
+    assert path == folder / "m" / "model.bin"
     assert count_second == 1          # only the size check
-    assert ("GET", "bytes=1000-") in requests
-    assert not (folder / "model.bin.download").exists()
+    assert ("GET", "/files/model.bin", "bytes=1000-", None) in requests
+    assert not (folder / "m" / "model.bin.download").exists()
     assert marker == str(len(data))
-    assert not (folder / "model.bin.done").exists()      # the wrong SHA-256 removed the marker
+    assert not (folder / "m" / "model.bin.done").exists()      # the wrong SHA-256 removed the marker
+
+
+def test_downloader_repository_at_a_revision(tmp_path, monkeypatch):
+    """REQ-077: a model is a repository at a fixed revision; the file list comes from the API."""
+    async def scenario():
+        requests = []
+        api_ok = [True]
+        runner, base = await file_server(requests, api_ok)
+        monkeypatch.setattr(downloader, "HF", base)
+        folder = tmp_path / "models"
+        models = {"all": {"repo": "org/repo", "revision": "rev1"},
+                  "one": {"repo": "org/repo", "revision": "rev1", "files": ["weights/model.bin"]}}
+        try:
+            result = await downloader.fetch_all(models, ["all", "one"], folder, token="secret")
+            api_ok[0] = False                                  # the API is down: the saved list is used
+            again = await downloader.fetch_all(models, ["one"], folder, token="secret")
+            with_token = list(requests)
+            with pytest.raises(downloader.DownloadError):
+                await downloader.fetch_all({"x": {"repo": "org/repo", "revision": "rev1"}}, ["x"], folder)
+            return result, again, with_token
+        finally:
+            await runner.cleanup()
+
+    result, again, requests = asyncio.run(scenario())
+    names = sorted(f.name for f in result)
+    assert names == ["all/config.json", "all/weights/model.bin", "one/weights/model.bin"]   # no dot files
+    assert (tmp_path / "models" / "all" / "weights" / "model.bin").read_bytes() == data
+    assert [f.name for f in again] == ["one/weights/model.bin"]
+    assert all(auth == "Bearer secret" for kind, path, _, auth in requests if kind in ("API", "GET"))
 
 
 def test_downloader_without_the_server_needs_a_completed_download(tmp_path):
     """SRS.md, REQ-077: without the server, only a file with a correct marker is used."""
     folder = tmp_path / "models"
-    folder.mkdir()
+    (folder / "m").mkdir(parents=True)
     with socket.socket() as probe:                        # a closed port: the connection fails at once
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    model_file = downloader.ModelFile("m", f"http://127.0.0.1:{port}/files/model.bin")
-    target = folder / "model.bin"
+    models = {"m": {"files": [{"url": f"http://127.0.0.1:{port}/files/model.bin"}]}}
+    target = folder / "m" / "model.bin"
     target.write_bytes(b"x" * 100)
     with pytest.raises(downloader.DownloadError):        # no marker: not a completed download
-        asyncio.run(downloader.fetch_all([model_file], folder, attempts=1))
-    (folder / "model.bin.done").write_text("100", encoding="ascii")
-    assert asyncio.run(downloader.fetch_all([model_file], folder, attempts=1))[model_file] == target
+        asyncio.run(downloader.fetch_all(models, ["m"], folder, attempts=1))
+    (folder / "m" / "model.bin.done").write_text("100", encoding="ascii")
+    assert list(asyncio.run(downloader.fetch_all(models, ["m"], folder, attempts=1)).values()) == [target]
     target.write_bytes(b"x" * 50)                         # the file changed after the download
     with pytest.raises(downloader.DownloadError):
-        asyncio.run(downloader.fetch_all([model_file], folder, attempts=1))
+        asyncio.run(downloader.fetch_all(models, ["m"], folder, attempts=1))
 
 
 def test_model_plan(tmp_path):
     conf = copy_config(tmp_path)
-    plan = ModelPlan(conf.get, settings.MODELS_DIR)
-    conf.set("repair.enabled", True, save=False)
-    assert plan.names() == ["whisper_tiny_en", "whisper_tiny", "piper_en", "piper_gosia", "qwen25_0_5b"]
-    conf.set("repair.enabled", False, save=False)
-    assert "qwen25_0_5b" not in plan.names()
-    conf.set("repair.enabled", True, save=False)
-    assert plan.whisper_name("pl") == "whisper_tiny" and plan.whisper_language("pl") == "pl"
-    assert plan.first_path("piper_en", ".onnx").name == "en_US-lessac-medium.onnx"
-    assert len(plan.files()) == 7
+    plan = ModelPlan(conf.get, tmp_path / "models")
+    assert plan.names() == ["whisper_large_v3", "whisper_large_v3_turbo", "piper_en_lessac_medium",
+                            "piper_pl_gosia_medium", "silero_vad"]
+    assert plan.whisper_names() == ("whisper_large_v3", "whisper_large_v3_turbo")
+    assert plan.file("piper_pl_gosia_medium", ".onnx") == (
+        tmp_path / "models" / "piper_pl_gosia_medium" / "pl" / "pl_PL" / "gosia" / "medium" / "pl_PL-gosia-medium.onnx")
+    assert plan.file("silero_vad", ".onnx") == tmp_path / "models" / "silero_vad" / "silero_vad.onnx"
+    assert plan.folder("whisper_large_v3") == tmp_path / "models" / "whisper_large_v3"
 
 
 def test_back_is_first_and_escaped(tmp_path):
