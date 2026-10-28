@@ -906,6 +906,7 @@ flowchart TD
 The full reasons are in the ADRs and the [ADL](ADL.md).
 
 - [ADR-20261003-162900-00](adr/ADR-20261003-162900-00.md): Split the system into a Claude server and a voice client.
+- [ADR-20261027-215137-00](adr/ADR-20261027-215137-00.md): Move Voice Code to nuc15, Ubuntu and Docker, with new speech models.
 
 ## 11. Open issues
 

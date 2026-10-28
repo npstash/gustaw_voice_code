@@ -17,7 +17,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Artifact:** Voice client: audio layer and server layer
 - **Response:** The voice client transcribes the utterance with the model that TRANSCRIPTION_SWITCH (10 s) selects, applies the guard and sends the command to the Claude server.
 - **Response measure:** Time from the detection of the end of the utterance to the send of the command ≤ SPEECH_TO_COMMAND_MAX (2 s), for both lengths. The silence before the detection, SILENCE_TIMEOUT (2500 ms), does not count.
-- **Related ADR:** —
+- **Related ADR:** [ADR-20261027-215137-00](adr/ADR-20261027-215137-00.md)
 - **Verification (test):** `test_qas_001_speech_to_command` (target machine), with sample speech of SAMPLE_SPEECH_SHORT (10 s) and SAMPLE_SPEECH_LENGTH (30 s).
 
 ## QAS-002 — Time from reply to speech
@@ -29,7 +29,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Artifact:** Voice client: server layer, feedback, speech engine
 - **Response:** The voice client makes the speech of the first sentence and starts to transmit it. It makes the speech of the next sentences while it transmits (REQ-034).
 - **Response measure:** Time from the receipt of the reply to the start of the speech transmission ≤ REPLY_TO_SPEECH_MAX (0.5 s)
-- **Related ADR:** —
+- **Related ADR:** [ADR-20261027-215137-00](adr/ADR-20261027-215137-00.md)
 - **Verification (test):** `test_qas_002_reply_to_speech` (target machine), with sample replies in English and Polish.
 
 ## QAS-003 — Push of server events
@@ -177,7 +177,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
   - A pause of up to SAMPLE_PAUSE (2.4 s) splits 0 utterances.
   - At a signal-to-noise ratio of 5 dB or more: the detected end of speech is within END_TOLERANCE of the reference end.
   - The audio of the utterance ends POST_SPEECH_AUDIO (150 ms) after the detected end of speech.
-- **Related ADR:** —
+- **Related ADR:** [ADR-20261027-215137-00](adr/ADR-20261027-215137-00.md)
 - **Verification (test):** `test_qas_014_silence_detection` (target machine).
 
 ## QAS-015 — Start time
@@ -189,7 +189,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Artifact:** Voice client: engines
 - **Response:** The voice client loads all models (REQ-006).
 - **Response measure:** Time from the start of the process to the end of the model load ≤ START_MAX (60 s)
-- **Related ADR:** —
+- **Related ADR:** [ADR-20261027-215137-00](adr/ADR-20261027-215137-00.md)
 - **Verification (test):** `test_qas_015_start_time` (target machine).
 
 ---
@@ -198,8 +198,8 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 
 | ID | Attribute | Measure | ADR | Test |
 | :-: | :-: | :-: | :-: | :-: |
-| QAS-001 | Performance | ≤ SPEECH_TO_COMMAND_MAX (2 s) | — | target machine |
-| QAS-002 | Performance | ≤ REPLY_TO_SPEECH_MAX (0.5 s) | — | target machine |
+| QAS-001 | Performance | ≤ SPEECH_TO_COMMAND_MAX (2 s) | ADR-20261027-215137-00 | target machine |
+| QAS-002 | Performance | ≤ REPLY_TO_SPEECH_MAX (0.5 s) | ADR-20261027-215137-00 | target machine |
 | QAS-003 | Performance | ≤ EVENT_PUSH_MAX (0.5 s) | — | **MISSING** |
 | QAS-004 | Reliability | 1 run | ADR-20261003-162900-00 | yes |
 | QAS-005 | Availability | backoff, limit | — | yes |
@@ -211,8 +211,8 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 | QAS-011 | Security | 0 secret values | — | partial |
 | QAS-012 | Modifiability | 0 server changes | ADR-20261003-162900-00 | review |
 | QAS-013 | Testability | 0 such tests in CI | ADR-20261003-162900-00 | yes |
-| QAS-014 | Performance | NOISE_SPEECH_MAX (1%), 0 splits, END_TOLERANCE | — | target machine |
-| QAS-015 | Availability | ≤ START_MAX (60 s) | — | target machine |
+| QAS-014 | Performance | NOISE_SPEECH_MAX (1%), 0 splits, END_TOLERANCE | ADR-20261027-215137-00 | target machine |
+| QAS-015 | Availability | ≤ START_MAX (60 s) | ADR-20261027-215137-00 | target machine |
 
 ## Default values
 
