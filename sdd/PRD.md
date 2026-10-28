@@ -19,8 +19,8 @@ Change the stable core of this document only through a pull request. User storie
 | Metric | Current state | Target |
 | :-: | :-: | :-: |
 | An app created hands-free by voice, from the design to the implementation | **MISSING** | 1 app, a complete success |
-| Time from speech to command | 1.4 s for 4–8 s of speech, 0.9–1.7 s for 26–30 s of speech (benchmark on nuc15, 2026-10-27) | QAS-001 |
-| Time from reply to speech | 0.18–0.27 s to the first sentence (benchmark on nuc15, 2026-10-27) | QAS-002 |
+| Time from speech to command | 1.3–1.6 s for 10 s of speech, 0.9–2.0 s for 24–30 s of speech (median, target tests on nuc15, 2026-10-28) | QAS-001 |
+| Time from reply to speech | 0.18–0.28 s to the first sentence (median, target tests on nuc15, 2026-10-28) | QAS-002 |
 
 ## 4. Scope
 

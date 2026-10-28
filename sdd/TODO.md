@@ -17,16 +17,16 @@ Each item is open. When an item is done, remove it and record the decisions in [
 
 ## Performance targets
 
-- END_TOLERANCE of QAS-014 has no value. Set it after the first run of `test_qas_014_silence_detection` on nuc15.
+- The first target tests on nuc15 passed (2026-10-28). The values are in the PRD, section 3.
+- END_TOLERANCE of QAS-014 has no value. Measured worst end errors with VAD_THRESHOLD 0.5: 0.10 s at 20 dB, 0.23 s at 10 dB, 1.28 s at 5 dB (quiet last words lost). With 0.3: 0.06 s, 0.16 s, 0.45 s; car noise stays at 0% speech. The owner decides VAD_THRESHOLD and END_TOLERANCE.
+- QAS-001 for 30 s of Polish speech has a small margin: 1.96 s of 2 s.
 - QAS-003 has no test that measures the time. QAS-008 and QAS-010 have no test. QAS-011 needs a test that checks the logs for secret values.
 
 ## Bring-up on nuc15
 
-- Docker Engine is installed by the owner. Record it in [deployment/nuc15_changes.md](../deployment/nuc15_changes.md).
-- Enrol the clone of nuc15 in `vault-voice_code`, and approve it in a trusted clone.
-- Write the file `.env` of the host: CLAUDE_REPO. Clone the working repository there.
-- First build and start of both containers. Then the tests on the target machine (`run.sh qas`) and the values of QAS-001, QAS-002, QAS-014 and QAS-015.
-- The start units are not installed. The owner installs them by hand ([INSTRUCTIONS.md](../INSTRUCTIONS.md)).
+- Done 2026-10-28: Docker, the enrolment of nuc15 in `vault-voice_code`, CLAUDE_REPO, both images, the models, the target tests, the first start of both parts and a command from the command-line mode.
+- Both launchers run by hand (`nohup`). The start units are not installed. The owner installs them by hand ([INSTRUCTIONS.md](../INSTRUCTIONS.md), section 8).
+- Test a spoken command in the car.
 
 ## Open question: `run.sh cli --voice`
 
