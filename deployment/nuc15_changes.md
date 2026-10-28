@@ -48,6 +48,8 @@ Check from Windows on 2026-10-27: `nuc15` (LLMNR) and `nuc15.local` (mDNS) resol
 | Path | Content |
 | --- | --- |
 | `/mnt/nas/voice_samples/` | The same text with Piper medium and high voices, English and Polish (WAV). |
+| `/mnt/nas/models/` | Bielik-1.5B and Bielik-4.5B v3 Instruct (Hugging Face format), from the repair tests. The copies on the root disk were deleted on 2026-10-28. |
+| `/mnt/nas/test_audio/` | The car noise sample (Prius). |
 
 ## Local files (no system change)
 
