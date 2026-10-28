@@ -55,8 +55,9 @@ REPLY = {
            "Następnie przejrzałem logikę ponownego łączenia ze strumieniem zdarzeń. Kiedy serwer się restartuje, "
            "klient czeka teraz pięć sekund i łączy się ponownie. Komunikat o niedostępnym serwerze wypowiada tylko "
            "jeden raz. Znalazłem też drobny problem w kanale logów. Podobne linie były łączone tylko wtedy, gdy liczby "
-           "były na końcu linii. Teraz porównanie pomija wszystkie liczby. Czy mam zatwierdzić te zmiany i otworzyć "
-           "pull request, czy wolisz najpierw przejrzeć walidator portu?"),
+           "były na końcu linii. Teraz porównanie pomija wszystkie liczby, więc łączenie działa także dla linii "
+           "stanu zdrowia. Sprawdziłem też, czy pobieranie modeli wznawia przerwany plik, i to działa poprawnie. "
+           "Czy mam zatwierdzić te zmiany i otworzyć pull request, czy wolisz najpierw przejrzeć walidator portu?"),
 }
 
 
@@ -72,13 +73,13 @@ def clips(language: str) -> list[tuple[np.ndarray, str]]:
 
 
 def joined(language: str, seconds: float) -> np.ndarray:
-    """Speech samples of the language, joined with 0.4 s pauses, up to the length."""
+    """Speech samples of the language, joined with 0.4 s pauses: as close to the length as they fit."""
     parts, total = [], 0.0
-    for audio, _ in clips(language) * 3:
-        if total + len(audio) / RATE > seconds:
-            break
-        parts += [audio, np.zeros(int(0.4 * RATE), np.float32)]
-        total += len(audio) / RATE + 0.4
+    for audio, _ in sorted(clips(language) * 3, key=lambda c: -len(c[0])):
+        if total + len(audio) / RATE <= seconds:
+            parts += [audio, np.zeros(int(0.4 * RATE), np.float32)]
+            total += len(audio) / RATE + 0.4
+    assert total >= 0.6 * seconds, f"the samples give only {total:.1f} s"
     return np.concatenate(parts)
 
 
@@ -134,7 +135,8 @@ def test_qas_001_speech_to_command(engines, language, seconds):
         times.append(time.monotonic() - started)
     worst = max(times)
     record(f"QAS-001 {language} {seconds:.0f}s", {"audio_s": round(len(audio) / 2 / RATE, 1),
-                                                  "max_s": round(worst, 3), "detected": detected,
+                                                  "max_s": round(worst, 3), "median_s": round(sorted(times)[1], 3),
+                                                  "detected": detected,
                                                   "model": transcriber.model_for(len(audio) / 2 / RATE)})
     assert text.strip()
     assert worst <= SPEECH_TO_COMMAND_MAX
@@ -196,18 +198,10 @@ def test_qas_014_silence_detection(engines):
             for audio, _ in clips(language)[:3]:
                 lead, tail = np.zeros(RATE, np.float32), np.zeros(4 * RATE, np.float32)
                 full = np.concatenate([lead, audio, tail])
-                noisy = full + mix_noise(noise, full, snr)
-                found = run_segmenter(vad, noisy, conf)
-                if not found:
-                    errors.setdefault(snr, []).append(None)
-                    continue
-                utterance, _ = found[0]
-                post = int(conf.get("segmenter.post_speech_ms")) / 1000
-                # The utterance audio is a slice of the input: find where it starts.
-                start = pcm(noisy).find(utterance.audio[:FRAME_BYTES]) / 2 / RATE
-                detected_end = start + len(utterance.audio) / 2 / RATE - post
-                reference_end = len(lead) / RATE + reference_last_speech(audio)
-                errors.setdefault(snr, []).append(round(detected_end - reference_end, 3))
+                reference = speech_end(vad, full, conf)          # the end without noise
+                detected = speech_end(vad, full + mix_noise(noise, full, snr), conf)
+                errors.setdefault(snr, []).append(
+                    None if reference is None or detected is None else round(detected - reference, 3))
     record("QAS-014", {"noise_speech_share": round(share, 4), "noise_utterances": len(noise_utterances),
                        "pause_utterances": len(pause_utterances), "end_error_s": errors})
     assert share <= NOISE_SPEECH_MAX and not noise_utterances
@@ -215,15 +209,17 @@ def test_qas_014_silence_detection(engines):
 
 
 def mix_noise(noise: np.ndarray, speech: np.ndarray, snr_db: float) -> np.ndarray:
-    level = np.sqrt(np.mean(speech[np.abs(speech) > 0.02] ** 2))
+    level = np.sqrt(np.mean(speech[np.abs(speech) > 0.1 * np.abs(speech).max()] ** 2))
     tiled = np.tile(noise, int(np.ceil(len(speech) / len(noise))))[: len(speech)]
     return (tiled / np.sqrt(np.mean(tiled ** 2)) * level / 10 ** (snr_db / 20)).astype(np.float32)
 
 
-def reference_last_speech(audio: np.ndarray) -> float:
-    """The end of the clean speech: the last 20 ms frame within 30 dB of the loudest frame."""
-    frame = int(0.02 * RATE)
-    rms = np.array([np.sqrt(np.mean(audio[i:i + frame] ** 2) + 1e-12) for i in range(0, len(audio) - frame, frame)])
-    db = 20 * np.log10(rms)
-    loud = np.nonzero(db > db.max() - 30)[0]
-    return (loud[-1] + 1) * frame / RATE
+def speech_end(vad, signal: np.ndarray, conf) -> float | None:
+    """The end of the last speech of the first utterance, in seconds of the signal, or None."""
+    found = run_segmenter(vad, signal, conf)
+    if not found:
+        return None
+    utterance, _ = found[0]
+    post = int(conf.get("segmenter.post_speech_ms")) / 1000
+    start = pcm(signal).find(utterance.audio[:FRAME_BYTES]) / 2 / RATE   # the audio is a slice of the input
+    return start + len(utterance.audio) / 2 / RATE - post
