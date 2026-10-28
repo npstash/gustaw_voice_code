@@ -51,35 +51,11 @@ Check from Windows on 2026-10-27: `nuc15` (LLMNR) and `nuc15.local` (mDNS) resol
 | `/mnt/nas/models/` | Bielik-1.5B and Bielik-4.5B v3 Instruct (Hugging Face format), from the repair tests. The copies on the root disk were deleted on 2026-10-28. |
 | `/mnt/nas/test_audio/` | The car noise sample (Prius). |
 
-## Local files (no system change)
+## Benchmark files (removed)
 
-All files are in `~/repos/personal_workspace/projects/voice_code/.local_assets/bench/`. This folder is gitignored. To undo all of them, delete the folder.
+From 2026-10-26 to 2026-10-28, the benchmarks used `~/repos/personal_workspace/projects/voice_code/.local_assets/bench/` (58 GB): `uv`, venvs, local GPU and NPU drivers, models, caches and results. The libraries also wrote `~/.cache/ze_intel_npu_cache`, `~/.cache/neo_compiler_cache`, `~/.cache/Microsoft`, `~/intel` and `~/.local/share/uv`.
 
-| Item | Content |
-| --- | --- |
-| `tools/uv` | The `uv` 0.9.5 binary. The system Python 3.14 has no `ensurepip`, so `python3 -m venv` fails. |
-| `venv/` | Python 3.14 venv: OpenVINO 2026.4.1, OpenVINO GenAI, pywhispercpp, piper-tts, onnxruntime and others. |
-| `sysroot/` | User-space drivers, extracted from `.deb` files with `dpkg -x`: Level Zero loader, Intel GPU compute runtime (OpenCL and Level Zero), Intel NPU driver 1.38.0 and its compiler. |
-| `debs/` | The `.deb` files of `sysroot/`: from the Ubuntu archive (`apt-get download`) and from [intel/linux-npu-driver](https://github.com/intel/linux-npu-driver/releases/tag/v1.38.0). |
-| `env.sh` | Sets `LD_LIBRARY_PATH` and `OCL_ICD_VENDORS` for `sysroot/`. |
-| `models/`, `hf/`, `uv-cache/`, `ov-cache/` | Downloaded models, caches and compiled OpenVINO models. |
-| `fleurs/` | FLEURS dev sets (English, Polish) for the speech tests. |
-| `venv-export/` | A venv for `optimum-cli` (model export). The export of Bielik failed: the model is gated. |
-| `*.py`, `*.sh`, `results/`, `*.log` | Benchmark scripts and their results. |
-
-Size on 2026-10-26: 50 GB. `ov-cache/` (29 GB) and `models/` (19 GB) are the largest items.
-
-## Side-effect files in the home folder
-
-The libraries wrote these files. They are not system changes. To undo, delete them.
-
-| Path | Writer | Size |
-| --- | --- | --- |
-| `~/.cache/ze_intel_npu_cache/` | NPU driver: compiled models | 3.3 GB |
-| `~/.cache/neo_compiler_cache/` | GPU compute runtime: compiled kernels | 115 MB |
-| `~/.cache/Microsoft/DeveloperTools/.onnxruntime` | onnxruntime: telemetry ID | small |
-| `~/intel/openvino_ga_cid`, `~/intel/stats` | OpenVINO: telemetry ID | small |
-| `~/.local/share/uv/credentials` | uv: empty credentials store | small |
+On 2026-10-28 all of these were deleted, also the Docker image `hello-world` and the old Docker build cache (the cache of the last builds stays, about 4 GB). The results are in the SDD (PRD, section 3; TODO). The vault tool venv in `shared/tools/auth/.venv` stays: it does not use the deleted files.
 
 ## Notes
 
