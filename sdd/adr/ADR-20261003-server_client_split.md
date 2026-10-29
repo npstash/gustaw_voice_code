@@ -1,6 +1,6 @@
-# ADR-20261003-162900-00 — Split the system into a Claude server and a voice client
+# ADR-20261003-server_client_split — Split the system into a Claude server and a voice client
 
-- Type: authored
+- ADL entry: `20261003-54` in [ADL.md](../ADL.md)
 - Name: Nestor
 - Status: Accepted
 
@@ -14,7 +14,7 @@ Other facts:
 
 - The target machine is a Windows mini PC with 4 GB of RAM and a Celeron N4100 CPU.
 - Discord voice receive depends on an unmerged Pycord change for DAVE encryption. This is the least stable part of the system.
-- Claude Code permission prompts get an automatic "allow" (ADL `20261003-094900-01`).
+- Claude Code permission prompts get an automatic "allow" (ADL `20261003-12`).
 
 ## Options and evaluation
 
@@ -48,7 +48,7 @@ Costs:
 
 ## Related ADL items
 
-`20261003-162900-01` to `20261003-162900-05`, `20261003-164800-00` to `20261003-164800-08`, `20261003-213500-00`, `20261003-214300-00`, `20261003-214600-00`.
+`20261003-55` to `20261003-59`, `20261003-60` to `20261003-68`, `20261003-71`, `20261003-73`, `20261003-74`.
 
 ## Related Design items
 

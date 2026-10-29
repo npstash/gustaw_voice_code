@@ -17,7 +17,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Artifact:** Voice client: audio layer and server layer
 - **Response:** The voice client transcribes the utterance with the model that TRANSCRIPTION_SWITCH (10 s) selects, applies the guard and sends the command to the Claude server.
 - **Response measure:** Time from the detection of the end of the utterance to the send of the command ≤ SPEECH_TO_COMMAND_MAX (2 s), for both lengths. The silence before the detection, SILENCE_TIMEOUT (2500 ms), does not count.
-- **Related ADR:** [ADR-20261027-215137-00](adr/ADR-20261027-215137-00.md)
+- **Related ADR:** [ADR-20261027-move_to_nuc15](adr/ADR-20261027-move_to_nuc15.md)
 - **Verification (test):** `test_qas_001_speech_to_command` (target machine), with sample speech of SAMPLE_SPEECH_SHORT (10 s) and SAMPLE_SPEECH_LENGTH (30 s).
 
 ## QAS-002 — Time from reply to speech
@@ -29,7 +29,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Artifact:** Voice client: server layer, feedback, speech engine
 - **Response:** The voice client makes the speech of the first sentence and starts to transmit it. It makes the speech of the next sentences while it transmits (REQ-034).
 - **Response measure:** Time from the receipt of the reply to the start of the speech transmission ≤ REPLY_TO_SPEECH_MAX (0.5 s)
-- **Related ADR:** [ADR-20261027-215137-00](adr/ADR-20261027-215137-00.md)
+- **Related ADR:** [ADR-20261027-move_to_nuc15](adr/ADR-20261027-move_to_nuc15.md)
 - **Verification (test):** `test_qas_002_reply_to_speech` (target machine), with sample replies in English and Polish.
 
 ## QAS-003 — Push of server events
@@ -53,7 +53,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Artifact:** Claude server: API and session
 - **Response:** The server runs the command one time. It answers the second request with the status `duplicate`.
 - **Response measure:** Number of runs of the command = 1
-- **Related ADR:** [ADR-20261003-162900-00](adr/ADR-20261003-162900-00.md)
+- **Related ADR:** [ADR-20261003-server_client_split](adr/ADR-20261003-server_client_split.md)
 - **Verification (test):** `test_duplicate_and_busy` (Claude server), `test_command_sent_again_with_the_same_id` (voice client)
 
 ## QAS-005 — Claude Code ends
@@ -89,7 +89,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Artifact:** Voice client: server layer and watchdog; Claude server: event hub
 - **Response:** The client speaks "unreachable" one time and connects again every RECONNECT_INTERVAL (5 s). At each connection, the server sends its state, then the last reply one time if it is not older than REPLY_REPLAY (600 s) and was not sent.
 - **Response measure:** Interval between tries = RECONNECT_INTERVAL (5 s). A reply not older than REPLY_REPLAY (600 s) reaches the client 1 time.
-- **Related ADR:** [ADR-20261003-162900-00](adr/ADR-20261003-162900-00.md)
+- **Related ADR:** [ADR-20261003-server_client_split](adr/ADR-20261003-server_client_split.md)
 - **Verification (test):** `test_reconnect_after_the_stream_breaks`, `test_server_not_reachable`, `test_server_not_reachable_is_spoken_once`, `test_last_reply_replay`, `test_reply_too_old_is_not_replayed`
 
 ## QAS-008 — Voice connection lost
@@ -149,7 +149,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Artifact:** Claude server
 - **Response:** The new client uses the HTTPS API and the message schemas. The Claude server does not change.
 - **Response measure:** Changes in the Claude server = 0
-- **Related ADR:** [ADR-20261003-162900-00](adr/ADR-20261003-162900-00.md)
+- **Related ADR:** [ADR-20261003-server_client_split](adr/ADR-20261003-server_client_split.md)
 - **Verification (test):** Review. The command-line mode is a second client that needed no change of the server.
 
 ## QAS-013 — Tests without Discord and secrets
@@ -161,7 +161,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Artifact:** Claude server; voice client: server layer and command-line mode; common
 - **Response:** The tests run against a fake SDK client, a fake server and fake secrets.
 - **Response measure:** Tests that need Discord, audio or secrets in CI = 0
-- **Related ADR:** [ADR-20261003-162900-00](adr/ADR-20261003-162900-00.md)
+- **Related ADR:** [ADR-20261003-server_client_split](adr/ADR-20261003-server_client_split.md)
 - **Verification (test):** CI workflow `tests.yml`; `test_scripted_conversation`, `test_cli_loads_no_discord_and_no_audio_library`
 
 ## QAS-014 — Silence detection
@@ -177,7 +177,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
   - A pause of up to SAMPLE_PAUSE (2.4 s) splits 0 utterances.
   - At a signal-to-noise ratio of 5 dB or more: the detected end of speech is within END_TOLERANCE of the reference end.
   - The audio of the utterance ends POST_SPEECH_AUDIO (150 ms) after the detected end of speech.
-- **Related ADR:** [ADR-20261027-215137-00](adr/ADR-20261027-215137-00.md)
+- **Related ADR:** [ADR-20261027-move_to_nuc15](adr/ADR-20261027-move_to_nuc15.md)
 - **Verification (test):** `test_qas_014_silence_detection` (target machine).
 
 ## QAS-015 — Start time
@@ -189,7 +189,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Artifact:** Voice client: engines
 - **Response:** The voice client loads all models (REQ-006).
 - **Response measure:** Time from the start of the process to the end of the model load ≤ START_MAX (60 s)
-- **Related ADR:** [ADR-20261027-215137-00](adr/ADR-20261027-215137-00.md)
+- **Related ADR:** [ADR-20261027-move_to_nuc15](adr/ADR-20261027-move_to_nuc15.md)
 - **Verification (test):** `test_qas_015_start_time` (target machine).
 
 ---
@@ -198,21 +198,21 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 
 | ID | Attribute | Measure | ADR | Test |
 | :-: | :-: | :-: | :-: | :-: |
-| QAS-001 | Performance | ≤ SPEECH_TO_COMMAND_MAX (2 s) | ADR-20261027-215137-00 | target machine |
-| QAS-002 | Performance | ≤ REPLY_TO_SPEECH_MAX (0.5 s) | ADR-20261027-215137-00 | target machine |
+| QAS-001 | Performance | ≤ SPEECH_TO_COMMAND_MAX (2 s) | ADR-20261027-move_to_nuc15 | target machine |
+| QAS-002 | Performance | ≤ REPLY_TO_SPEECH_MAX (0.5 s) | ADR-20261027-move_to_nuc15 | target machine |
 | QAS-003 | Performance | ≤ EVENT_PUSH_MAX (0.5 s) | — | **MISSING** |
-| QAS-004 | Reliability | 1 run | ADR-20261003-162900-00 | yes |
+| QAS-004 | Reliability | 1 run | ADR-20261003-server_client_split | yes |
 | QAS-005 | Availability | backoff, limit | — | yes |
 | QAS-006 | Availability | restart at SILENCE_RESTART (3600 s) | — | yes |
-| QAS-007 | Availability | RECONNECT_INTERVAL (5 s), 1 replay | ADR-20261003-162900-00 | yes |
+| QAS-007 | Availability | RECONNECT_INTERVAL (5 s), 1 replay | ADR-20261003-server_client_split | yes |
 | QAS-008 | Availability | VOICE_REJOIN (10 s) | — | **MISSING** |
 | QAS-009 | Security | 0 effects | — | yes |
 | QAS-010 | Security | 0 accepted | — | **MISSING** |
 | QAS-011 | Security | 0 secret values | — | partial |
-| QAS-012 | Modifiability | 0 server changes | ADR-20261003-162900-00 | review |
-| QAS-013 | Testability | 0 such tests in CI | ADR-20261003-162900-00 | yes |
-| QAS-014 | Performance | NOISE_SPEECH_MAX (1%), 0 splits, END_TOLERANCE | ADR-20261027-215137-00 | target machine |
-| QAS-015 | Availability | ≤ START_MAX (60 s) | ADR-20261027-215137-00 | target machine |
+| QAS-012 | Modifiability | 0 server changes | ADR-20261003-server_client_split | review |
+| QAS-013 | Testability | 0 such tests in CI | ADR-20261003-server_client_split | yes |
+| QAS-014 | Performance | NOISE_SPEECH_MAX (1%), 0 splits, END_TOLERANCE | ADR-20261027-move_to_nuc15 | target machine |
+| QAS-015 | Availability | ≤ START_MAX (60 s) | ADR-20261027-move_to_nuc15 | target machine |
 
 ## Default values
 

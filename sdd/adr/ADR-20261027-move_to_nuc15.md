@@ -1,7 +1,6 @@
-# ADR-20261027-215137-00: Move Voice Code to nuc15, Ubuntu and Docker, with new speech models
+# ADR-20261027-move_to_nuc15: Move Voice Code to nuc15, Ubuntu and Docker, with new speech models
 
-- ADL entry: `20261027-215137-00` in [ADL.md](../ADL.md)
-- Type: authored
+- ADL entry: `20261027-01` in [ADL.md](../ADL.md)
 - Name: Nestor
 - Commit: 9704e122230a
 - Status: Accepted
@@ -56,7 +55,7 @@ Move Voice Code to nuc15 with Ubuntu Server and Docker. Remove all support for W
 - Each process container runs in a Docker container. The launcher on the host pulls, builds the image from the committed code and runs the container. Configuration has default values in the image and local values on the host. Logs, state, models and the vault stay on the host.
 - Voice Code is its own repository with its own vault, `vault-voice_code`.
 
-The ADL entries `20261027-215137-01` to `20261027-215137-28` record the parts of this decision.
+The ADL entries `20261027-02` to `20261027-29` record the parts of this decision.
 
 ## Consequences
 
@@ -81,7 +80,7 @@ Costs:
 
 ## Related ADL items
 
-`20261027-215137-01` to `20261027-215137-28`.
+`20261027-02` to `20261027-29`.
 
 ## Related Design items
 

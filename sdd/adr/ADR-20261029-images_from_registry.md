@@ -1,7 +1,6 @@
-# ADR-20261029-075152-00: Run the containers from a local image registry on nuc15
+# ADR-20261029-images_from_registry: Run the containers from a local image registry on nuc15
 
-- ADL entry: none (Proposed)
-- Type: authored
+- ADL entry: n/a
 - Name: Nestor
 - Commit: b5dfed22cc44
 - Status: Proposed
