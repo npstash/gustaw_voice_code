@@ -275,4 +275,3 @@
 - 20261027-215137-27 generated Opus-5.5 9704e122230a The voice activity detection keeps one state for each speaker
 - 20261027-215137-28 generated Opus-5.5 9704e122230a A local configuration key that the default values do not have is logged as WARNING and not used
 - 20261028-193327-00 authored Nestor 8269dfa5b926 Each part logs its version at start: commit ID, commit date and commit subject (80 characters maximum); the voice client sends it also to the log channel
-- 20261029-075152-00 authored Nestor b5dfed22cc44 Propose to run the containers from a local image registry on nuc15; a builder pushes the images, dockerd starts the containers, the launcher loops are removed
