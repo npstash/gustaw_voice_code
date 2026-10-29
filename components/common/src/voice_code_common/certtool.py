@@ -64,8 +64,8 @@ def make_key_pair(days: int = 3650) -> tuple[bytes, str]:
 def write_key_to_vault(key_pem: str, vault_home: Path, entry: str) -> None:
     credstore = vault.load_credstore()
     store = credstore.Store(vault_home, interactive=sys.stdin is not None and sys.stdin.isatty())
-    store.set(entry, authority_info=["Private TLS key of the Voice Code server"],
-              secrets={KEY_NAME: key_pem})
+    store.set_system(entry, authority_info=["Private TLS key of the Voice Code server"],
+                     secrets={KEY_NAME: key_pem})
 
 
 def main(argv: list[str] | None = None) -> int:

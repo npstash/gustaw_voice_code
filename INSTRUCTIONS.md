@@ -49,7 +49,7 @@ The parts get all secrets from `vaults/vault-voice_code`. Its entries are in [sd
    ```
 
    The result is a request. Commit and push `vaults/vault-voice_code/recipients/nuc15.*`.
-2. Approve the request in a trusted clone, then push: `shared/tools/auth/run.sh --vault-home vaults/vault-voice_code approve nuc15`.
+2. Approve the request in a trusted clone, then push: `shared/tools/auth/run.sh --vault-home vaults/vault-voice_code approve-enrol nuc15`.
 3. Pull `vaults/vault-voice_code` on the host. The key file `clone.nuc15.key` must be plain, with mode 600: the containers have no OS keyring.
 
 In the Discord Developer Portal, turn on the Message Content intent of the bot. Invite the bot to the Discord server: open `https://discord.com/oauth2/authorize?client_id=<application ID>&scope=bot&permissions=3214400` and select the server. The permissions are View Channels, Send Messages, Add Reactions, Read Message History, Connect and Speak. If the channels are private, give the bot access to them.

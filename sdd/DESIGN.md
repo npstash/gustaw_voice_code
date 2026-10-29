@@ -785,7 +785,7 @@ The vault is the repository `vault-voice_code` (VAULT_HOME). It holds only the s
 | `GitHub npstash/all 01` (CLAUDE_GIT_CREDENTIALS) | `token` (GitHub) | `git_credential` |
 | `Hugging Face nespambox@gmail.com` | `token` | `downloader` |
 
-- The clone on the host enrols one time: `enrol`, then `approve` in a trusted clone. Its key file is `vaults/vault-voice_code/clone.[name].key`. In the containers, the key file is plain, because a container has no OS keyring. Only the account of the containers (UID 1000) can read it.
+- The clone on the host enrols one time: `enrol`, then `approve-enrol` in a trusted clone. Its key file is `vaults/vault-voice_code/clone.[name].key`. In the containers, the key file is plain, because a container has no OS keyring. Only the account of the containers (UID 1000) can read it.
 - The launcher mounts the vault folder of the host into both containers, with write access: the vault tool writes its access log there.
 - The containers need no GitHub credential for the code: the launcher pulls on the host. See [clone-keys.md](https://github.com/npstash/shared/blob/main/tools/auth/docs/clone-keys.md).
 

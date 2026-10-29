@@ -153,10 +153,10 @@ def test_vault_secrets_with_a_real_vault(tmp_path):
     home = tmp_path / "vault-home"
     home.mkdir()
     store = credstore.Store(home, passphrase="test passphrase")
-    store.init()
+    store.create_vault()
     (home / "credentials.json").write_text("{}", encoding="utf-8")
     store = credstore.Store(home, passphrase="test passphrase")
-    store.set("API 01", secrets={"username": "u", "password": "p"})
+    store.set_system("API 01", secrets={"username": "u", "password": "p"})
     store.enrol("test", None)                     # a plain clone key opens the vault from now on
     secrets = vault.VaultSecrets(home, {"user": {"entry": "API 01", "key": "username"},
                                          "pw": {"entry": "API 01", "key": "password"}}).open()
@@ -316,12 +316,12 @@ def test_certtool_writes_key_to_vault(tmp_path):
         pytest.skip("the submodule shared is not checked out (CI)")
     home = tmp_path / "vault-home"
     home.mkdir()
-    credstore.Store(home, passphrase="pw").init()
+    credstore.Store(home, passphrase="pw").create_vault()
     (home / "credentials.json").write_text("{}", encoding="utf-8")
     credstore.Store(home, passphrase="pw").enrol("test", None)
     cert = tmp_path / "out" / "server.crt"
     assert certtool.main(["--vault-home", str(home), "--cert", str(cert), "--entry", "TLS test"]) == 0
-    key = credstore.Store(home).get("TLS test").secrets()["private_key"]
+    key = credstore.Store(home).get_credential("TLS test").secrets()["private_key"]
     assert key.startswith("-----BEGIN PRIVATE KEY-----")
     assert "PRIVATE" not in (home / "credentials.json").read_text(encoding="utf-8")
     tls.server_context(cert, key, tmp_path / "scratch")
