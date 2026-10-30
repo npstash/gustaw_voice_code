@@ -10,7 +10,10 @@
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 project="$(dirname "$here")"                       # the voice_code folder
-root="$(cd "$project/../.." && pwd)"               # the workspace: INSTRUCTIONS.md, section 3
+# The repositories shared and vault-voice_code: dependencies.txt (rule submodule-dependencies of shared).
+deps="$project/components/common/src/voice_code_common/dependencies.py"
+shared="$(python3 "$deps" shared "$project")" || exit 1
+vault="$(python3 "$deps" vault-voice_code "$project")" || exit 1
 part="${1:?give the part: claude_code_server or discord_voice_code}"
 shift
 mode="${1:-loop}"
@@ -34,7 +37,7 @@ if [[ -f "$project/.env" ]]; then
     . "$project/.env"
     set +a
 fi
-export WORKSPACE_ROOT="$root"
+export VOICE_CODE_VAULT="$vault"
 export HOST_UID="$(id -u)" HOST_GID="$(id -g)"
 export RENDER_GID="${RENDER_GID:-$(getent group render | cut -d: -f3)}"
 export CLAUDE_REPO="${CLAUDE_REPO:-}"
@@ -50,7 +53,7 @@ compose() { docker compose --project-directory "$project" -f "$project/compose.y
 # Both launchers use the same clones. When both restart together, one pull can fail: try again.
 pull() {
     local repo i ok=0
-    for repo in "$project" "$root/shared" "$root/vaults/vault-voice_code"; do
+    for repo in "$project" "$shared" "$vault"; do
         for i in 1 2 3; do
             if git -C "$repo" pull --ff-only --quiet 2>&1; then ok=$((ok + 1)); break; fi
             [[ $i -lt 3 ]] && sleep $((RANDOM % 5 + 2))
@@ -66,7 +69,7 @@ build() {
     rm -rf "$context"
     mkdir -p "$context/workspace/projects/voice_code" "$context/workspace/shared"
     git -C "$project" archive HEAD | tar -x -C "$context/workspace/projects/voice_code" || return 1
-    git -C "$root/shared" archive HEAD tools/auth | tar -x -C "$context/workspace/shared" || return 1
+    git -C "$shared" archive HEAD tools/auth | tar -x -C "$context/workspace/shared" || return 1
     # One fixed time for all files: Docker then reuses the layers of files that did not change.
     find "$context" -exec touch -h -d @0 {} +
     VOICE_CODE_COMMIT="$commit" \

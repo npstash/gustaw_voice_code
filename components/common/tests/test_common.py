@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import re
 import ssl
 import uuid
 from pathlib import Path
@@ -138,6 +139,32 @@ def test_fake_secrets():
     assert secrets.get("a") == "1"
     with pytest.raises(vault.SecretError):
         secrets.get("b")
+
+
+def test_vault_find_gives_a_secret_error(tmp_path):
+    (tmp_path / "dependencies.txt").write_text("[shared]\n../nothing\n", encoding="utf-8")
+    with pytest.raises(vault.SecretError, match="shared is not found"):
+        vault.vault_tool(tmp_path)
+
+
+def test_from_config_finds_the_vault_by_its_name(tmp_path):
+    (tmp_path / "p").mkdir()
+    (tmp_path / "p" / "dependencies.txt").write_text("[shared]\n../shared\n[vault-x]\n../vault-x\n", encoding="utf-8")
+    for name in ("shared", "vault-x"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "README.md").write_text("x", encoding="utf-8")
+    secrets = vault.from_config(tmp_path / "p" / "c", {"vault": "vault-x", "secrets": {}})
+    assert secrets.vault_home == tmp_path / "vault-x" and secrets.tool_dir == tmp_path / "shared" / "tools" / "auth"
+
+
+def test_dependencies_is_a_copy_of_the_reference_code():
+    from voice_code_common import dependencies
+    try:
+        shared = dependencies.find("shared", Path(__file__).resolve().parents[1])
+    except dependencies.DependencyError:
+        pytest.skip("the submodule shared is not checked out (CI)")
+    reference = (shared / "rules" / "submodule-dependencies.py").read_text(encoding="utf-8")
+    assert Path(dependencies.__file__).read_text(encoding="utf-8") == reference
 
 
 def test_resolve_path(tmp_path):
@@ -329,7 +356,8 @@ def test_certtool_writes_key_to_vault(tmp_path):
 
 def test_committed_certificate_is_valid():
     from cryptography import x509
-    crt = certtool.CERT_FILE
+    conf = cfg.ConfigFile(certtool.CONFIG_FILE, certtool.VALIDATORS)
+    crt = vault.resolve_path(certtool.PROJECT, conf.get("cert.file"))
     if not crt.is_file():
         pytest.skip("no committed certificate yet")
     x509.load_pem_x509_certificate(crt.read_bytes())

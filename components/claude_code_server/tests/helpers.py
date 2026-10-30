@@ -164,8 +164,7 @@ logging:
     claude_session: INFO
     watchdog: INFO
 credentials:
-  vault_home: ../../../../vaults/vault-voice_code
-  vault_tool: ../../../../shared/tools/auth
+  vault: vault-voice_code
   secrets:
     api_user: {{entry: "Voice Code server API 01", key: username}}
     api_password: {{entry: "Voice Code server API 01", key: password}}

@@ -41,11 +41,10 @@ def answer(operation: str, stdin=sys.stdin, stdout=sys.stdout, config=None, secr
         if secrets_factory is not None:
             token, username = secrets_factory(entry, key)
         else:
-            tool = conf.get("credentials.vault_tool", None)
-            credstore = vault.load_credstore(vault.resolve_path(settings.PROJECT, tool) if tool else None)
+            credstore = vault.load_credstore(vault.vault_tool(settings.PROJECT))
             # The vault home from the start of the server: credentials.* applies at restart.
-            home = os.environ.get("VOICE_CODE_VAULT_HOME") or vault.resolve_path(
-                settings.PROJECT, conf.get("credentials.vault_home"))
+            home = os.environ.get("VOICE_CODE_VAULT_HOME") or vault.find(
+                conf.get("credentials.vault"), settings.PROJECT)
             credential = credstore.get_credential(entry, vault_home=home)
             token = credential.secrets().get(key, "")
             username = credential.secrets().get("username", "")

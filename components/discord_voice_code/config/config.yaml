@@ -91,8 +91,7 @@ models:
         sha256: 1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3
 
 credentials:
-  vault_home: ../../../../vaults/vault-voice_code
-  vault_tool: ../../../../shared/tools/auth
+  vault: vault-voice_code            # the name of the vault; dependencies.txt finds it
   secrets:
     discord_bot_token: {entry: "Discord bot voice_code 01", key: token}
     server_user: {entry: "Voice Code server API 01", key: username}

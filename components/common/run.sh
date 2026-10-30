@@ -27,7 +27,7 @@ case "${1:-}" in
         exec .venv/bin/python -m voice_code_common.certtool "$@"
         ;;
     *)
-        echo "usage: run.sh test | cert [--vault-home DIR] [--entry NAME] [--days N]" >&2
+        echo "usage: run.sh test | cert [--vault-home DIR] [--entry NAME] [--cert FILE] [--days N]" >&2
         exit 2
         ;;
 esac

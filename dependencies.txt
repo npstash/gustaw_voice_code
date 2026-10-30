@@ -1,0 +1,11 @@
+# Folders of the shareable submodules that voice_code uses (rule submodule-dependencies of shared).
+# The layouts: voice_code in projects/ of a workspace, a clone next to voice_code, a clone in voice_code.
+[shared]
+../../shared
+../shared
+./shared
+
+[vault-voice_code]
+../../vaults/vault-voice_code
+../vault-voice_code
+./vault-voice_code

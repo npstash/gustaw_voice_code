@@ -112,7 +112,7 @@ class Server:
         self.port: int | None = None
 
     def _claude_env(self) -> dict[str, str]:
-        vault_home = settings.resolve(self.values.get("credentials.vault_home"))
+        vault_home = vault.find(self.values.get("credentials.vault"), settings.PROJECT)
         return claude_env(self.secrets.get("claude_code_token"), HELPER, sys.executable, vault_home)
 
     def status(self) -> dict[str, Any]:

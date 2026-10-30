@@ -3,12 +3,12 @@
 The configuration of each part has this section (DESIGN.md, section 8.6)::
 
     credentials:
-      vault_home: ../../../../vaults/vault-voice_code
-      vault_tool: ../../../../shared/tools/auth
+      vault: vault-voice_code
       secrets:
         <name>: {entry: "<vault entry>", key: "<secret key>"}
 
-A part opens its secrets at start. Tests use FakeSecrets.
+The vault and the vault tool (shared/tools/auth) are found with dependencies.py (rule
+submodule-dependencies of the repository shared). A part opens its secrets at start. Tests use FakeSecrets.
 """
 from __future__ import annotations
 
@@ -17,6 +17,8 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Protocol
+
+from . import dependencies
 
 
 class SecretError(RuntimeError):
@@ -40,23 +42,25 @@ class FakeSecrets:
             raise SecretError(f"no secret '{name}'") from None
 
 
-def repo_root(start: Path | None = None) -> Path:
-    """Find the root of the workspace: the folder that holds shared/tools/auth."""
-    here = (start or Path(__file__)).resolve()
-    for folder in [here, *here.parents]:
-        if (folder / "shared" / "tools" / "auth" / "src" / "credstore.py").is_file():
-            return folder
-    raise SecretError(
-        "the vault tool shared/tools/auth was not found; clone the repository shared "
-        "in the layout of INSTRUCTIONS.md, section 3, or set credentials.vault_tool")
+def find(name: str, start: Path | None = None) -> Path:
+    """The folder of the shareable submodule ``name``. ``start`` is the folder of the part."""
+    try:
+        return dependencies.find(name, start)
+    except dependencies.DependencyError as exc:
+        raise SecretError(str(exc)) from None
+
+
+def vault_tool(start: Path | None = None) -> Path:
+    """The folder of the vault tool: tools/auth in the repository shared."""
+    return find("shared", start) / "tools" / "auth"
 
 
 def load_credstore(tool_dir: Path | None = None):
-    """Import the credstore module of the vault tool in ``tool_dir`` (default: found in the workspace)."""
-    tool = Path(tool_dir) if tool_dir is not None else repo_root() / "shared" / "tools" / "auth"
+    """Import the credstore module of the vault tool in ``tool_dir`` (default: found by vault_tool())."""
+    tool = Path(tool_dir) if tool_dir is not None else vault_tool()
     src = tool / "src"
     if not (src / "credstore.py").is_file():
-        raise SecretError(f"the vault tool was not found in {tool}; set credentials.vault_tool")
+        raise SecretError(f"the vault tool was not found in {tool}")
     if str(src) not in sys.path:
         sys.path.insert(0, str(src))
     return importlib.import_module("credstore")
@@ -107,6 +111,5 @@ class VaultSecrets:
 
 def from_config(base_dir: Path, credentials: Mapping) -> VaultSecrets:
     """Make a VaultSecrets from the ``credentials`` section. ``base_dir`` is the folder of the part."""
-    home = resolve_path(base_dir, credentials["vault_home"])
-    tool = resolve_path(base_dir, credentials["vault_tool"]) if credentials.get("vault_tool") else None
-    return VaultSecrets(home, credentials.get("secrets", {}), tool)
+    return VaultSecrets(find(credentials["vault"], base_dir), credentials.get("secrets", {}),
+                        vault_tool(base_dir))

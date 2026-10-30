@@ -6,7 +6,7 @@ Status: implemented. The move to nuc15 (Ubuntu Server, Docker) is in progress ([
 
 ## SDD
 
-The project follows the [SDD workflow](../sdd_templates/workflow.md).
+The project follows the [SDD workflow](../../shared/tools/sdd-templates/workflow.md).
 
 - Product: [sdd/PRD.md](sdd/PRD.md)
 - Requirements and user interface: [sdd/SRS.md](sdd/SRS.md)

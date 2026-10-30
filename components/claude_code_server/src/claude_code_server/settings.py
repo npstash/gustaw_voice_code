@@ -55,8 +55,7 @@ VALIDATORS = {
     "watchdog.claude_restart_backoff_s": _backoff,
     "watchdog.claude_max_restarts": cfg.number_range(1),
     **{f"logging.levels.{c}": cfg.log_level for c in COMPONENTS},
-    "credentials.vault_home": lambda v: None,
-    "credentials.vault_tool": lambda v: None,
+    "credentials.vault": lambda v: None,
     **{f"credentials.secrets.{n}": cfg.secret_ref
        for n in ("api_user", "api_password", "claude_code_token", "tls_private_key")},
 }

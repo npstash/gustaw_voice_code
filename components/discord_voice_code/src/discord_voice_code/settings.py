@@ -98,8 +98,7 @@ VALIDATORS = {
     "watchdog.heartbeat_s": cfg.number_range(1),
     "watchdog.voice_rejoin_s": cfg.number_range(1),
     **{f"logging.levels.{c}": cfg.log_level for c in COMPONENTS},
-    "credentials.vault_home": lambda v: None,
-    "credentials.vault_tool": lambda v: None,
+    "credentials.vault": lambda v: None,
     **{f"credentials.secrets.{n}": cfg.secret_ref
        for n in ("discord_bot_token", "server_user", "server_password", "hf_token")},
 }

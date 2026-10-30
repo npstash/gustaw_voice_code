@@ -275,3 +275,5 @@
 - 20261027-28 Opus-5.5 9704e122230a The voice activity detection keeps one state for each speaker
 - 20261027-29 Opus-5.5 9704e122230a A local configuration key that the default values do not have is logged as WARNING and not used
 - 20261028-01 Nestor 8269dfa5b926 Each part logs its version at start: commit ID, commit date and commit subject (80 characters maximum); the voice client sends it also to the log channel
+- 20261030-01 Nestor 7812e7d6dbdd The configuration gives the name of the vault (credentials.vault); dependencies.txt of voice_code gives the folders of the vault and of shared
+- 20261030-02 Nestor 7812e7d6dbdd certtool reads the certificate file, the vault and the vault entry from config/config.yaml of the project common

@@ -21,7 +21,7 @@ The account must also be in the group `render` (the GPU device files): `sudo use
 
 ## 3. Clone
 
-The parts need three repositories in this layout. The default paths of the configuration use it.
+The parts need three repositories. [dependencies.txt](dependencies.txt) gives the folders where the parts look for `shared` and the vault. This is the first layout:
 
 ```
 <root>/projects/voice_code      npstash/voice_code
@@ -36,7 +36,7 @@ git clone git@github.com:npstash/personal_workspace.git ~/repos/personal_workspa
 cd ~/repos/personal_workspace && sh setup.sh
 ```
 
-Without `personal_workspace`, clone the three repositories into the same layout.
+Without `personal_workspace`, clone `shared` and `vault-voice_code` next to `voice_code`, or into it.
 
 ## 4. Vault
 

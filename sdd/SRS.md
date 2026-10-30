@@ -410,7 +410,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-104 — Secrets
 
-- **Basic Flow:** The system shall keep no secrets in the configuration files. The files give the names of vault entries. The system shall get each secret only from the vault of the project, VAULT_HOME, with no fallback.
+- **Basic Flow:** The system shall keep no secrets in the configuration files. The files give the names of vault entries. The system shall get each secret only from the vault of the project, VAULT, with no fallback.
 
 #### REQ-106 — Read the server configuration
 
@@ -635,7 +635,7 @@ Principles:
 | LOG_FILE_COUNT | 5 | files | — | Old log files kept |
 | HEARTBEAT | 60 | s | client and server `watchdog.heartbeat_s` | Interval of the health line |
 | CLAUDE_REPO | — | path | host `.env` file: `CLAUDE_REPO` | The host folder of the repository that Claude works on |
-| VAULT_HOME | `../../../../vaults/vault-voice_code` | path | client and server `credentials.vault_home` | The vault of the project |
+| VAULT | `vault-voice_code` | — | client and server `credentials.vault` | The name of the vault of the project. `dependencies.txt` gives its folder (rule submodule-dependencies of shared) |
 | CLAUDE_MODEL | `opus` | — | server `claude.model` | Model of the Claude session |
 | CLAUDE_EFFORT | `medium` | — | server `claude.effort` | Effort of the Claude session |
 | VOICE_MODE_PREFIX | `[Voice mode] This command was spoken and transcribed by speech recognition. It can contain recognition errors. The reply will be spoken.` | — | server `claude.voice_mode_prefix` | Line before the text of a voice command |

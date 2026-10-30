@@ -52,7 +52,7 @@ flowchart TD
 - **Claude service:** The model behind Claude Code.
 - **GitHub:** The remote of the working repository.
 - **Hugging Face:** The source of the speech models and the voices.
-- **Vault:** The secrets: the repository `vault-voice_code` (VAULT_HOME). See [shared/tools/auth](https://github.com/npstash/shared/blob/main/tools/auth/README.md).
+- **Vault:** The secrets: the repository `vault-voice_code` (VAULT). See [shared/tools/auth](https://github.com/npstash/shared/blob/main/tools/auth/README.md).
 - **Working repository:** The repository that Claude works on (CLAUDE_REPO).
 - **systemd:** Starts the launchers at boot, when the owner installed the start units.
 - **Phone app:** A future client. It is not implemented.
@@ -160,7 +160,7 @@ Components of `common`:
 | `vault` | Gets secrets from the vault through the vault tool, at the configured paths. `FakeSecrets` for tests. |
 | `logs` | Log lines with time, level, component and message. The log file gets all levels. One level for each component selects the lines that go out. Log file rotation. |
 | `tls` | TLS contexts: the server context, the client context with the committed certificate, the public context with the certificate check of the OS. |
-| `certtool` | Makes a new server key pair. Writes the key to the vault. |
+| `certtool` | Makes a new server key pair. Writes the key to the vault. Reads `config/config.yaml` of the project common. |
 | `messages` | Checks each message against the message schema (section 8.3). |
 | `sse` | Encodes and decodes Server-Sent Events. |
 | `gitinfo` | Uptime, git commit and free memory for the status. The version for the start line. |
@@ -736,6 +736,7 @@ At start, the local values replace the defaults of the same keys. A local key th
 
 - Claude server: [config.yaml](../components/claude_code_server/config/config.yaml)
 - Voice client: [config.yaml](../components/discord_voice_code/config/config.yaml)
+- certtool (project common): [config.yaml](../components/common/config/config.yaml): the certificate file, VAULT and the vault entry of the private key
 
 | Section | Container | Content |
 | --- | --- | --- |
@@ -753,7 +754,7 @@ At start, the local values replace the defaults of the same keys. A local key th
 | `watchdog` | both | HEARTBEAT (60 s); VOICE_REJOIN (10 s, client); CLAUDE_RESTART_BACKOFF (1, 5, 30 s), CLAUDE_MAX_RESTARTS (3, server) |
 | `logging` | both | The level of each component: LOG_LEVEL (INFO, client), SERVER_LOG_LEVEL (ERROR, server). It selects the lines that go out: to the log channel (client), to the clients (server). |
 | `models` | client | Each model: a Hugging Face repository with a fixed revision and an optional list of its files, or a list of file URLs with SHA-256 |
-| `credentials` | both | VAULT_HOME, VAULT_TOOL and the vault entry of each secret |
+| `credentials` | both | VAULT and the vault entry of each secret |
 
 When a change applies:
 
@@ -774,7 +775,7 @@ When a change applies:
 
 ### 8.6 Vault entries
 
-The vault is the repository `vault-voice_code` (VAULT_HOME). It holds only the secrets of the containers.
+The vault is the repository `vault-voice_code` (VAULT). It holds only the secrets of the containers.
 
 | Entry | Secrets | Used by |
 | --- | --- | --- |
@@ -890,14 +891,14 @@ flowchart TD
 ### 9.5 Images
 
 - The launcher builds the image of its container from the clone of the host (`docker compose build`). The build context is `.local_assets/build/` of the component. The launcher fills it with `git archive` of the current commit of voice_code and of `shared/tools/auth`. Thus the image holds only committed code.
-- The image has the layout of the workspace: `/workspace/projects/voice_code/`, `/workspace/shared/tools/auth/`, `/workspace/vaults/vault-voice_code/` (mounted). The default paths of the configuration work in the clone, in the image and in CI.
+- The image has the layout of the workspace: `/workspace/projects/voice_code/`, `/workspace/shared/tools/auth/`, `/workspace/vaults/vault-voice_code/` (mounted). The parts find `shared` and the vault with `dependencies.txt` of voice_code, in the clone and in the image (rule submodule-dependencies of shared).
 - Base image: `ubuntu:26.04`. Python 3.14 of Ubuntu; a venv with the pinned requirements.
 - The Compose file is `compose.yaml` in the voice_code folder. It names the images, the mounts, the devices and the network.
 
 | Mount (host → container) | Container |
 | --- | --- |
 | `components/<part>/.local_assets/` → the same path in `/workspace` | Both |
-| VAULT_HOME → `/workspace/vaults/vault-voice_code` | Both |
+| The folder of VAULT on the host (the launcher finds it) → `/workspace/vaults/vault-voice_code` | Both |
 | CLAUDE_REPO → `/repo` | Claude server |
 | `/dev/dri` (device) | Voice client |
 
@@ -924,6 +925,5 @@ The open issues are in [TODO.md](TODO.md).
 | VAD_FRAME | 32 | ms | — | Frame length of Silero VAD at 16 kHz (512 samples) |
 | VAD_THRESHOLD | 0.5 | — | client `segmenter.vad_threshold` | Minimum speech probability of a speech frame: 0.1 to 0.9 |
 | TRANSCRIPTION_DEVICE | `GPU` | — | client `transcription.device` | OpenVINO device of Whisper: `GPU` or `CPU` |
-| VAULT_TOOL | `../../../../shared/tools/auth` | path | client and server `credentials.vault_tool` | The folder of the vault tool |
 | EXTRA_APT_PACKAGES | (none) | — | host `.env` file: `EXTRA_APT_PACKAGES` | More Ubuntu packages for the server image |
 | RENDER_GID | the group `render` of the host | — | host `.env` file: `RENDER_GID` | Group of the GPU device files |

@@ -1,9 +1,9 @@
 """Make a new key pair for the Claude server (DESIGN.md, section 9.2).
 
-Write the certificate to tls/server.crt of the project common. Write the
-private key directly to the vault. Never show the key.
+Write the certificate and the private key as config/config.yaml of the project common says.
+Write the private key directly to the vault. Never show the key.
 
-Usage: run.sh cert [--vault-home DIR] [--entry NAME] [--days N]
+Usage: run.sh cert [--vault-home DIR] [--entry NAME] [--cert FILE] [--days N]
 
 The clone key of this clone opens the vault. Without it, the vault tool asks for the
 passphrase, but only in an interactive terminal.
@@ -21,12 +21,16 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
+from . import config as cfg
 from . import vault
 
 PROJECT = Path(__file__).resolve().parents[2]
-CERT_FILE = PROJECT / "tls" / "server.crt"
-DEFAULT_ENTRY = "Voice Code server TLS 01"
-KEY_NAME = "private_key"
+CONFIG_FILE = PROJECT / "config" / "config.yaml"
+VALIDATORS = {
+    "cert.file": lambda v: None,
+    "credentials.vault": lambda v: None,
+    "credentials.secrets.tls_private_key": cfg.secret_ref,
+}
 HOST_NAMES = ["nuc15", "localhost"]
 ADDRESSES = ["127.0.0.1"]
 
@@ -61,39 +65,38 @@ def make_key_pair(days: int = 3650) -> tuple[bytes, str]:
     return cert_pem, key_pem
 
 
-def write_key_to_vault(key_pem: str, vault_home: Path, entry: str) -> None:
-    credstore = vault.load_credstore()
+def write_key_to_vault(key_pem: str, vault_home: Path, entry: str, key_name: str) -> None:
+    credstore = vault.load_credstore(vault.vault_tool(PROJECT))
     store = credstore.Store(vault_home, interactive=sys.stdin is not None and sys.stdin.isatty())
     store.set_system(entry, authority_info=["Private TLS key of the Voice Code server"],
-                     secrets={KEY_NAME: key_pem})
+                     secrets={key_name: key_pem})
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--vault-home", type=Path, default=vault.repo_root() / "vaults" / "vault-voice_code"
-                        if _has_repo() else None)
-    parser.add_argument("--entry", default=DEFAULT_ENTRY)
+    parser.add_argument("--vault-home", type=Path, help="default: credentials.vault of the configuration")
+    parser.add_argument("--entry", help="default: credentials.secrets.tls_private_key of the configuration")
+    parser.add_argument("--cert", type=Path, help="default: cert.file of the configuration")
     parser.add_argument("--days", type=int, default=3650)
-    parser.add_argument("--cert", type=Path, default=CERT_FILE)
+    parser.add_argument("--config", type=Path, default=CONFIG_FILE, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-    if args.vault_home is None:
-        parser.error("give --vault-home")
+    try:
+        conf = cfg.ConfigFile(args.config, VALIDATORS)
+        ref = conf.get("credentials.secrets.tls_private_key")
+        if args.vault_home is None:
+            args.vault_home = vault.find(conf.get("credentials.vault"), PROJECT)
+    except (cfg.ConfigError, vault.SecretError) as exc:
+        parser.error(str(exc))
+    args.entry = args.entry or ref["entry"]
+    args.cert = args.cert or vault.resolve_path(PROJECT, conf.get("cert.file"))
     cert_pem, key_pem = make_key_pair(args.days)
-    write_key_to_vault(key_pem, args.vault_home, args.entry)
+    write_key_to_vault(key_pem, args.vault_home, args.entry, ref["key"])
     args.cert.parent.mkdir(parents=True, exist_ok=True)
     args.cert.write_bytes(cert_pem)
     print(f"Certificate written to {args.cert}")
     print(f"Private key written to the vault entry '{args.entry}' in {args.vault_home}")
     print("Commit the certificate and the vault change. Then restart both parts.")
     return 0
-
-
-def _has_repo() -> bool:
-    try:
-        vault.repo_root()
-        return True
-    except vault.SecretError:
-        return False
 
 
 if __name__ == "__main__":

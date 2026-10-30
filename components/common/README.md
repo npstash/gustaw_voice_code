@@ -15,11 +15,12 @@ Each part installs this project in its venv and in its image.
 | `src/voice_code_common/certtool.py` | Make a new server key pair. |
 | `src/voice_code_common/messages.py` | Check each message against `messages.schema.json`, a copy of the schema in [DESIGN.md](../../sdd/DESIGN.md), section 8.3. |
 | `src/voice_code_common/sse.py` | Encode and decode Server-Sent Events. |
+| `config/config.yaml` | The configuration of certtool: the certificate file, the vault and the vault entry of the private key. |
 | `tls/server.crt` | The committed server certificate. The private key is in the vault. |
 
 ## Run
 
 - Tests: `run.sh test`.
-- New server key pair: `run.sh cert`. The tool writes the certificate to `tls/server.crt` and the private key to the vault entry `Voice Code server TLS 01` of `vaults/vault-voice_code`. Then commit both changes and restart both parts.
+- New server key pair: `run.sh cert`. The tool writes the certificate and the private key as `config/config.yaml` says. Then commit both changes and restart both parts.
 
 Decisions: [ADL.md](../../sdd/ADL.md) of the project.
