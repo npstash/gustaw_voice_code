@@ -141,7 +141,10 @@ def test_fake_secrets():
         secrets.get("b")
 
 
-def test_vault_find_gives_a_secret_error(tmp_path):
+def test_vault_find_gives_a_secret_error(tmp_path, monkeypatch):
+    from voice_code_common import dependencies
+    real = dependencies.roots   # the search goes up to the roots above; tmp_path can be in a repository
+    monkeypatch.setattr(dependencies, "roots", lambda start=None: (r for r in real(start) if r == tmp_path))
     (tmp_path / "dependencies.txt").write_text("[shared]\n../nothing\n", encoding="utf-8")
     with pytest.raises(vault.SecretError, match="shared is not found"):
         vault.vault_tool(tmp_path)
