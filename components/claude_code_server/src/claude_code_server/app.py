@@ -91,12 +91,14 @@ class Server:
         detector_factory: Callable = lingua_detector,
         sleep: Callable = asyncio.sleep,
         git_folder: Path = settings.PROJECT,
+        vault_home: Callable[[], Path] | None = None,
     ):
         self.config = config
         self.values = cfg.StartValues(config, settings.applies_at_restart)
         self.secrets = secrets
         self.ssl_context = ssl_context
         self.git_commit = gitinfo.git_commit(git_folder)
+        self._vault_home = vault_home if vault_home is not None else self._find_vault_home
         self._detector_factory = detector_factory
         self.hub = EventHub(lambda: float(config.get("server.reply_replay_s")))
         self.language = ReplyLanguage(
@@ -111,9 +113,11 @@ class Server:
         self._exit: asyncio.Future | None = None
         self.port: int | None = None
 
+    def _find_vault_home(self) -> Path:
+        return vault.find(self.values.get("credentials.vault"), settings.PROJECT)
+
     def _claude_env(self) -> dict[str, str]:
-        vault_home = vault.find(self.values.get("credentials.vault"), settings.PROJECT)
-        return claude_env(self.secrets.get("claude_code_token"), HELPER, sys.executable, vault_home)
+        return claude_env(self.secrets.get("claude_code_token"), HELPER, sys.executable, self._vault_home())
 
     def status(self) -> dict[str, Any]:
         current = self.session.current

@@ -208,7 +208,8 @@ class Harness:
         self.server = Server(self.config, self.secrets, self.ssl_server, state_dir=tmp_path / "state",
                              client_factory=lambda options: FakeClient(options, self.behaviour),
                              detector_factory=fake_detector,
-                             sleep=lambda d: asyncio.sleep(min(d, 0.01)))
+                             sleep=lambda d: asyncio.sleep(min(d, 0.01)),
+                             vault_home=lambda: tmp_path / "vault-home")
         self.events: list[tuple[str, Any]] = []
         self._task: asyncio.Task | None = None
         self._sse_task: asyncio.Task | None = None

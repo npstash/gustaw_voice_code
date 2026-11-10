@@ -162,10 +162,7 @@ def test_from_config_finds_the_vault_by_its_name(tmp_path):
 
 def test_dependencies_is_a_copy_of_the_reference_code():
     from voice_code_common import dependencies
-    try:
-        shared = dependencies.find("shared", Path(__file__).resolve().parents[1])
-    except dependencies.DependencyError:
-        pytest.skip("the submodule shared is not checked out (CI)")
+    shared = dependencies.find("shared", Path(__file__).resolve().parents[1])
     reference = (shared / "rules" / "submodule-dependencies.py").read_text(encoding="utf-8")
     assert Path(dependencies.__file__).read_text(encoding="utf-8") == reference
 
@@ -176,10 +173,7 @@ def test_resolve_path(tmp_path):
 
 
 def test_vault_secrets_with_a_real_vault(tmp_path):
-    try:
-        credstore = vault.load_credstore()
-    except vault.SecretError:
-        pytest.skip("the submodule shared is not checked out (CI)")
+    credstore = vault.load_credstore()
     home = tmp_path / "vault-home"
     home.mkdir()
     store = credstore.Store(home, passphrase="test passphrase")
@@ -340,10 +334,7 @@ def test_tls_pair_and_key_file_removed(tmp_path):
 
 
 def test_certtool_writes_key_to_vault(tmp_path):
-    try:
-        credstore = vault.load_credstore()
-    except vault.SecretError:
-        pytest.skip("the submodule shared is not checked out (CI)")
+    credstore = vault.load_credstore()
     home = tmp_path / "vault-home"
     home.mkdir()
     credstore.Store(home, passphrase="pw").create_vault()
