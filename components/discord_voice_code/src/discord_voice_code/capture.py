@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable
+from typing import cast
 
 import discord
 from discord.sinks import Sink
@@ -26,14 +27,14 @@ class ForwardSink(Sink):
         self.on_audio = on_audio
         self.packets = 0
 
-    def write(self, data, user) -> None:  # noqa: D401 - Pycord interface
+    def write(self, data: object, user: object) -> None:  # noqa: D401 - Pycord interface
         if user is None:
             return
-        pcm = getattr(data, "pcm", data)
+        pcm = cast(bytes, getattr(data, "pcm", data))
         if not pcm:
             return
         self.packets += 1
-        user_id = getattr(user, "id", user)
+        user_id = cast(int, getattr(user, "id", user))
         now = time.monotonic()
         try:
             self.loop.call_soon_threadsafe(self.on_audio, int(user_id), bytes(pcm), now)

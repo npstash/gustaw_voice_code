@@ -7,10 +7,16 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
+
+if TYPE_CHECKING:   # the libraries load when an engine loads
+    import onnxruntime as ort
+    import openvino_genai as og
+    from piper import PiperVoice
 
 from voice_code_common import logs
 
@@ -26,7 +32,21 @@ VAD_CONTEXT = 64         # samples of the frame before, that Silero needs
 
 
 class Transcriber(Protocol):
+    """Speech to text. WhisperTranscriber implements it; tests give a fake."""
+
+    def load(self) -> None: ...
+
     def transcribe(self, pcm16k: bytes) -> tuple[str, str | None]: ...
+
+
+class VoiceSynthesizer(Protocol):
+    """Text to speech, one voice for each language. PiperVoices implements it; tests give a fake."""
+
+    def load(self, languages_to_paths: Mapping[str, Path]) -> None: ...
+
+    def languages(self) -> set[str]: ...
+
+    def speak(self, text: str, language: str) -> bytes: ...
 
 
 class WhisperTranscriber:
@@ -44,7 +64,7 @@ class WhisperTranscriber:
         self.switch_s = switch_s
         self.prompt = prompt
         self.cache_dir = Path(cache_dir)
-        self._pipes: dict[str, object] = {}
+        self._pipes: dict[str, og.WhisperPipeline] = {}
         self._lock = threading.Lock()
 
     def load(self) -> None:
@@ -85,10 +105,10 @@ class PiperVoices:
     """Piper voices: one for each language, all in memory (REQ-006)."""
 
     def __init__(self) -> None:
-        self._voices: dict[str, object] = {}
+        self._voices: dict[str, PiperVoice] = {}
         self._lock = threading.Lock()
 
-    def load(self, languages_to_paths: dict[str, Path]) -> None:
+    def load(self, languages_to_paths: Mapping[str, Path]) -> None:
         from piper import PiperVoice
 
         for language, path in languages_to_paths.items():
@@ -116,7 +136,7 @@ class SileroVad:
     def __init__(self, model_path: Path, threshold: float):
         self.model_path = Path(model_path)
         self.threshold = threshold
-        self._session = None
+        self._session: ort.InferenceSession | None = None
         self._lock = threading.Lock()
 
     def load(self) -> None:
@@ -132,8 +152,11 @@ class SileroVad:
         return VadStream(self)
 
     def run(self, frame: np.ndarray, state: np.ndarray) -> tuple[float, np.ndarray]:
+        session = self._session
+        if session is None:
+            raise RuntimeError("the voice activity model is not loaded")
         with self._lock:
-            out, state = self._session.run(None, {"input": frame, "state": state,
+            out, state = session.run(None, {"input": frame, "state": state,
                                                    "sr": np.array(VAD_RATE, np.int64)})
         return float(out[0][0]), state
 

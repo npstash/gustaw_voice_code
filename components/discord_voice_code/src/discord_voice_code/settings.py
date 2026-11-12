@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+
 
 from voice_code_common import config as cfg
+from voice_code_common.jsontypes import JsonValue
 from voice_code_common.vault import resolve_path
 
 PROJECT = Path(__file__).resolve().parents[2]
@@ -38,7 +39,7 @@ def applies_at_restart(key: str) -> bool:
     return not any(key == p or key.startswith(p) for p in LIVE_PREFIXES)
 
 
-def _user_ids(value: Any) -> None:
+def _user_ids(value: JsonValue) -> None:
     if not isinstance(value, list) or not value:
         raise cfg.ConfigError('give a list of user IDs, or "*"')
     for item in value:
@@ -46,27 +47,27 @@ def _user_ids(value: Any) -> None:
             raise cfg.ConfigError(f"'{item}' is not a user ID")
 
 
-def _model_name(value: Any) -> None:
+def _model_name(value: JsonValue) -> None:
     if not isinstance(value, str) or not value:
         raise cfg.ConfigError("give the name of a model in the section models")
 
 
-def _existing_file(value: Any) -> None:
+def _existing_file(value: JsonValue) -> None:
     if not isinstance(value, str) or not resolve(value).is_file():
         raise cfg.ConfigError(f"no such file: {value}")
 
 
-def _discord_id(value: Any) -> None:
+def _discord_id(value: JsonValue) -> None:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise cfg.ConfigError("give a Discord ID (a number)")
 
 
-def _text(value: Any) -> None:
+def _text(value: JsonValue) -> None:
     if not isinstance(value, str):
         raise cfg.ConfigError("give a text")
 
 
-VALIDATORS = {
+VALIDATORS: dict[str, cfg.Validator] = {
     "discord.guild_id": _discord_id,
     "discord.voice_channel_id": _discord_id,
     "discord.text_channel_id": _discord_id,
@@ -116,17 +117,17 @@ def load(path: Path = CONFIG_FILE, local_path: Path | None = LOCAL_CONFIG) -> cf
 
 def check_models(conf: cfg.ConfigFile) -> None:
     """Each model that a key names exists in the section models and has a source."""
-    models = conf.get("models")
-    for name in (conf.get(key) for key in MODEL_KEYS):
+    models = conf.section("models")
+    for name in (conf.get_str(key) for key in MODEL_KEYS):
         entry = models.get(name)
-        if not entry:
+        if not entry or not isinstance(entry, dict):
             raise cfg.ConfigError(f"{conf.path}: the model '{name}' is not in the section models")
         if "repo" in entry:
             if not str(entry.get("revision", "")).strip():
                 raise cfg.ConfigError(f"{conf.path}: the model '{name}' has a repo but no revision")
             continue
         files = entry.get("files")
-        if not files:
+        if not files or not isinstance(files, list):
             raise cfg.ConfigError(f"{conf.path}: the model '{name}' has no repo and no files")
         for item in files:
             if not isinstance(item, dict) or not str(item.get("url", "")).startswith(("https://", "http://")):
@@ -137,6 +138,6 @@ def resolve(value: str) -> Path:
     return resolve_path(PROJECT, value)
 
 
-def user_allowed(conf_value: list, user_id: int | str) -> bool:
+def user_allowed(conf_value: list[JsonValue], user_id: int | str) -> bool:
     values = [str(v) for v in conf_value]
     return "*" in values or str(user_id) in values

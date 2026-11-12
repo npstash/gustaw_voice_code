@@ -10,21 +10,29 @@ import contextlib
 import logging
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING
 
 from voice_code_common import config as cfg
 from voice_code_common import gitinfo, logs, tls, vault
+from voice_code_common.jsontypes import JsonObject, text_of
 
 from . import downloader, guard, settings, sounds
-from .engines import PiperVoices, SileroVad, WhisperTranscriber
+from .engines import PiperVoices, SileroVad, Transcriber, VoiceSynthesizer, WhisperTranscriber
 from .plan import LANGUAGES, ModelPlan
 from .feedback import Feedback, message
 from .logchannel import ChannelLogHandler, pack
 from .menus import CommandChannel
 from .segmenter import FRAME_BYTES, Segmenter, Utterance
 from .server_client import DeliveryFailed, ServerClient
+
+if TYPE_CHECKING:   # the audio and Discord libraries load when the bot starts
+    from discord import Member, Message, VoiceChannel, VoiceClient, VoiceState
+
+    from .audio import Downmixer
+    from .engines import VadStream
 
 log_watchdog = logs.get("watchdog")
 log_capture = logs.get("voice_capture")
@@ -43,11 +51,11 @@ class Job:
     user_id: int
     utterance: Utterance | None = None
     text: str | None = None          # a typed command
-    message: Any = None              # the Discord message of a typed command
+    message: Message | None = None   # the Discord message of a typed command
 
 
 class VoiceBot:
-    def __init__(self, conf: cfg.ConfigFile, secrets: vault.Secrets, files: dict | None = None):
+    def __init__(self, conf: cfg.ConfigFile, secrets: vault.Secrets, files: dict[str, str] | None = None):
         import discord
 
         from .audio import Downmixer
@@ -60,35 +68,35 @@ class VoiceBot:
         self.get = self.values.get
         self.secrets = secrets
         self.plan = ModelPlan(self.get, settings.MODELS_DIR)
-        self.language = self.get("language.default")
+        self.language = self.values.get_str("language.default")
         accurate, fast = self.plan.whisper_names()
-        self.transcriber = WhisperTranscriber(
-            self.plan.folder(accurate), self.plan.folder(fast), self.get("transcription.device"),
-            float(self.get("transcription.switch_s")), self.get("transcription.vocabulary_prompt"),
+        self.transcriber: Transcriber = WhisperTranscriber(
+            self.plan.folder(accurate), self.plan.folder(fast), self.values.get_str("transcription.device"),
+            self.values.get_float("transcription.switch_s"), self.values.get_str("transcription.vocabulary_prompt"),
             settings.OV_CACHE_DIR)
-        self.voices = PiperVoices()
-        self.vad = SileroVad(self.plan.file(self.plan.vad_name(), ".onnx"), float(self.get("segmenter.vad_threshold")))
+        self.voices: VoiceSynthesizer = PiperVoices()
+        self.vad = SileroVad(self.plan.file(self.plan.vad_name(), ".onnx"), self.values.get_float("segmenter.vad_threshold"))
         self.started = time.monotonic()
         self.commit = gitinfo.git_commit(settings.PROJECT)
         self.exit_code = 0
         self._restart_pending = False
 
         self.server = ServerClient(
-            self.get("server.url"), tls.client_context(settings.resolve(self.get("server.ca_file"))),
+            self.values.get_str("server.url"), tls.client_context(settings.resolve(self.values.get_str("server.ca_file"))),
             secrets.get("server_user"), secrets.get("server_password"),
-            reconnect_s=lambda: float(self.get("server.reconnect_s")),
+            reconnect_s=lambda: self.values.get_float("server.reconnect_s"),
             on_event=self._server_event, on_connection=self._server_connection)
         self.feedback = Feedback(self._play, self._synthesize,
-                                 lambda: float(self.get("feedback.narration_interval_s")),
-                                 lambda: float(self.get("feedback.status_cooldown_s")))
+                                 lambda: self.values.get_float("feedback.narration_interval_s"),
+                                 lambda: self.values.get_float("feedback.status_cooldown_s"))
         self.feedback.language = self.language
         self.channel_log = ChannelLogHandler()
         self.menu = CommandChannel(conf, self.server, settings.COMPONENTS, self._bot_status, self.restart,
                                    settings.applies_at_restart, settings.check_models)
 
         self._segmenters: dict[int, Segmenter] = {}
-        self._downmixers: dict[int, Any] = {}
-        self._work_vad: dict[int, Any] = {}       # speech while Claude works: one VAD stream for each speaker
+        self._downmixers: dict[int, Downmixer] = {}
+        self._work_vad: dict[int, VadStream] = {}       # speech while Claude works: one VAD stream for each speaker
         self._work_audio: dict[int, bytes] = {}
         self._jobs: asyncio.Queue[Job] = asyncio.Queue()
         self._pipeline_busy = False
@@ -101,9 +109,9 @@ class VoiceBot:
         self._delivering = 0                 # commands in delivery (SRS.md, REQ-027)
         self._hourglass: set[int] = set()    # the IDs of the typed messages that show the hourglass
         self._reaction_lock = asyncio.Lock()
-        self._vc = None
+        self._vc: VoiceClient | None = None
         self._voice_lock = asyncio.Lock()
-        self._tasks: list[asyncio.Task] = []
+        self._tasks: list[asyncio.Task[None]] = []
         self._ready = False
 
         intents = discord.Intents.default()
@@ -162,7 +170,7 @@ class VoiceBot:
 
         done = asyncio.get_running_loop().create_future()
 
-        def after(error):
+        def after(error: Exception | None) -> None:
             if not done.done():
                 done.get_loop().call_soon_threadsafe(done.set_result, error)
 
@@ -198,10 +206,10 @@ class VoiceBot:
             stream = self.vad.stream()
             self._segmenters[user_id] = Segmenter(
                 stream.is_speech,
-                silence_timeout_ms=int(self.get("segmenter.silence_timeout_ms")),
-                post_speech_ms=int(self.get("segmenter.post_speech_ms")),
-                min_utterance_ms=int(self.get("segmenter.min_utterance_ms")),
-                max_utterance_ms=int(self.get("segmenter.max_utterance_ms")),
+                silence_timeout_ms=self.values.get_int("segmenter.silence_timeout_ms"),
+                post_speech_ms=self.values.get_int("segmenter.post_speech_ms"),
+                min_utterance_ms=self.values.get_int("segmenter.min_utterance_ms"),
+                max_utterance_ms=self.values.get_int("segmenter.max_utterance_ms"),
                 name=str(user_id), reset_vad=stream.reset)
             self._downmixers[user_id] = self.Downmixer()
             self._work_vad[user_id] = self.vad.stream()
@@ -211,7 +219,7 @@ class VoiceBot:
 
     def on_audio(self, user_id: int, pcm: bytes, now: float) -> None:
         """One packet from Pycord, in the event loop."""
-        if not settings.user_allowed(self.get("discord.allowed_user_ids"), user_id):
+        if not settings.user_allowed(self.values.get_list("discord.allowed_user_ids"), user_id):
             return
         segmenter = self._segmenter(user_id)
         mono = self._downmixers[user_id].feed(pcm)
@@ -258,7 +266,8 @@ class VoiceBot:
             try:
                 if job.utterance is not None:
                     await self._voice_job(job)
-                elif await self._send(job.text, self.get("discord.typed_mode"), job.message):
+                elif job.text is not None and await self._send(
+                        job.text, self.values.get_str("discord.typed_mode"), job.message):
                     await self._react(job.message)
             except Exception:  # noqa: BLE001 - one failure must not stop the bot
                 log_feedback.exception("The command failed in the bot")
@@ -268,12 +277,14 @@ class VoiceBot:
                 self._update_state()
 
     async def _voice_job(self, job: Job) -> None:
+        if job.utterance is None:
+            return
         await self.feedback.sound(sounds.work_sound())
         raw, detected = await asyncio.to_thread(self.transcriber.transcribe, job.utterance.audio)
         log_transcription.debug("Raw text (%s): %s", detected, raw)
         text = raw
-        if self.get("guard.enabled"):
-            guarded = guard.apply(raw, self.get("guard.phrase"))
+        if self.values.get_bool("guard.enabled"):
+            guarded = guard.apply(raw, self.values.get_str("guard.phrase"))
             if guarded is None:
                 log_transcription.debug("Discarded, no guard phrase: %s", raw)
                 await self.feedback.say_key("incomplete")
@@ -285,7 +296,7 @@ class VoiceBot:
         if await self._send(text):
             await self.feedback.sound(sounds.sent_sound())
 
-    async def _react(self, msg) -> None:
+    async def _react(self, msg: Message | None) -> None:
         """Feedback for a typed command that the server accepted (SRS.md, REQ-045)."""
         if msg is None:
             return
@@ -298,7 +309,7 @@ class VoiceBot:
         """The reason of a delivery failure, then "please wait" or "delivery failed" (SRS.md, REQ-027)."""
         return f"{message(reason, self.language)} {message('delivery_failed' if final else 'retrying', self.language)}"
 
-    async def _set_hourglass(self, msg, on: bool) -> None:
+    async def _set_hourglass(self, msg: Message | None, on: bool) -> None:
         """Show or remove the hourglass of a typed command that waits for the busy server (SRS.md, REQ-045)."""
         if msg is None:
             return
@@ -316,7 +327,7 @@ class VoiceBot:
             except Exception as exc:  # noqa: BLE001 - for example no permission to add reactions
                 log_server.warning("The hourglass was not changed: %s", exc)
 
-    async def _send(self, text: str, mode: str = "voice", msg=None) -> bool:
+    async def _send(self, text: str, mode: str = "voice", msg: Message | None = None) -> bool:
         """Send a command to the server. Return True if the server accepted it.
 
         While the command waits, speak the reason every DELIVERY_NOTICE_INTERVAL.
@@ -325,7 +336,7 @@ class VoiceBot:
         def waiting(reason: str) -> None:
             asyncio.get_running_loop().create_task(self.feedback.say(self._delivery_text(reason, False)))
 
-        queued = None
+        queued: Callable[[bool], None] | None = None
         if msg is not None:
             def queued(on: bool) -> None:
                 asyncio.get_running_loop().create_task(self._set_hourglass(msg, on))
@@ -354,7 +365,7 @@ class VoiceBot:
             log_watchdog.info("Server connected")
             self._unreachable_spoken = False
             return
-        log_watchdog.warning("Server not connected; connect again every %s s", self.get("server.reconnect_s"))
+        log_watchdog.warning("Server not connected; connect again every %s s", self.values.get("server.reconnect_s"))
         self._server_working = False
         self.feedback.working(False)
         self._update_state()
@@ -364,7 +375,7 @@ class VoiceBot:
             if not self._delivering:
                 asyncio.get_running_loop().create_task(self.feedback.say_key("unreachable"))
 
-    async def _server_event(self, event: str, body: dict) -> None:
+    async def _server_event(self, event: str, body: JsonObject) -> None:
         if event == "state":
             working = body["state"] == "working"
             self._server_working = working
@@ -378,22 +389,23 @@ class VoiceBot:
         elif event == "log":
             self._server_log(body)
         elif event == "notice":
-            asyncio.get_running_loop().create_task(self._speak(body["text"]))
+            asyncio.get_running_loop().create_task(self._speak(text_of(body, "text")))
             if self._current and body.get("command_id") == self._current[0] and body["kind"] in END_NOTICES:
                 self._current = None
 
-    def _server_log(self, body: dict) -> None:
+    def _server_log(self, body: JsonObject) -> None:
         """A server log line (SRS.md, REQ-087): to the log channel only, not to the bot log file.
 
         An ERROR line is also a status for the status cues (section 13.4). Other levels are never spoken.
         """
+        level = text_of(body, "level")
         record = logging.makeLogRecord({
-            "name": "voice_code.server", "levelno": logs.level_number(body["level"]),
-            "levelname": body["level"], "msg": f'{body["component"]}: {body["message"]}'})
+            "name": "voice_code.server", "levelno": logs.level_number(level),
+            "levelname": level, "msg": f'{text_of(body, "component")}: {text_of(body, "message")}'})
         record.component = "server"
         self.channel_log.emit(record)
-        if body["level"] == "ERROR":
-            self.feedback.on_status({"kind": "error", "text": body["message"]})
+        if level == "ERROR":
+            self.feedback.on_status({"kind": "error", "text": text_of(body, "message")})
 
     async def _speak(self, text: str, language: str | None = None) -> None:
         self._speaking += 1
@@ -404,27 +416,27 @@ class VoiceBot:
             self._speaking -= 1
             self._update_state()
 
-    async def _speak_reply(self, body: dict) -> None:
+    async def _speak_reply(self, body: JsonObject) -> None:
         self._speaking += 1
         self._update_state()
         try:
-            language = body["language"]
+            language = text_of(body, "language")
             if language in self.voices.languages():
                 self._set_language(language)
-            text = body["message"] or message("empty_reply", language)
+            text = text_of(body, "message") or message("empty_reply", language)
             await self.feedback.say(text, language)
-            if self._current and body["command_id"] == self._current[0]:
+            if self._current and body.get("command_id") == self._current[0]:
                 self._current = None
         finally:
             self._speaking -= 1
             self._update_state()
 
-    async def _post_reply(self, body: dict) -> None:
+    async def _post_reply(self, body: JsonObject) -> None:
         """Write the reply into the text channel (SRS.md, REQ-050).
 
         Do this also when the bot is not in the voice channel.
         """
-        text = body["message"] or message("empty_reply", body["language"])
+        text = text_of(body, "message") or message("empty_reply", text_of(body, "language"))
         try:
             channel = await self._channel("discord.text_channel_id")
             if channel is None:
@@ -443,33 +455,33 @@ class VoiceBot:
         log_watchdog.info("Discord connected as %s", self.bot.user)
         guilds = ", ".join(f"{g.name} ({g.id})" for g in self.bot.guilds) or "none"
         log_watchdog.info("Discord servers of the bot: %s", guilds)
-        if int(self.get("discord.guild_id")) not in {g.id for g in self.bot.guilds}:
+        if self.values.get_int("discord.guild_id") not in {g.id for g in self.bot.guilds}:
             log_watchdog.error("The bot is not a member of the server %s. Invite it with the OAuth2 URL "
-                               "of the Discord Developer Portal", self.get("discord.guild_id"))
+                               "of the Discord Developer Portal", self.values.get("discord.guild_id"))
         log_channel = await self._channel("discord.log_channel_id")
         if log_channel is not None:
             async def send_log(text: str) -> None:
                 await log_channel.send(text, allowed_mentions=self.discord.AllowedMentions.none())
             self.channel_log.attach(send_log)
         else:
-            log_watchdog.error("The log channel %s is not available", self.get("discord.log_channel_id"))
+            log_watchdog.error("The log channel %s is not available", self.values.get("discord.log_channel_id"))
         if await self._channel("discord.text_channel_id") is None:
-            log_watchdog.error("The text channel %s is not available", self.get("discord.text_channel_id"))
+            log_watchdog.error("The text channel %s is not available", self.values.get("discord.text_channel_id"))
         await self.server.start()
         loop = asyncio.get_running_loop()
         self._tasks += [loop.create_task(self._pipeline()), loop.create_task(self._segment_timer()),
                         loop.create_task(self._voice_watchdog()), loop.create_task(self._heartbeat())]
         channel = await self._channel("discord.voice_channel_id")
         if channel is None:
-            log_watchdog.error("The voice channel %s is not available", self.get("discord.voice_channel_id"))
+            log_watchdog.error("The voice channel %s is not available", self.values.get("discord.voice_channel_id"))
         else:
             await self._voice_presence(channel)
 
     # --- voice presence: join when an allowed user is in the channel, leave when no user is ---
 
-    def _users_in(self, channel) -> list[int]:
+    def _users_in(self, channel: VoiceChannel) -> list[int]:
         """The IDs of the users (not bots) in the voice channel."""
-        users = []
+        users: list[int] = []
         for user_id in channel.voice_states:
             if self.bot.user is not None and user_id == self.bot.user.id:
                 continue
@@ -482,20 +494,20 @@ class VoiceBot:
     def _connected(self) -> bool:
         return self._vc is not None and self._vc.is_connected()
 
-    async def _voice_presence(self, channel) -> None:
+    async def _voice_presence(self, channel: VoiceChannel) -> None:
         """Join or leave the voice channel to match the users in it."""
         async with self._voice_lock:
             users = self._users_in(channel)
-            allowed = [u for u in users if settings.user_allowed(self.get("discord.allowed_user_ids"), u)]
+            allowed = [u for u in users if settings.user_allowed(self.values.get_list("discord.allowed_user_ids"), u)]
             if not self._connected() and allowed:
                 await self._join_voice(channel)
             elif self._connected() and not users:
                 await self._leave_voice("no user is in the channel")
 
-    async def _on_voice_state_update(self, member, before, after) -> None:
+    async def _on_voice_state_update(self, member: Member, before: VoiceState, after: VoiceState) -> None:
         if member.bot:
             return
-        target = int(self.get("discord.voice_channel_id"))
+        target = self.values.get_int("discord.voice_channel_id")
         changed = {c.id for c in (before.channel, after.channel) if c is not None}
         if target not in changed:
             return
@@ -504,15 +516,16 @@ class VoiceBot:
                          "joined" if after.channel is not None and after.channel.id == target else "left")
         await self._voice_presence(channel)
 
-    async def _join_voice(self, channel) -> bool:
+    async def _join_voice(self, channel: VoiceChannel) -> bool:
         from .capture import ForwardSink
 
         try:
             if self._vc is not None:
                 with contextlib.suppress(Exception):
                     await self._vc.disconnect(force=True)
-            self._vc = await channel.connect(timeout=30, reconnect=True)
-            self._vc.start_recording(ForwardSink(asyncio.get_running_loop(), self.on_audio))
+            vc: VoiceClient = await channel.connect(timeout=30, reconnect=True)
+            self._vc = vc
+            vc.start_recording(ForwardSink(asyncio.get_running_loop(), self.on_audio))
         except Exception as exc:  # noqa: BLE001
             log_watchdog.warning("Voice join failed: %s", exc)
             return False
@@ -532,9 +545,9 @@ class VoiceBot:
             segmenter.reset()
         log_capture.info("Voice left: %s", reason)
 
-    async def _channel(self, key: str):
+    async def _channel(self, key: str) -> VoiceChannel | None:
         """Find a channel of the configuration. Log the reason if the bot cannot use it."""
-        channel_id = int(self.get(key))
+        channel_id = self.values.get_int(key)
         channel = self.bot.get_channel(channel_id)
         if channel is not None:
             return channel
@@ -551,8 +564,8 @@ class VoiceBot:
     async def _voice_watchdog(self) -> None:
         """Join again after a lost connection, if an allowed user is still in the channel."""
         while True:
-            await asyncio.sleep(float(self.get("watchdog.voice_rejoin_s")))
-            channel = self.bot.get_channel(int(self.get("discord.voice_channel_id")))
+            await asyncio.sleep(self.values.get_float("watchdog.voice_rejoin_s"))
+            channel = self.bot.get_channel(self.values.get_int("discord.voice_channel_id"))
             if channel is None:
                 continue
             was_connected = self._connected()
@@ -568,19 +581,19 @@ class VoiceBot:
 
     async def _heartbeat(self) -> None:
         while True:
-            await asyncio.sleep(float(self.get("watchdog.heartbeat_s")))
+            await asyncio.sleep(self.values.get_float("watchdog.heartbeat_s"))
             vc = self._vc
             log_watchdog.debug("Health: voice %s, server %s, state %s, free memory %s MB",
                                "connected" if vc is not None and vc.is_connected() else "not connected",
                                "connected" if self.server.connected else "not connected",
                                self.state, gitinfo.free_memory_mb())
 
-    async def _on_message(self, msg) -> None:
+    async def _on_message(self, msg: Message) -> None:
         if msg.author.bot:
             return
         channel_id = msg.channel.id
-        allowed = settings.user_allowed(self.get("discord.allowed_user_ids"), msg.author.id)
-        if channel_id == int(self.get("discord.command_channel_id")):
+        allowed = settings.user_allowed(self.values.get_list("discord.allowed_user_ids"), msg.author.id)
+        if channel_id == self.values.get_int("discord.command_channel_id"):
             if not allowed:
                 return
             output = await self.menu.handle(msg.content)
@@ -588,7 +601,7 @@ class VoiceBot:
                 await msg.channel.send(part, allowed_mentions=self.discord.AllowedMentions.none())
             if self._restart_pending:
                 await self._close_for_restart()
-        elif channel_id == int(self.get("discord.text_channel_id")):
+        elif channel_id == self.values.get_int("discord.text_channel_id"):
             # The text chat of the voice channel is not used: the bot ignores it.
             if not allowed:
                 return
@@ -659,7 +672,7 @@ def download_main() -> int:
     except cfg.ConfigError as exc:
         print(f"error {exc}", file=sys.stderr)
         return 1
-    logs.setup(conf.get("logging.levels"), settings.LOG_FILE, settings.COMPONENTS)
+    logs.setup(conf.get_str_map("logging.levels"), settings.LOG_FILE, settings.COMPONENTS)
     logs.add_handler(logging.StreamHandler(sys.stdout))
     try:
         secrets = vault.from_config(settings.PROJECT, conf.section("credentials")).open(["hf_token"])
@@ -676,7 +689,7 @@ def main() -> int:
         logs.setup({}, settings.LOG_FILE, settings.COMPONENTS)
         logs.get("watchdog").error("Configuration: %s", exc)
         return 1
-    logs.setup(conf.get("logging.levels"), settings.LOG_FILE, settings.COMPONENTS)
+    logs.setup(conf.get_str_map("logging.levels"), settings.LOG_FILE, settings.COMPONENTS)
     try:
         secrets = vault.from_config(settings.PROJECT, conf.section("credentials")).open()
     except vault.SecretError as exc:

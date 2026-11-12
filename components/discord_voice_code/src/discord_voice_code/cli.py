@@ -11,9 +11,9 @@ import json
 import logging
 import sys
 from collections.abc import AsyncIterator, Callable
-from typing import Any
 
 from voice_code_common import config as cfg
+from voice_code_common.jsontypes import JsonObject, JsonValue
 from voice_code_common import logs, tls, vault
 
 from . import settings
@@ -23,7 +23,7 @@ CONNECT_TIMEOUT_S = 15.0
 END_KINDS = ("command_failed", "command_dropped", "lifecycle")
 
 
-def format_event(event: str, body: Any) -> str:
+def format_event(event: str, body: JsonValue) -> str:
     return f"{event} {json.dumps(body, ensure_ascii=False, separators=(',', ':'))}"
 
 
@@ -46,22 +46,23 @@ async def run(
 ) -> int:
     finished: dict[str, asyncio.Event] = {}
 
-    def on_event(event: str, body: dict) -> None:
+    def on_event(event: str, body: JsonObject) -> None:
         out(format_event(event, body))
         command_id = body.get("command_id")
-        if command_id and (event == "reply" or (event == "notice" and body["kind"] in END_KINDS)):
+        if isinstance(command_id, str) and command_id and (
+                event == "reply" or (event == "notice" and body["kind"] in END_KINDS)):
             # The end can come before send_command returns, for example after a retry.
             finished.setdefault(command_id, asyncio.Event()).set()
 
     client = ServerClient(
-        conf.get("server.url"), tls.client_context(settings.resolve(conf.get("server.ca_file"))),
+        conf.get_str("server.url"), tls.client_context(settings.resolve(conf.get_str("server.ca_file"))),
         secrets.get("server_user"), secrets.get("server_password"),
-        reconnect_s=lambda: float(conf.get("server.reconnect_s")), on_event=on_event)
+        reconnect_s=lambda: conf.get_float("server.reconnect_s"), on_event=on_event)
     await client.start()
     code = 0
     try:
         if not await client.wait_connected(CONNECT_TIMEOUT_S):
-            err(f"error the server {conf.get('server.url')} is not reachable")
+            err(f"error the server {conf.get_str('server.url')} is not reachable")
             return 1
         async for line in lines:
             text = line.strip()

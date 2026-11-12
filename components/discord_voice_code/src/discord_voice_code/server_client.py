@@ -11,15 +11,15 @@ import json
 import ssl
 import uuid
 from collections.abc import Awaitable, Callable
-from typing import Any
 
 import aiohttp
 
 from voice_code_common import logs, messages, sse
+from voice_code_common.jsontypes import JsonObject, JsonValue
 
 log = logs.get("server_client")
 
-EventHandler = Callable[[str, dict], Awaitable[None] | None]
+EventHandler = Callable[[str, JsonObject], Awaitable[None] | None]
 
 DELIVERY_TIMEOUT_S = 30.0      # DELIVERY_TIMEOUT (SRS.md, REQ-027)
 DELIVERY_NOTICE_S = 5.0        # DELIVERY_NOTICE_INTERVAL
@@ -71,11 +71,16 @@ class ServerClient:
         self.on_connection = on_connection
         self.request_timeout_s = request_timeout_s
         self.state: str | None = None
-        self.latest_status: dict | None = None
+        self.latest_status: JsonObject | None = None
         self.connected = False
         self._state_changed = asyncio.Condition()
         self._http: aiohttp.ClientSession | None = None
-        self._task: asyncio.Task | None = None
+        self._task: asyncio.Task[None] | None = None
+
+    def _client(self) -> aiohttp.ClientSession:
+        if self._http is None:
+            raise ServerError("the client is not started")
+        return self._http
 
     # --- lifecycle ----------------------------------------------------------------
 
@@ -117,7 +122,7 @@ class ServerClient:
             try:
                 timeout = aiohttp.ClientTimeout(total=None, sock_connect=self.request_timeout_s,
                                                 sock_read=60)
-                async with self._http.get(self.url + "/events", timeout=timeout) as response:
+                async with self._client().get(self.url + "/events", timeout=timeout) as response:
                     if response.status != 200:
                         raise ServerError(f"the event stream answered {response.status}")
                     await self._set_connected(True)
@@ -134,15 +139,19 @@ class ServerClient:
                 await self._set_connected(False)
             await asyncio.sleep(self.reconnect_s())
 
-    async def _event(self, event: str, body: Any) -> None:
+    async def _event(self, event: str, body: JsonValue) -> None:
         try:
             messages.validate_event(event, body)
         except messages.MessageError as exc:
             log.error("Server event not correct: %s", exc)
             return
+        if not isinstance(body, dict):
+            log.error("Server event not correct: the body of %s is no object", event)
+            return
         if event == "state":
             log.debug("Server state %s", body["state"])
-            await self._set_state(body["state"])
+            state = body["state"]
+            await self._set_state(state if isinstance(state, str) else None)
         elif event == "status":
             self.latest_status = body
             log.info("Status: %s", body["text"])
@@ -194,8 +203,8 @@ class ServerClient:
         when it stops. If the reason changes from busy, a new ``timeout_s`` starts.
         """
         command_id = str(uuid.uuid4())
-        body = messages.validate("CommandRequest", {"id": command_id, "text": text, "mode": mode})
-        progress = {"reason": "unreachable", "detail": ""}
+        body: JsonObject = messages.validate("CommandRequest", {"id": command_id, "text": text, "mode": mode})
+        progress: dict[str, str] = {"reason": "unreachable", "detail": ""}
 
         async def notices() -> None:
             elapsed = 0.0
@@ -203,7 +212,8 @@ class ServerClient:
                 await asyncio.sleep(notice_s)
                 elapsed += notice_s
                 log.info("Command %s waits: %s", command_id, progress["reason"])
-                on_wait(progress["reason"])
+                if on_wait is not None:
+                    on_wait(progress["reason"])
 
         while True:
             ticker = asyncio.create_task(notices()) if on_wait is not None else None
@@ -216,16 +226,18 @@ class ServerClient:
                     ticker.cancel()
             if result == "busy":
                 log.info("Command %s waits in the queue: the server is busy", command_id)
-                on_queued(True)
+                if on_queued is not None:
+                    on_queued(True)
                 try:
                     result = await self._deliver_queued(body, progress)
                 finally:
-                    on_queued(False)
+                    if on_queued is not None:
+                        on_queued(False)
             if result == "sent":
                 log.info("Command sent %s (%s): %s", command_id, mode, text)
                 return command_id
 
-    async def _post(self, body: dict, progress: dict) -> str:
+    async def _post(self, body: JsonObject, progress: dict[str, str]) -> str:
         """Send the command one time. Return "sent", "busy" or "unreachable"."""
         try:
             status, answer = await self._request("POST", "/commands", body)
@@ -242,7 +254,7 @@ class ServerClient:
             return "busy"
         raise DeliveryFailed("refused", self._error_text(status, answer))
 
-    async def _deliver(self, body: dict, progress: dict, stop_on_busy: bool) -> str:
+    async def _deliver(self, body: JsonObject, progress: dict[str, str], stop_on_busy: bool) -> str:
         """Try until the command is sent. With ``stop_on_busy``, return "busy" when the server is busy."""
         while True:
             if self.state != "idle":
@@ -260,7 +272,7 @@ class ServerClient:
             else:
                 await asyncio.sleep(RETRY_PAUSE_S)
 
-    async def _deliver_queued(self, body: dict, progress: dict) -> str:
+    async def _deliver_queued(self, body: JsonObject, progress: dict[str, str]) -> str:
         """Wait while the server is busy, then send. Return "sent", or "other" for another reason."""
         while True:
             if self.state == "working":
@@ -277,49 +289,54 @@ class ServerClient:
 
     # --- other calls ----------------------------------------------------------------
 
-    async def _request(self, method: str, path: str, body: Any = None) -> tuple[int, Any]:
+    async def _request(self, method: str, path: str, body: JsonValue = None) -> tuple[int, JsonValue]:
         timeout = aiohttp.ClientTimeout(total=self.request_timeout_s)
-        kwargs = {"timeout": timeout}
-        if body is not None:
-            kwargs["data"] = json.dumps(body, ensure_ascii=False)
-            kwargs["headers"] = {"Content-Type": "application/json"}
-        async with self._http.request(method, self.url + path, **kwargs) as response:
+        data = json.dumps(body, ensure_ascii=False) if body is not None else None
+        headers = {"Content-Type": "application/json"} if body is not None else None
+        async with self._client().request(method, self.url + path, timeout=timeout, data=data,
+                                          headers=headers) as response:
             try:
-                answer = await response.json(content_type=None)
+                answer: JsonValue = await response.json(content_type=None)
             except (json.JSONDecodeError, aiohttp.ContentTypeError):
                 answer = None
             return response.status, answer
 
     @staticmethod
-    def _error_text(status: int, answer: Any) -> str:
+    def _error_text(status: int, answer: JsonValue) -> str:
         if isinstance(answer, dict) and "message" in answer:
             return f"{status} {answer.get('error', '')}: {answer['message']}"
         return f"the server answered {status}"
 
-    async def _call(self, method: str, path: str, schema: str, body: Any = None) -> dict:
+    async def _call(self, method: str, path: str, schema: str, body: JsonValue = None) -> JsonObject:
         try:
             status, answer = await self._request(method, path, body)
         except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
             raise Unreachable(f"the server is not reachable: {exc}") from None
         if status not in (200, 202):
             raise ServerError(self._error_text(status, answer))
-        return messages.validate(schema, answer)
+        result = messages.validate(schema, answer)
+        if not isinstance(result, dict):
+            raise ServerError(f"the answer to {path} is no object")
+        return result
 
-    async def status(self) -> dict:
+    async def status(self) -> JsonObject:
         return await self._call("GET", "/status", "ServerStatus")
 
-    async def session(self, action: str) -> dict:
+    async def session(self, action: str) -> JsonObject:
         return await self._call("POST", f"/session/{action}", "SessionResult")
 
-    async def restart_server(self) -> dict:
+    async def restart_server(self) -> JsonObject:
         return await self._call("POST", "/server/restart", "RestartResult")
 
-    async def config(self) -> list[dict]:
-        return (await self._call("GET", "/config", "ConfigValues"))["values"]
+    async def config(self) -> list[JsonObject]:
+        values = (await self._call("GET", "/config", "ConfigValues"))["values"]
+        if not isinstance(values, list) or not all(isinstance(v, dict) for v in values):
+            raise ServerError("the configuration of the server is not a list of objects")
+        return [v for v in values if isinstance(v, dict)]
 
-    async def config_value(self, key: str) -> Any:
+    async def config_value(self, key: str) -> JsonValue:
         return (await self._call("GET", f"/config/{key}", "ConfigValue"))["value"]
 
-    async def set_config(self, key: str, value: Any) -> dict:
+    async def set_config(self, key: str, value: JsonValue) -> JsonObject:
         body = messages.validate("ConfigSetRequest", {"value": value})
         return await self._call("PUT", f"/config/{key}", "ConfigSetResult", body)

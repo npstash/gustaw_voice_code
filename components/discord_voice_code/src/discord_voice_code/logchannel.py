@@ -52,7 +52,7 @@ class _Entry:
     levelno: int
     levelname: str
     component: str
-    key: tuple
+    key: tuple[int, str, str]
     text: str
     count: int = 1
     last: str = ""
@@ -66,7 +66,7 @@ class _Entry:
 
 @dataclass
 class _Dropped:
-    counts: Counter = field(default_factory=Counter)
+    counts: Counter[tuple[str, str]] = field(default_factory=Counter)
 
     def add(self, entry: _Entry) -> None:
         self.counts[(entry.component, entry.levelname)] += entry.count
@@ -87,10 +87,10 @@ class ChannelLogHandler(logging.Handler):
         self.period_s = period_s
         self.keep_lines = keep_lines
         self._entries: list[_Entry] = []
-        self._by_key: dict[tuple, _Entry] = {}
+        self._by_key: dict[tuple[int, str, str], _Entry] = {}
         self._dropped = _Dropped()
         self._send: Callable[[str], Awaitable[None]] | None = None
-        self._task: asyncio.Task | None = None
+        self._task: asyncio.Task[None] | None = None
 
     def emit(self, record: logging.LogRecord) -> None:
         try:

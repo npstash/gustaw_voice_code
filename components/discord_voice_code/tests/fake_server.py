@@ -7,20 +7,20 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
 
 from aiohttp import web
 
 from voice_code_common import certtool, messages, sse, tls
+from voice_code_common.jsontypes import JsonObject, JsonValue, text_of
 
 USER, PASSWORD = "voice", "secret password"
 
-Script = Callable[[str, str, str], list[tuple[str, dict]]]
+Script = Callable[[str, str, str], list[tuple[str, JsonObject]]]
 
 
-def default_script(command_id: str, text: str, mode: str) -> list[tuple[str, dict]]:
+def default_script(command_id: str, text: str, mode: str) -> list[tuple[str, JsonObject]]:
     return [
         ("status", {"kind": "activity", "text": f"working on {text}"}),
         ("reply", {"command_id": command_id, "message": f"Done: {text}", "language": "en"}),
@@ -35,10 +35,10 @@ class FakeServer:
         self.ssl = tls.server_context(self.cert, key_pem, tmp_path / "tls")
         self.script = script
         self.state = "idle"
-        self.commands: list[dict] = []
+        self.commands: list[JsonObject] = []
         self.last_id: str | None = None
-        self.queues: list[asyncio.Queue] = []
-        self.config = {"server.reply_replay_s": 600, "listen.port": 38443, "logging.levels.api": "INFO"}
+        self.queues: list[asyncio.Queue[tuple[str, JsonObject]]] = []
+        self.config: dict[str, JsonValue] = {"server.reply_replay_s": 600, "listen.port": 38443, "logging.levels.api": "INFO"}
         self.drop_next_answers = 0
         self.port: int | None = None
         self._runner: web.AppRunner | None = None
@@ -47,41 +47,43 @@ class FakeServer:
     def url(self) -> str:
         return f"https://127.0.0.1:{self.port}"
 
-    def publish(self, event: str, body: dict) -> None:
+    def publish(self, event: str, body: JsonObject) -> None:
         messages.validate_event(event, body)
         if event == "state":
-            self.state = body["state"]
+            self.state = text_of(body, "state")
         for queue in self.queues:
             queue.put_nowait((event, body))
 
     @web.middleware
-    async def _auth(self, request, handler):
+    async def _auth(self, request: web.Request,
+                    handler: Callable[[web.Request], Awaitable[web.StreamResponse]]) -> web.StreamResponse:
         expected = "Basic " + base64.b64encode(f"{USER}:{PASSWORD}".encode()).decode()
         if request.headers.get("Authorization") != expected:
             return web.json_response(messages.error_body("unauthorized", "no"), status=401)
         return await handler(request)
 
-    def _answer(self, name: str, body: dict, status: int = 200) -> web.Response:
+    def _answer(self, name: str, body: JsonObject, status: int = 200) -> web.Response:
         messages.validate(name, body)
         return web.json_response(body, status=status)
 
-    async def commands_post(self, request):
-        body = await request.json()
+    async def commands_post(self, request: web.Request) -> web.StreamResponse:
+        body: JsonObject = await request.json()
         try:
             messages.validate("CommandRequest", body)
         except messages.MessageError as exc:
             return self._answer("ErrorResponse", {"error": "bad_request", "message": str(exc)}, 400)
         self.commands.append(body)
-        if body["id"] == self.last_id:
-            return self._answer("CommandAccepted", {"id": body["id"], "status": "duplicate"}, 202)
+        command_id = text_of(body, "id")
+        if command_id == self.last_id:
+            return self._answer("CommandAccepted", {"id": command_id, "status": "duplicate"}, 202)
         if self.state != "idle":
             return self._answer("ErrorResponse", {"error": "busy", "message": self.state}, 409)
-        self.last_id = body["id"]
+        self.last_id = command_id
         self.publish("state", {"state": "working"})
 
-        async def play():
+        async def play() -> None:
             await asyncio.sleep(0.02)
-            for event, event_body in self.script(body["id"], body["text"], body.get("mode", "text")):
+            for event, event_body in self.script(command_id, text_of(body, "text"), text_of(body, "mode", "text")):
                 self.publish(event, event_body)
                 await asyncio.sleep(0.01)
             self.publish("state", {"state": "idle"})
@@ -89,14 +91,15 @@ class FakeServer:
         asyncio.get_running_loop().create_task(play())
         if self.drop_next_answers > 0:
             self.drop_next_answers -= 1
-            request.transport.close()       # the client gets no answer
+            if request.transport is not None:
+                request.transport.close()       # the client gets no answer
             return web.Response(status=202)
-        return self._answer("CommandAccepted", {"id": body["id"], "status": "accepted"}, 202)
+        return self._answer("CommandAccepted", {"id": command_id, "status": "accepted"}, 202)
 
-    async def events(self, request):
+    async def events(self, request: web.Request) -> web.StreamResponse:
         response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
         await response.prepare(request)
-        queue: asyncio.Queue = asyncio.Queue()
+        queue: asyncio.Queue[tuple[str, JsonObject]] = asyncio.Queue()
         queue.put_nowait(("state", {"state": self.state}))
         self.queues.append(queue)
         try:
@@ -116,12 +119,12 @@ class FakeServer:
         for queue in list(self.queues):
             queue.put_nowait(("_close", {}))
 
-    async def status(self, request):
+    async def status(self, request: web.Request) -> web.StreamResponse:
         return self._answer("ServerStatus", {
             "uptime_s": 5, "git_commit": "0123456789ab", "session_state": self.state,
             "session_id": "11111111-1111-4111-8111-111111111111", "current_command": None, "language": "en"})
 
-    async def session(self, request):
+    async def session(self, request: web.Request) -> web.StreamResponse:
         action = request.match_info["action"]
         if action == "stop":
             self.publish("state", {"state": "stopped"})
@@ -129,21 +132,21 @@ class FakeServer:
             self.publish("state", {"state": "idle"})
         return self._answer("SessionResult", {"session_state": self.state})
 
-    async def restart(self, request):
+    async def restart(self, request: web.Request) -> web.StreamResponse:
         return self._answer("RestartResult", {"status": "restarting"})
 
-    async def config_all(self, request):
+    async def config_all(self, request: web.Request) -> web.StreamResponse:
         return self._answer("ConfigValues", {"values": [{"key": k, "value": v} for k, v in self.config.items()]})
 
-    async def config_get(self, request):
+    async def config_get(self, request: web.Request) -> web.StreamResponse:
         key = request.match_info["key"]
         if key not in self.config:
             return self._answer("ErrorResponse", {"error": "not_found", "message": key}, 404)
         return self._answer("ConfigValue", {"key": key, "value": self.config[key]})
 
-    async def config_put(self, request):
+    async def config_put(self, request: web.Request) -> web.StreamResponse:
         key = request.match_info["key"]
-        body = await request.json()
+        body: JsonObject = await request.json()
         messages.validate("ConfigSetRequest", body)
         if key not in self.config:
             return self._answer("ErrorResponse", {"error": "not_found", "message": key}, 404)
@@ -169,7 +172,7 @@ class FakeServer:
         await self._runner.setup()
         site = web.TCPSite(self._runner, "127.0.0.1", self.port or 0, ssl_context=self.ssl)
         await site.start()
-        self.port = site._server.sockets[0].getsockname()[1]
+        self.port = self._runner.addresses[0][1]
 
     async def stop(self) -> None:
         self.break_streams()
