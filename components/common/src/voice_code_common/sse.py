@@ -8,10 +8,18 @@ from __future__ import annotations
 import codecs
 import json
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Protocol
+
+from .jsontypes import JsonValue
 
 
-def encode(event: str, body: Any) -> bytes:
+class ByteStream(Protocol):
+    """A body that gives its bytes in chunks, e.g. ``aiohttp.ClientResponse.content``."""
+
+    def iter_any(self) -> AsyncIterator[bytes]: ...
+
+
+def encode(event: str, body: JsonValue) -> bytes:
     data = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
     return f"event: {event}\ndata: {data}\n\n".encode("utf-8")
 
@@ -27,9 +35,9 @@ class Decoder:
         self._data: list[str] = []
         self._buffer = ""
 
-    def feed(self, text: str) -> list[tuple[str, Any]]:
+    def feed(self, text: str) -> list[tuple[str, JsonValue]]:
         self._buffer += text
-        events: list[tuple[str, Any]] = []
+        events: list[tuple[str, JsonValue]] = []
         while True:
             index = self._buffer.find("\n")
             if index < 0:
@@ -41,7 +49,7 @@ class Decoder:
                 events.append(event)
         return events
 
-    def _line(self, line: str) -> tuple[str, Any] | None:
+    def _line(self, line: str) -> tuple[str, JsonValue] | None:
         if line == "":
             if not self._data and not self._event:
                 return None
@@ -61,7 +69,7 @@ class Decoder:
         return None
 
 
-async def read_events(content) -> AsyncIterator[tuple[str, Any]]:
+async def read_events(content: ByteStream) -> AsyncIterator[tuple[str, JsonValue]]:
     """Read events from an aiohttp response body (``response.content``)."""
     decoder = Decoder()
     text = codecs.getincrementaldecoder("utf-8")()

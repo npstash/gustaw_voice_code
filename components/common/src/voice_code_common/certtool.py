@@ -73,7 +73,7 @@ def write_key_to_vault(key_pem: str, vault_home: Path, entry: str, key_name: str
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--vault-home", type=Path, help="default: credentials.vault of the configuration")
     parser.add_argument("--entry", help="default: credentials.secrets.tls_private_key of the configuration")
     parser.add_argument("--cert", type=Path, help="default: cert.file of the configuration")
@@ -82,19 +82,18 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         conf = cfg.ConfigFile(args.config, VALIDATORS)
-        ref = conf.get("credentials.secrets.tls_private_key")
-        if args.vault_home is None:
-            args.vault_home = vault.find(conf.get("credentials.vault"), PROJECT)
+        key_name = conf.get_str("credentials.secrets.tls_private_key.key")
+        entry: str = args.entry or conf.get_str("credentials.secrets.tls_private_key.entry")
+        vault_home: Path = args.vault_home or vault.find(conf.get_str("credentials.vault"), PROJECT)
+        cert: Path = args.cert or vault.resolve_path(PROJECT, conf.get_str("cert.file"))
     except (cfg.ConfigError, vault.SecretError) as exc:
         parser.error(str(exc))
-    args.entry = args.entry or ref["entry"]
-    args.cert = args.cert or vault.resolve_path(PROJECT, conf.get("cert.file"))
     cert_pem, key_pem = make_key_pair(args.days)
-    write_key_to_vault(key_pem, args.vault_home, args.entry, ref["key"])
-    args.cert.parent.mkdir(parents=True, exist_ok=True)
-    args.cert.write_bytes(cert_pem)
-    print(f"Certificate written to {args.cert}")
-    print(f"Private key written to the vault entry '{args.entry}' in {args.vault_home}")
+    write_key_to_vault(key_pem, vault_home, entry, key_name)
+    cert.parent.mkdir(parents=True, exist_ok=True)
+    cert.write_bytes(cert_pem)
+    print(f"Certificate written to {cert}")
+    print(f"Private key written to the vault entry '{entry}' in {vault_home}")
     print("Commit the certificate and the vault change. Then restart both parts.")
     return 0
 

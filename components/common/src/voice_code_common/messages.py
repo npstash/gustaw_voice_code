@@ -8,10 +8,11 @@ from __future__ import annotations
 import json
 from functools import lru_cache
 from importlib import resources
-from typing import Any
 
 from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.exceptions import ValidationError
+
+from .jsontypes import JsonObject, JsonValue
 
 EVENT_SCHEMAS = {
     "state": "StateEvent",
@@ -27,21 +28,23 @@ class MessageError(ValueError):
 
 
 @lru_cache(maxsize=1)
-def schema() -> dict:
+def schema() -> JsonObject:
     text = resources.files(__package__).joinpath("messages.schema.json").read_text(encoding="utf-8")
-    return json.loads(text)
+    root: JsonObject = json.loads(text)
+    return root
 
 
 @lru_cache(maxsize=None)
 def _validator(name: str) -> Draft202012Validator:
     root = schema()
-    if name not in root["$defs"]:
+    defs = root["$defs"]
+    if not isinstance(defs, dict) or name not in defs:
         raise KeyError(f"unknown message '{name}'")
-    sub = {"$schema": root["$schema"], "$defs": root["$defs"], "$ref": f"#/$defs/{name}"}
+    sub: JsonObject = {"$schema": root["$schema"], "$defs": defs, "$ref": f"#/$defs/{name}"}
     return Draft202012Validator(sub, format_checker=FormatChecker())
 
 
-def validate(name: str, message: Any) -> Any:
+def validate[T](name: str, message: T) -> T:
     """Check a message against its schema. Return the message."""
     try:
         _validator(name).validate(message)
@@ -51,11 +54,11 @@ def validate(name: str, message: Any) -> Any:
     return message
 
 
-def validate_event(event: str, body: Any) -> Any:
+def validate_event[T](event: str, body: T) -> T:
     if event not in EVENT_SCHEMAS:
         raise MessageError(f"unknown event type '{event}'")
     return validate(EVENT_SCHEMAS[event], body)
 
 
-def error_body(error: str, message: str) -> dict:
+def error_body(error: str, message: str) -> JsonObject:
     return validate("ErrorResponse", {"error": error, "message": message})
