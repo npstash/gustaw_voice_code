@@ -11,18 +11,19 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from voice_code_common import messages
+from voice_code_common.jsontypes import JsonObject
 
 
 @dataclass
 class LastReply:
-    body: dict
+    body: JsonObject
     ready_at: float
     sent: bool = False
 
 
 @dataclass(eq=False)
 class Subscriber:
-    queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=1000))
+    queue: asyncio.Queue[tuple[str, JsonObject]] = field(default_factory=lambda: asyncio.Queue(maxsize=1000))
 
 
 class EventHub:
@@ -50,12 +51,14 @@ class EventHub:
     def unsubscribe(self, sub: Subscriber) -> None:
         self._subscribers.discard(sub)
 
-    def publish(self, event: str, body: dict) -> None:
+    def publish(self, event: str, body: JsonObject) -> None:
         messages.validate_event(event, body)
         if event == "state":
             if body["state"] == self.state:
                 return
-            self.state = body["state"]
+            state = body["state"]
+            if isinstance(state, str):
+                self.state = state
         if event == "reply":
             self.last_reply = LastReply(body, self._clock())
         for sub in list(self._subscribers):
@@ -64,7 +67,7 @@ class EventHub:
             except asyncio.QueueFull:
                 self._subscribers.discard(sub)
 
-    def mark_sent(self, body: dict) -> None:
+    def mark_sent(self, body: JsonObject) -> None:
         """A client got the reply: do not send it again at the next connection."""
         if self.last_reply is not None and self.last_reply.body is body:
             self.last_reply.sent = True

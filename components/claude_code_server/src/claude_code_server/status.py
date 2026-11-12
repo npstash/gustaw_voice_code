@@ -4,12 +4,18 @@ from __future__ import annotations
 import json
 import re
 from pathlib import PurePath
-from typing import Any
+
+from voice_code_common.jsontypes import JsonObject, JsonValue
 
 CUT_WORDS = 6
 
 
-def _name(path: Any) -> str:
+def _obj(value: JsonValue) -> JsonObject:
+    """The value if it is a mapping, else an empty mapping."""
+    return value if isinstance(value, dict) else {}
+
+
+def _name(path: JsonValue) -> str:
     text = str(path or "").strip()
     if not text:
         return "a file"
@@ -21,7 +27,7 @@ def _words(text: str, count: int) -> str:
     return " ".join(words[:count])
 
 
-def describe_tool(name: str, data: dict[str, Any] | None) -> str:
+def describe_tool(name: str, data: JsonObject | None) -> str:
     """A few words about one tool call, for example "editing config.yaml"."""
     data = data or {}
     if name == "Bash":
@@ -51,7 +57,7 @@ def describe_tool(name: str, data: dict[str, Any] | None) -> str:
     return f"using {name}"
 
 
-def approval_line(name: str, data: dict[str, Any] | None) -> str:
+def approval_line(name: str, data: JsonObject | None) -> str:
     """The log line of an approved action, for example "Approved: Bash git push --force"."""
     data = data or {}
     if name == "Bash":
@@ -88,29 +94,31 @@ class StatusTracker:
         self.text = text
         return text
 
-    def tool(self, name: str, data: dict[str, Any] | None) -> str | None:
+    def tool(self, name: str, data: JsonObject | None) -> str | None:
         return self._set(describe_tool(name, data))
 
-    def retry(self, attempt: Any, maximum: Any) -> str | None:
+    def retry(self, attempt: JsonValue, maximum: JsonValue) -> str | None:
         if attempt and maximum:
             return self._set(f"the API failed, retry {attempt} of {maximum}")
         return self._set("the API failed, retrying")
 
-    def stream(self, event: dict[str, Any]) -> str | None:
+    def stream(self, event: JsonObject) -> str | None:
         """Read one raw API stream event."""
         kind = event.get("type")
         if kind == "content_block_start":
-            block = event.get("content_block") or {}
+            block = _obj(event.get("content_block"))
             self._block = ""
             self._block_sent = False
             if block.get("type") == "tool_use":
-                return self._set(describe_tool(block.get("name", ""), block.get("input")))
+                name = block.get("name", "")
+                tool_input = block.get("input")
+                return self._set(describe_tool(name if isinstance(name, str) else "", _obj(tool_input) if tool_input else None))
             return None
         if kind == "content_block_delta":
-            delta = event.get("delta") or {}
+            delta = _obj(event.get("delta"))
             piece = delta.get("thinking") if delta.get("type") == "thinking_delta" else (
                 delta.get("text") if delta.get("type") == "text_delta" else None)
-            if piece is None or self._block_sent:
+            if not isinstance(piece, str) or self._block_sent:
                 return None
             self._block += piece
             if len(self._block.split()) > CUT_WORDS:

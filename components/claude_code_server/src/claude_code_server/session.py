@@ -6,25 +6,29 @@ import contextlib
 import logging
 import re
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Protocol
 
 from claude_agent_sdk import (
     AssistantMessage,
     ClaudeAgentOptions,
     ClaudeSDKClient,
+    Message,
     PermissionResultAllow,
     RateLimitEvent,
     ResultMessage,
     StreamEvent,
     SystemMessage,
     TextBlock,
+    ToolPermissionContext,
     ToolUseBlock,
 )
 
 from voice_code_common import logs
+from voice_code_common.config import as_float, as_int, as_list, as_str
+from voice_code_common.jsontypes import JsonObject, JsonValue
 
 from .hub import EventHub
 from .language import ReplyLanguage
@@ -113,6 +117,24 @@ def looks_like_auth_failure(text: str) -> bool:
     return bool(AUTH_PATTERN.search(text or ""))
 
 
+class AgentClient(Protocol):
+    """What the session uses of the Claude Code client. ClaudeSDKClient implements it; tests give a fake."""
+
+    async def connect(self) -> None: ...
+
+    async def disconnect(self) -> None: ...
+
+    async def query(self, prompt: str) -> None: ...
+
+    async def interrupt(self) -> None: ...
+
+    async def set_model(self, model: str | None = None) -> None: ...
+
+    async def get_server_info(self) -> Mapping[str, object] | None: ...
+
+    def receive_messages(self) -> AsyncIterator[Message]: ...
+
+
 class ClaudeSession:
     """One ClaudeSDKClient. One command at a time.
 
@@ -124,15 +146,15 @@ class ClaudeSession:
         self,
         *,
         hub: EventHub,
-        get: Callable[[str], Any],
+        get: Callable[[str], JsonValue],
         state_file: StateFile,
         language: ReplyLanguage,
         env: Callable[[], dict[str, str]],
         exit_request: Callable[[int], None],
-        client_factory: Callable[[ClaudeAgentOptions], Any] = ClaudeSDKClient,
+        client_factory: Callable[[ClaudeAgentOptions], AgentClient] = ClaudeSDKClient,
         clock: Callable[[], float] = time.monotonic,
-        sleep: Callable[[float], Any] = asyncio.sleep,
-        set_config: Callable[[str, Any], Any] | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        set_config: Callable[[str, JsonValue], JsonValue] | None = None,
     ):
         self.hub = hub
         self.get = get
@@ -149,9 +171,9 @@ class ClaudeSession:
         self.session_id: str | None = state_file.read()
         self.current: Command | None = None
         self.last_command_id: str | None = None
-        self._client: Any = None
-        self._pump_task: asyncio.Task | None = None
-        self._restart_task: asyncio.Task | None = None
+        self._client: AgentClient | None = None
+        self._pump_task: asyncio.Task[None] | None = None
+        self._restart_task: asyncio.Task[None] | None = None
         self._generation = 0
         self._resumed = False
         self._seen_session = False
@@ -190,11 +212,11 @@ class ClaudeSession:
 
     def options(self, resume: str | None) -> ClaudeAgentOptions:
         return ClaudeAgentOptions(
-            cwd=str(check_repo_path(self.get("claude.repo_path"))),
+            cwd=str(check_repo_path(self._str("claude.repo_path"))),
             resume=resume,
-            model=self.get("claude.model") or None,
-            effort=self.get("claude.effort") or None,
-            permission_mode=self.get("claude.permission_mode"),
+            model=self._str("claude.model") or None,
+            effort=self._str("claude.effort") or None,  # type: ignore[arg-type]  # the SDK takes a fixed set of names
+            permission_mode=self._str("claude.permission_mode"),  # type: ignore[arg-type]  # the SDK takes a fixed set of names
             can_use_tool=self._approve,
             disallowed_tools=["AskUserQuestion"],
             env=self._env(),
@@ -202,7 +224,11 @@ class ClaudeSession:
             stderr=lambda line: log.debug("Claude Code: %s", line.rstrip()),
         )
 
-    async def _approve(self, tool_name: str, tool_input: dict[str, Any], context: Any) -> PermissionResultAllow:
+    def _str(self, key: str) -> str:
+        return as_str(key, self.get(key))
+
+    async def _approve(self, tool_name: str, tool_input: JsonObject,
+                       context: ToolPermissionContext) -> PermissionResultAllow:
         """Answer each permission prompt with "allow". Log each approval."""
         log.info(approval_line(tool_name, tool_input))
         return PermissionResultAllow()
@@ -221,7 +247,7 @@ class ClaudeSession:
             return self.state
 
     async def _open(self, resume: str | None, announce: bool) -> None:
-        self.language.reset(self.get("language.default"))
+        self.language.reset(self._str("language.default"))
         self._pending_effort = None     # the options give the effort of the configuration
         client = self._factory(self.options(resume))
         try:
@@ -247,7 +273,7 @@ class ClaudeSession:
         if announce:
             self.hub.notice("lifecycle", NOTICE_RESUMED if resume else NOTICE_STARTED)
 
-    async def _read_commands(self, client: Any) -> None:
+    async def _read_commands(self, client: AgentClient) -> None:
         """Read the slash commands that Claude Code knows (SRS.md, section 5.4)."""
         self.commands = None
         try:
@@ -255,8 +281,9 @@ class ClaudeSession:
         except Exception as exc:  # noqa: BLE001 - without the list, all slash commands go to Claude Code
             log.warning("The list of slash commands is not available: %s", exc)
             return
-        if info and isinstance(info.get("commands"), list):
-            self.commands = names(info["commands"])
+        commands = info.get("commands") if info else None
+        if isinstance(commands, list):
+            self.commands = names(commands)
             log.debug("Slash commands: %s", ", ".join(sorted(self.commands)))
 
     def _forget_session(self) -> None:
@@ -334,12 +361,12 @@ class ClaudeSession:
             return "accepted"
         prompt = text
         if mode == "voice":
-            prompt = f"{self.get('claude.voice_mode_prefix')}\n\n{text}"
+            prompt = f"{self._str('claude.voice_mode_prefix')}\n\n{text}"
         log.info("Command %s (%s): %s", command_id, mode, text)
         await self._send(Command(command_id, text, mode, prompt))
         return "accepted"
 
-    async def apply_setting(self, key: str, value: Any) -> None:
+    async def apply_setting(self, key: str, value: JsonValue) -> None:
         """Apply claude.model or claude.effort to the open session at once (SRS.md, REQ-107).
 
         Without an open session, the next start reads the value from the configuration.
@@ -349,10 +376,10 @@ class ClaudeSession:
         if self._client is None:
             return
         if key == "claude.model":
-            await self._client.set_model(value or None)
+            await self._client.set_model(value if isinstance(value, str) and value else None)
             log.info("Model of the session: %s", value)
         elif key == "claude.effort":
-            self._pending_effort = value
+            self._pending_effort = value if isinstance(value, str) else None
             if self.current is None and self.state == "idle":
                 await self._apply_effort()
 
@@ -372,15 +399,18 @@ class ClaudeSession:
         self._last_event = self._clock()
         if not command.internal:
             self._set_state("working")
+        client = self._client
         try:
-            await self._client.query(command.prompt)
+            if client is None:
+                raise RuntimeError("the session is closed")
+            await client.query(command.prompt)
         except Exception as exc:  # noqa: BLE001
             log.error("The command could not go to Claude Code: %s", exc)
             # The pump sees the end of the process and starts the watchdog.
 
     # --- message stream ---------------------------------------------------------
 
-    async def _pump(self, client: Any, generation: int) -> None:
+    async def _pump(self, client: AgentClient, generation: int) -> None:
         reason = "the message stream ended"
         try:
             async for message in client.receive_messages():
@@ -403,7 +433,7 @@ class ClaudeSession:
         if text and self.current is not None and not self.current.internal:
             self.hub.status(text)
 
-    def _handle(self, message: Any) -> None:
+    def _handle(self, message: Message) -> None:
         if isinstance(message, StreamEvent):
             self._save_session_id(message.session_id)
             self._status(self._tracker.stream(message.event))
@@ -520,8 +550,9 @@ class ClaudeSession:
             self.hub.notice("command_failed", "Claude Code stopped during the command.", command.id)
         now = self._clock()
         self._failures = [t for t in self._failures if now - t < FAILURE_WINDOW_S] + [now]
-        backoff = list(self.get("watchdog.claude_restart_backoff_s"))
-        maximum = int(self.get("watchdog.claude_max_restarts"))
+        backoff = [as_float("watchdog.claude_restart_backoff_s", v)
+                   for v in as_list("watchdog.claude_restart_backoff_s", self.get("watchdog.claude_restart_backoff_s"))]
+        maximum = as_int("watchdog.claude_max_restarts", self.get("watchdog.claude_max_restarts"))
         if len(self._failures) > maximum:
             watchdog_log.error("Claude Code stopped %d times in 10 minutes; no more retries", len(self._failures))
             self._set_state("stopped")
@@ -546,7 +577,7 @@ class ClaudeSession:
     async def silence_check(self) -> None:
         """End the server if an open command gets no SDK event for claude.silence_restart_s."""
         while True:
-            limit = float(self.get("claude.silence_restart_s"))
+            limit = as_float("claude.silence_restart_s", self.get("claude.silence_restart_s"))
             await self._sleep(min(5.0, limit / 4))
             command = self.current
             if command is not None and self._clock() - self._last_event >= limit:
@@ -560,7 +591,7 @@ class ClaudeSession:
 
     async def heartbeat(self, extra: Callable[[], str]) -> None:
         while True:
-            await self._sleep(float(self.get("watchdog.heartbeat_s")))
+            await self._sleep(as_float("watchdog.heartbeat_s", self.get("watchdog.heartbeat_s")))
             watchdog_log.debug("Health: state %s, session %s, command %s, %s", self.state,
                                self.session_id, self.current.id if self.current else None, extra())
 

@@ -9,17 +9,20 @@ from __future__ import annotations
 import logging
 import os
 import sys
+from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import TextIO
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from claude_code_server import settings  # noqa: E402
+from voice_code_common.config import ConfigFile, StartValues  # noqa: E402
 from voice_code_common import logs, vault  # noqa: E402
 
 
-def read_request(stream) -> dict[str, str]:
-    request = {}
+def read_request(stream: Iterable[str]) -> dict[str, str]:
+    request: dict[str, str] = {}
     for line in stream:
         line = line.rstrip("\r\n")
         if not line:
@@ -29,14 +32,16 @@ def read_request(stream) -> dict[str, str]:
     return request
 
 
-def answer(operation: str, stdin=sys.stdin, stdout=sys.stdout, config=None, secrets_factory=None) -> int:
+def answer(operation: str, stdin: Iterable[str] = sys.stdin, stdout: TextIO = sys.stdout,
+           config: ConfigFile | StartValues | None = None,
+           secrets_factory: Callable[[str, str], tuple[str, str]] | None = None) -> int:
     request = read_request(stdin)
     if operation != "get":
         return 0
     log = logs.get("claude_session")
     conf = config or settings.load()
-    ref = conf.get("claude.git_credentials")
-    entry, key = ref["entry"], ref["key"]
+    entry = conf.get_str("claude.git_credentials.entry")
+    key = conf.get_str("claude.git_credentials.key")
     try:
         if secrets_factory is not None:
             token, username = secrets_factory(entry, key)
@@ -44,7 +49,7 @@ def answer(operation: str, stdin=sys.stdin, stdout=sys.stdout, config=None, secr
             credstore = vault.load_credstore(vault.vault_tool(settings.PROJECT))
             # The vault home from the start of the server: credentials.* applies at restart.
             home = os.environ.get("VOICE_CODE_VAULT_HOME") or vault.find(
-                conf.get("credentials.vault"), settings.PROJECT)
+                conf.get_str("credentials.vault"), settings.PROJECT)
             credential = credstore.get_credential(entry, vault_home=home)
             token = credential.secrets().get(key, "")
             username = credential.secrets().get("username", "")

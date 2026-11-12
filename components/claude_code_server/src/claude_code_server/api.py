@@ -6,21 +6,23 @@ import base64
 import binascii
 import hmac
 import json
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Awaitable, Callable
+from typing import Protocol
 
 from aiohttp import web
 
 from voice_code_common import config as cfg
 from voice_code_common import logs, messages, sse
+from voice_code_common.jsontypes import JsonObject, JsonValue
 
+from .hub import EventHub
 from .session import Busy
 
 log = logs.get("api")
 KEEP_ALIVE_S = 15.0
 
 
-def _json(name: str, body: dict, status: int = 200) -> web.Response:
+def _json(name: str, body: JsonObject, status: int = 200) -> web.Response:
     messages.validate(name, body)
     return web.json_response(body, status=status, dumps=lambda o: json.dumps(o, ensure_ascii=False))
 
@@ -45,10 +47,59 @@ def _credentials_match(header: str | None, user: str, password: str) -> bool:
     return bool(sep) and ok_user and ok_password
 
 
+class SessionPort(Protocol):
+    """What the routes use of the Claude session."""
+
+    @property
+    def state(self) -> str: ...
+
+    async def start(self) -> str: ...
+
+    async def stop(self) -> str: ...
+
+    async def restart(self) -> str: ...
+
+    async def run_command(self, command_id: str, text: str, mode: str = "text") -> str: ...
+
+
+class ConfigPort(Protocol):
+    """What the routes use of the configuration."""
+
+    def items(self) -> list[tuple[str, JsonValue]]: ...
+
+
+class ServerPort(Protocol):
+    """What the routes use of the server. The class Server implements it."""
+
+    @property
+    def hub(self) -> EventHub: ...
+
+    @property
+    def session(self) -> SessionPort: ...
+
+    @property
+    def config(self) -> ConfigPort: ...
+
+    def status(self) -> JsonObject: ...
+
+    def applies_at_restart(self, key: str) -> bool: ...
+
+    async def set_config(self, key: str, value: JsonValue) -> JsonValue: ...
+
+    def request_exit(self, code: int) -> None: ...
+
+
+def _text(body: JsonObject, key: str, default: str | None = None) -> str:
+    value = body.get(key, default)
+    if not isinstance(value, str):
+        raise ValueError(f"{key} must be a string")
+    return value
+
+
 class Api:
     """The routes. ``server`` gives the session, the hub, the configuration and the facts."""
 
-    def __init__(self, server: Any, user: str, password: str):
+    def __init__(self, server: ServerPort, user: str, password: str):
         self.server = server
         self.user = user
         self.password = password
@@ -70,7 +121,7 @@ class Api:
         return app
 
     @web.middleware
-    async def _auth(self, request: web.Request, handler: Callable) -> web.StreamResponse:
+    async def _auth(self, request: web.Request, handler: Callable[[web.Request], Awaitable[web.StreamResponse]]) -> web.StreamResponse:
         if not _credentials_match(request.headers.get("Authorization"), self.user, self.password):
             log.warning("Authentication failed: %s %s from %s", request.method, request.path, request.remote)
             return _error(401, "unauthorized", "authentication failed")
@@ -82,9 +133,9 @@ class Api:
         except web.HTTPMethodNotAllowed:
             return _error(404, "not_found", f"no such operation: {request.method} {request.path}")
 
-    async def _body(self, request: web.Request, name: str) -> dict:
+    async def _body(self, request: web.Request, name: str) -> JsonObject:
         try:
-            body = await request.json()
+            body: JsonObject = await request.json()
         except (json.JSONDecodeError, UnicodeDecodeError):
             raise ValueError("the body is not JSON") from None
         messages.validate(name, body)
@@ -98,10 +149,10 @@ class Api:
         except (ValueError, messages.MessageError) as exc:
             return _error(400, "bad_request", str(exc))
         try:
-            result = await self.server.session.run_command(body["id"], body["text"], body.get("mode", "text"))
+            result = await self.server.session.run_command(_text(body, "id"), _text(body, "text"), _text(body, "mode", "text"))
         except Busy as exc:
             return _error(409, "busy", str(exc))
-        return _json("CommandAccepted", {"id": body["id"], "status": result}, 202)
+        return _json("CommandAccepted", {"id": _text(body, "id"), "status": result}, 202)
 
     # --- events -----------------------------------------------------------------
 
@@ -164,10 +215,10 @@ class Api:
     # --- configuration -------------------------------------------------------------
 
     async def config_all(self, request: web.Request) -> web.Response:
-        values = [{"key": k, "value": v} for k, v in self.server.config.items()]
+        values: list[JsonValue] = [{"key": k, "value": v} for k, v in self.server.config.items()]
         return _json("ConfigValues", {"values": values})
 
-    def _leaf(self, key: str) -> Any:
+    def _leaf(self, key: str) -> JsonValue:
         leaves = dict(self.server.config.items())
         if key not in leaves:
             raise KeyError(key)

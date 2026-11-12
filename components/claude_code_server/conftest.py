@@ -5,10 +5,12 @@ new clone has no such folder. Make the parent folder before the first test.
 """
 from pathlib import Path
 
-BASETEMP = Path(__file__).resolve().parent / ".local_assets" / "pytest"
+import pytest
+
+BASETEMP: Path = Path(__file__).resolve().parent / ".local_assets" / "pytest"
 
 
-def pytest_configure(config):
+def pytest_configure(config: pytest.Config) -> None:
     if config.option.basetemp:
         return
     BASETEMP.parent.mkdir(parents=True, exist_ok=True)

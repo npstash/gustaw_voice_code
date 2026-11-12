@@ -6,11 +6,13 @@ import base64
 import json
 import uuid
 from pathlib import Path
-from typing import Any
+from collections.abc import AsyncIterator, Callable, Iterable
 
 import aiohttp
 from claude_agent_sdk import (
     AssistantMessage,
+    ClaudeAgentOptions,
+    Message,
     ResultMessage,
     StreamEvent,
     SystemMessage,
@@ -18,9 +20,12 @@ from claude_agent_sdk import (
     ToolUseBlock,
 )
 
+from claude_agent_sdk.types import AssistantMessageError
 from claude_code_server import settings
 from claude_code_server.app import Server
+from claude_code_server.language import Detect
 from voice_code_common import certtool, config as cfg, sse, tls
+from voice_code_common.jsontypes import JsonObject, JsonValue
 from voice_code_common.vault import FakeSecrets
 
 END = object()
@@ -46,11 +51,11 @@ def thinking(session_id: str, text: str) -> list[StreamEvent]:
     ]
 
 
-def tool(session_id: str, name: str, data: dict) -> AssistantMessage:
+def tool(session_id: str, name: str, data: JsonObject) -> AssistantMessage:
     return AssistantMessage([ToolUseBlock("t1", name, data)], "model", session_id=session_id)
 
 
-def text(session_id: str, value: str, error: str | None = None) -> AssistantMessage:
+def text(session_id: str, value: str, error: AssistantMessageError | None = None) -> AssistantMessage:
     return AssistantMessage([TextBlock(value)], "model", session_id=session_id, error=error)
 
 
@@ -61,18 +66,21 @@ class Behaviour:
         self.connect_errors: list[Exception] = []   # one error for each connect, in order
         self.session_ids: list[str] = []
         self.clients: list["FakeClient"] = []
+        self.unknown_sessions: set[str] = set()
+        # A test replaces ``answer``: it gives the messages that Claude sends for a prompt.
+        self.answer: Callable[[FakeClient, str], list[Message]] = self.default_answer
         # The slash commands that get_server_info reports, in the format of Claude Code.
-        self.commands: list[dict] = [{"name": "compact"}, {"name": "model"}, {"name": "effort"},
+        self.commands: list[JsonValue] = [{"name": "compact"}, {"name": "model"}, {"name": "effort"},
                                      {"name": "clear", "aliases": ["reset", "new"]}]
 
     def new_session_id(self, resume: str | None) -> str:
-        if resume and resume not in getattr(self, "unknown_sessions", set()):
+        if resume and resume not in self.unknown_sessions:
             return resume
         sid = str(uuid.uuid4())
         self.session_ids.append(sid)
         return sid
 
-    def answer(self, client: "FakeClient", prompt: str) -> list[Any]:
+    def default_answer(self, client: "FakeClient", prompt: str) -> list[Message]:
         sid = client.session_id
         return [init(sid), *thinking(sid, "Let me look at the configuration file now please"),
                 tool(sid, "Edit", {"file_path": "C:/repo/config.yaml"}),
@@ -80,15 +88,15 @@ class Behaviour:
 
 
 class FakeClient:
-    def __init__(self, options, behaviour: Behaviour):
+    def __init__(self, options: ClaudeAgentOptions, behaviour: Behaviour):
         self.options = options
         self.behaviour = behaviour
-        self.queue: asyncio.Queue = asyncio.Queue()
+        self.queue: asyncio.Queue[Message | BaseException | object] = asyncio.Queue()
         self.prompts: list[str] = []
         self.connected = False
         self.disconnected = False
         self.interrupted = False
-        self.session_id = None
+        self.session_id: str = ""
         self.models: list[str | None] = []
         behaviour.clients.append(self)
 
@@ -97,7 +105,7 @@ class FakeClient:
             error = self.behaviour.connect_errors.pop(0)
             if error is not None:
                 raise error
-        if self.options.resume and self.options.resume in getattr(self.behaviour, "unknown_sessions", set()):
+        if self.options.resume and self.options.resume in self.behaviour.unknown_sessions:
             # The CLI starts, then ends: the session is not known.
             self.queue.put_nowait(RuntimeError("No conversation found with session ID"))
         self.session_id = self.behaviour.new_session_id(self.options.resume)
@@ -111,16 +119,17 @@ class FakeClient:
     async def set_model(self, model: str | None = None) -> None:
         self.models.append(model)
 
-    async def get_server_info(self) -> dict:
+    async def get_server_info(self) -> dict[str, JsonValue]:
         return {"commands": self.behaviour.commands}
 
-    async def receive_messages(self):
+    async def receive_messages(self) -> AsyncIterator[Message]:
         while True:
             item = await self.queue.get()
             if item is END:
                 return
             if isinstance(item, BaseException):
                 raise item
+            assert isinstance(item, Message)
             yield item
 
     async def interrupt(self) -> None:
@@ -172,11 +181,21 @@ credentials:
     tls_private_key: {{entry: "Voice Code server TLS 01", key: private_key}}
 """
 
+def field(body: JsonObject, key: str) -> str:
+    """A text field of a message body."""
+    value = body[key]
+    assert isinstance(value, str), f"{key} is no string"
+    return value
+
+
+Event = tuple[str, JsonObject]        # an event of the stream: (type, body)
+Reply = tuple[int, JsonObject]        # an answer of the API: (status, body)
+
 USER, PASSWORD = "voice", "secret password"
 
 
-def fake_detector(languages):
-    def detect(value: str):
+def fake_detector(languages: Iterable[str]) -> Detect:
+    def detect(value: str) -> tuple[str, float] | None:
         if any(ch in value for ch in "ąćęłńóśźż"):
             return "pl", 0.95
         if value.startswith("??"):
@@ -188,7 +207,7 @@ def fake_detector(languages):
 class Harness:
     """A running server with a fake Claude, a TLS context and a client session."""
 
-    def __init__(self, tmp_path: Path, behaviour: Behaviour | None = None, **config_changes):
+    def __init__(self, tmp_path: Path, behaviour: Behaviour | None = None, **config_changes: JsonValue):
         self.tmp = tmp_path
         self.behaviour = behaviour or Behaviour()
         repo = tmp_path / "work-repo"
@@ -210,16 +229,16 @@ class Harness:
                              detector_factory=fake_detector,
                              sleep=lambda d: asyncio.sleep(min(d, 0.01)),
                              vault_home=lambda: tmp_path / "vault-home")
-        self.events: list[tuple[str, Any]] = []
-        self._task: asyncio.Task | None = None
-        self._sse_task: asyncio.Task | None = None
+        self.events: list[Event] = []
+        self._task: asyncio.Task[int] | None = None
+        self._sse_task: asyncio.Task[None] | None = None
         self.http: aiohttp.ClientSession | None = None
 
     @property
     def url(self) -> str:
         return f"https://127.0.0.1:{self.server.port}"
 
-    def auth(self, user=USER, password=PASSWORD) -> dict:
+    def auth(self, user: str = USER, password: str = PASSWORD) -> dict[str, str]:
         token = base64.b64encode(f"{user}:{password}".encode()).decode()
         return {"Authorization": f"Basic {token}"}
 
@@ -232,7 +251,7 @@ class Harness:
         self.http = aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=self.ssl_client))
         return self
 
-    async def __aexit__(self, *exc) -> None:
+    async def __aexit__(self, *exc: object) -> None:
         await self.disconnect_events()
         if self.http:
             await self.http.close()
@@ -243,12 +262,14 @@ class Harness:
     async def connect_events(self) -> None:
         ready = asyncio.Event()
 
-        async def reader():
+        async def reader() -> None:
+            assert self.http is not None
             async with self.http.get(self.url + "/events", headers=self.auth(),
                                      timeout=aiohttp.ClientTimeout(total=None)) as resp:
                 ready.set()
-                async for event in sse.read_events(resp.content):
-                    self.events.append(event)
+                async for name, body in sse.read_events(resp.content):
+                    assert isinstance(body, dict)
+                    self.events.append((name, body))
 
         self._sse_task = asyncio.create_task(reader())
         await asyncio.wait_for(ready.wait(), 5)
@@ -263,7 +284,8 @@ class Harness:
                 pass
             self._sse_task = None
 
-    async def wait_for(self, check, timeout: float = 5.0, start: int = 0):
+    async def wait_for(self, check: Callable[[Event], bool], timeout: float = 5.0,
+                       start: int = 0) -> Event:
         for _ in range(int(timeout / 0.01)):
             for event in self.events[start:]:
                 if check(event):
@@ -271,13 +293,17 @@ class Harness:
             await asyncio.sleep(0.01)
         raise AssertionError(f"no matching event; events: {self.events}")
 
-    async def call(self, method: str, path: str, body: Any = None, headers: dict | None = None):
+    async def call(self, method: str, path: str, body: JsonValue = None,
+                   headers: dict[str, str] | None = None) -> Reply:
+        assert self.http is not None
         async with self.http.request(method, self.url + path, headers=headers if headers is not None else self.auth(),
                                      data=None if body is None else json.dumps(body)) as resp:
             data = await resp.json()
+            assert isinstance(data, dict)
             return resp.status, data
 
-    async def command(self, text_value: str, mode: str = "voice", command_id: str | None = None):
+    async def command(self, text_value: str, mode: str = "voice",
+                      command_id: str | None = None) -> tuple[str, int, JsonObject]:
         command_id = command_id or str(uuid.uuid4())
         status, body = await self.call("POST", "/commands", {"id": command_id, "text": text_value, "mode": mode})
         return command_id, status, body

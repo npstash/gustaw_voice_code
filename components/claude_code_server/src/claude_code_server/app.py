@@ -6,20 +6,22 @@ import logging
 import ssl
 import time
 import sys
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
-from typing import Any
 
 from aiohttp import web
+from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 
 from voice_code_common import config as cfg
 from voice_code_common import gitinfo, logs, tls, vault
+from voice_code_common.config import as_str, as_str_list
+from voice_code_common.jsontypes import JsonObject, JsonValue
 
 from . import settings
 from .api import Api
 from .hub import EventHub
-from .language import ReplyLanguage, lingua_detector
-from .session import ClaudeSession, claude_env
+from .language import Detect, ReplyLanguage, lingua_detector
+from .session import AgentClient, ClaudeSession, claude_env
 from .statefile import StateFile
 
 log = logs.get("api")
@@ -34,7 +36,7 @@ class LogForwardHandler(logging.Handler):
     """
 
     def __init__(self, hub: EventHub, loop: asyncio.AbstractEventLoop, limit: int = 20,
-                 clock: Any = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic):
         super().__init__(logging.DEBUG)
         self.hub = hub
         self.loop = loop
@@ -87,9 +89,9 @@ class Server:
         ssl_context: ssl.SSLContext | None,
         *,
         state_dir: Path = settings.STATE_DIR,
-        client_factory: Callable | None = None,
-        detector_factory: Callable = lingua_detector,
-        sleep: Callable = asyncio.sleep,
+        client_factory: Callable[[ClaudeAgentOptions], AgentClient] | None = None,
+        detector_factory: Callable[[Iterable[str]], Detect] = lingua_detector,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         git_folder: Path = settings.PROJECT,
         vault_home: Callable[[], Path] | None = None,
     ):
@@ -100,26 +102,26 @@ class Server:
         self.git_commit = gitinfo.git_commit(git_folder)
         self._vault_home = vault_home if vault_home is not None else self._find_vault_home
         self._detector_factory = detector_factory
-        self.hub = EventHub(lambda: float(config.get("server.reply_replay_s")))
+        self.hub = EventHub(lambda: config.get_float("server.reply_replay_s"))
         self.language = ReplyLanguage(
-            config.get("language.default"), lambda: float(config.get("language.threshold")),
-            detector_factory(config.get("language.supported")))
-        kwargs = {"client_factory": client_factory} if client_factory is not None else {}
+            config.get_str("language.default"), lambda: config.get_float("language.threshold"),
+            detector_factory(as_str_list("language.supported", config.get("language.supported"))))
+        factory: Callable[[ClaudeAgentOptions], AgentClient] = client_factory or ClaudeSDKClient
         self.session = ClaudeSession(
             hub=self.hub, get=self.values.get, state_file=StateFile(state_dir), language=self.language,
             env=self._claude_env, exit_request=self.request_exit, sleep=sleep,
-            set_config=lambda key, value: config.set(key, value), **kwargs)
+            set_config=lambda key, value: config.set(key, value), client_factory=factory)
         self.api = Api(self, secrets.get("api_user"), secrets.get("api_password"))
-        self._exit: asyncio.Future | None = None
+        self._exit: asyncio.Future[int] | None = None
         self.port: int | None = None
 
     def _find_vault_home(self) -> Path:
-        return vault.find(self.values.get("credentials.vault"), settings.PROJECT)
+        return vault.find(self.values.get_str("credentials.vault"), settings.PROJECT)
 
     def _claude_env(self) -> dict[str, str]:
         return claude_env(self.secrets.get("claude_code_token"), HELPER, sys.executable, self._vault_home())
 
-    def status(self) -> dict[str, Any]:
+    def status(self) -> JsonObject:
         current = self.session.current
         return {
             "uptime_s": gitinfo.uptime_s(),
@@ -133,13 +135,13 @@ class Server:
     def applies_at_restart(self, key: str) -> bool:
         return settings.applies_at_restart(key)
 
-    async def set_config(self, key: str, value: Any) -> Any:
+    async def set_config(self, key: str, value: JsonValue) -> JsonValue:
         """Save a value. Apply it at once, unless it applies only at restart (DESIGN.md, section 8.5)."""
         value = self.config.set(key, value)
         if key.startswith("logging.levels."):
-            logs.set_level(key.rsplit(".", 1)[1], value)
+            logs.set_level(key.rsplit(".", 1)[1], as_str(key, value))
         elif key == "language.supported":
-            self.language.set_detector(self._detector_factory(value))
+            self.language.set_detector(self._detector_factory(as_str_list(key, value)))
         elif key in ("claude.model", "claude.effort"):
             await self.session.apply_setting(key, value)
         return value
@@ -155,13 +157,13 @@ class Server:
         logs.add_handler(forward, by_level=True)
         runner = web.AppRunner(self.api.app(), handle_signals=False, shutdown_timeout=2)
         await runner.setup()
-        host = host if host is not None else self.values.get("listen.host")
-        port = port if port is not None else int(self.values.get("listen.port"))
+        host = host if host is not None else self.values.get_str("listen.host")
+        port = port if port is not None else self.values.get_int("listen.port")
         site = web.TCPSite(runner, host, port, ssl_context=self.ssl_context)
-        tasks: list[asyncio.Task] = []
+        tasks: list[asyncio.Task[None]] = []
         try:
             await site.start()
-            self.port = site._server.sockets[0].getsockname()[1]
+            self.port = runner.addresses[0][1]
             log.info("Listening on %s:%s", host, self.port)
             tasks.append(asyncio.create_task(self.session.silence_check()))
             tasks.append(asyncio.create_task(self.session.heartbeat(
@@ -186,11 +188,11 @@ def main() -> int:
         logs.setup({}, settings.LOG_FILE, settings.COMPONENTS)
         logs.get("api").error("Configuration: %s", exc)
         return 1
-    logs.setup(conf.get("logging.levels"), settings.LOG_FILE, settings.COMPONENTS)
+    logs.setup(conf.get_str_map("logging.levels"), settings.LOG_FILE, settings.COMPONENTS)
     log.info("Claude server starts, version %s", gitinfo.version(settings.PROJECT))
     try:
         secrets = vault.from_config(settings.PROJECT, conf.section("credentials")).open()
-        context = tls.server_context(settings.resolve(conf.get("listen.cert_file")),
+        context = tls.server_context(settings.resolve(conf.get_str("listen.cert_file")),
                                      secrets.get("tls_private_key"), settings.TLS_SCRATCH)
     except (vault.SecretError, OSError, ssl.SSLError) as exc:
         log.error("Start failed: %s", exc)

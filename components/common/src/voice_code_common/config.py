@@ -152,7 +152,7 @@ class ConfigFile:
     for a value that is not permitted.
 
     ``get`` gives a value of any type. ``get_str``, ``get_int``, ``get_float``, ``get_bool``
-    and ``get_list`` check the type of the value and raise ConfigError if it differs.
+    and ``get_list``, ``get_str_map`` check the type of the value and raise ConfigError if it differs.
     """
 
     def __init__(self, path: Path | str, validators: Mapping[str, Validator] | None = None,
@@ -219,19 +219,22 @@ class ConfigFile:
         return plain(node[last])
 
     def get_str(self, key: str) -> str:
-        return _as_str(key, self.get(key))
+        return as_str(key, self.get(key))
 
     def get_int(self, key: str) -> int:
-        return _as_int(key, self.get(key))
+        return as_int(key, self.get(key))
 
     def get_float(self, key: str) -> float:
-        return _as_float(key, self.get(key))
+        return as_float(key, self.get(key))
 
     def get_bool(self, key: str) -> bool:
-        return _as_bool(key, self.get(key))
+        return as_bool(key, self.get(key))
 
     def get_list(self, key: str) -> list[JsonValue]:
-        return _as_list(key, self.get(key))
+        return as_list(key, self.get(key))
+
+    def get_str_map(self, key: str) -> dict[str, str]:
+        return as_str_map(key, self.get(key))
 
     def section(self, key: str) -> JsonObject:
         value = self.get(key)
@@ -295,31 +298,43 @@ class ConfigFile:
         os.replace(tmp, target)
 
 
-def _as_str(key: str, value: JsonValue) -> str:
+def as_str(key: str, value: JsonValue) -> str:
     if not isinstance(value, str):
         raise ConfigError(f"{key} is not a string")
     return value
 
 
-def _as_int(key: str, value: JsonValue) -> int:
+def as_int(key: str, value: JsonValue) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ConfigError(f"{key} is not an integer")
     return value
 
 
-def _as_float(key: str, value: JsonValue) -> float:
+def as_float(key: str, value: JsonValue) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ConfigError(f"{key} is not a number")
     return float(value)
 
 
-def _as_bool(key: str, value: JsonValue) -> bool:
+def as_bool(key: str, value: JsonValue) -> bool:
     if not isinstance(value, bool):
         raise ConfigError(f"{key} is not true or false")
     return value
 
 
-def _as_list(key: str, value: JsonValue) -> list[JsonValue]:
+def as_str_list(key: str, value: JsonValue) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ConfigError(f"{key} is not a list of strings")
+    return [v for v in value if isinstance(v, str)]
+
+
+def as_str_map(key: str, value: JsonValue) -> dict[str, str]:
+    if not isinstance(value, dict) or not all(isinstance(v, str) for v in value.values()):
+        raise ConfigError(f"{key} is not a mapping of strings")
+    return {k: v for k, v in value.items() if isinstance(v, str)}
+
+
+def as_list(key: str, value: JsonValue) -> list[JsonValue]:
     if not isinstance(value, list):
         raise ConfigError(f"{key} is not a list")
     return value
@@ -351,19 +366,22 @@ class StartValues:
         return copy.deepcopy(node)
 
     def get_str(self, key: str) -> str:
-        return _as_str(key, self.get(key))
+        return as_str(key, self.get(key))
 
     def get_int(self, key: str) -> int:
-        return _as_int(key, self.get(key))
+        return as_int(key, self.get(key))
 
     def get_float(self, key: str) -> float:
-        return _as_float(key, self.get(key))
+        return as_float(key, self.get(key))
 
     def get_bool(self, key: str) -> bool:
-        return _as_bool(key, self.get(key))
+        return as_bool(key, self.get(key))
 
     def get_list(self, key: str) -> list[JsonValue]:
-        return _as_list(key, self.get(key))
+        return as_list(key, self.get(key))
+
+    def get_str_map(self, key: str) -> dict[str, str]:
+        return as_str_map(key, self.get(key))
 
     def section(self, key: str) -> JsonObject:
         value = self.get(key)
