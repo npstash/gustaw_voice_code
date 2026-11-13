@@ -104,7 +104,7 @@
 - 20261004-30 Nestor 23941363a689 The server gives the mode to the agent with each voice command; it does not rely on the agent to remember the mode
 - 20261004-31 Opus-5.5 23941363a689 A command without a mode is a text command
 - 20261004-32 Opus-5.5 23941363a689 For Claude Code, the server puts a configurable voice-mode line before the text of each voice command
-- 20261004-33 Nestor 2ae4a7a68781 Voice-mode behaviour of the agent is a shared rule, voice-mode, in the shared container
+- 20261004-33 Nestor 2ae4a7a68781 Voice-mode behaviour of the agent is a rule of maya-agent-kit, voice-mode, in the maya-agent-kit container
 - 20261004-34 Nestor 2ae4a7a68781 In voice mode, the agent does not speak the list of generated decisions
 - 20261004-35 Nestor 2ae4a7a68781 In voice mode, the agent does not repeat a decision after the user confirms it
 - 20261004-36 Nestor 2ae4a7a68781 The voice-mode rule applies both to the voice mode of the app and to voice mode given in the prompt
@@ -250,7 +250,7 @@
 - 20261027-03 Nestor 9704e122230a The launcher loop runs on the host: pull, build the image, run the container, act on the exit code; the start units are installed only by hand
 - 20261027-04 Nestor 9704e122230a Each process container has default configuration values in the image and local values in its state folder; menus and the configuration API write only the local values
 - 20261027-05 Nestor 9704e122230a Log files and the launcher log are in host folders that the containers mount; standard output does not go to journald
-- 20261027-06 Nestor 9704e122230a voice_code is its own repository with its own vault vault-voice_code; the paths of shared and of the vault are configurable
+- 20261027-06 Nestor 9704e122230a voice_code is its own repository with its own vault vault-voice_code; the paths of maya-agent-kit and of the vault are configurable
 - 20261027-07 Nestor 9704e122230a CLAUDE_REPO is a host folder that the server container mounts
 - 20261027-08 Nestor 9704e122230a The server image has the base developer tools for Claude Code; more Ubuntu packages come from a host setting
 - 20261027-09 Nestor 9704e122230a Speech recognition is Whisper through OpenVINO GenAI on the GPU; the NPU is not used
@@ -267,7 +267,7 @@
 - 20261027-20 Nestor 9704e122230a A model is a Hugging Face repository at a fixed revision, or a list of file URLs with SHA-256
 - 20261027-21 Nestor 9704e122230a Both process containers run on nuc15; the voice client connects to the server on localhost
 - 20261027-22 Opus-5.5 9704e122230a The containers use the network of the host
-- 20261027-23 Opus-5.5 9704e122230a The image holds only committed code: the build context comes from git archive of voice_code and of shared/tools/auth
+- 20261027-23 Opus-5.5 9704e122230a The image holds only committed code: the build context comes from git archive of voice_code and of maya/tools/auth
 - 20261027-24 Opus-5.5 9704e122230a The image has the layout of the workspace, so that the default paths work in the clone, in the image and in CI
 - 20261027-25 Opus-5.5 9704e122230a The launcher mounts the vault folder of the host into the containers with write access; the containers use a plain clone key
 - 20261027-26 Opus-5.5 9704e122230a The home folder of Claude Code is in the state folder of the server, so that a resume works after a new image
@@ -275,5 +275,5 @@
 - 20261027-28 Opus-5.5 9704e122230a The voice activity detection keeps one state for each speaker
 - 20261027-29 Opus-5.5 9704e122230a A local configuration key that the default values do not have is logged as WARNING and not used
 - 20261028-01 Nestor 8269dfa5b926 Each part logs its version at start: commit ID, commit date and commit subject (80 characters maximum); the voice client sends it also to the log channel
-- 20261030-01 Nestor 7812e7d6dbdd The configuration gives the name of the vault (credentials.vault); dependencies.txt of voice_code gives the folders of the vault and of shared
+- 20261030-01 Nestor 7812e7d6dbdd The configuration gives the name of the vault (credentials.vault); dependencies.txt of voice_code gives the folders of the vault and of maya-agent-kit
 - 20261030-02 Nestor 7812e7d6dbdd certtool reads the certificate file, the vault and the vault entry from config/config.yaml of the project common

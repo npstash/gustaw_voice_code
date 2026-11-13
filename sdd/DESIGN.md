@@ -52,7 +52,7 @@ flowchart TD
 - **Claude service:** The model behind Claude Code.
 - **GitHub:** The remote of the working repository.
 - **Hugging Face:** The source of the speech models and the voices.
-- **Vault:** The secrets: the repository `vault-voice_code` (VAULT). See [shared/tools/auth](https://github.com/npstash/shared/blob/main/tools/auth/README.md).
+- **Vault:** The secrets: the repository `vault-voice_code` (VAULT). See [maya/tools/auth](https://github.com/npstash/maya-agent-kit/blob/main/tools/auth/README.md).
 - **Working repository:** The repository that Claude works on (CLAUDE_REPO).
 - **systemd:** Starts the launchers at boot, when the owner installed the start units.
 - **Phone app:** A future client. It is not implemented.
@@ -233,7 +233,7 @@ flowchart TD
 - The audio layer and the server layer are separate. Each can be tested by hand without the other.
 - The server layer has three inputs: speech through the audio layer, typed commands and the command-line mode.
 - All models stay in memory from the start (REQ-006). The machine has enough memory; nothing is loaded on demand.
-- The text after the guard goes to the Claude server. The voice client does not change the text. Claude Code repairs recognition errors: VOICE_MODE_PREFIX tells it that the command was spoken, and the rule voice-mode of the shared rules tells it how to repair.
+- The text after the guard goes to the Claude server. The voice client does not change the text. Claude Code repairs recognition errors: VOICE_MODE_PREFIX tells it that the command was spoken, and the rule voice-mode of maya-agent-kit tells it how to repair.
 
 Transcription:
 
@@ -469,7 +469,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    A["Get the latest commit of the current branch<br/>git pull --ff-only: voice_code, shared, vault"] -->|failed| B["Log the error"]
+    A["Get the latest commit of the current branch<br/>git pull --ff-only: voice_code, maya-agent-kit, vault"] -->|failed| B["Log the error"]
     A -->|done| C
     B --> C["Build the image from the commit<br/>docker compose build"]
     C -->|failed| H["Log the error; use the last image"] --> D
@@ -788,7 +788,7 @@ The vault is the repository `vault-voice_code` (VAULT). It holds only the secret
 
 - The clone on the host enrols one time: `enrol`, then `approve-enrol` in a trusted clone. Its key file is `vaults/vault-voice_code/clone.[name].key`. In the containers, the key file is plain, because a container has no OS keyring. Only the account of the containers (UID 1000) can read it.
 - The launcher mounts the vault folder of the host into both containers, with write access: the vault tool writes its access log there.
-- The containers need no GitHub credential for the code: the launcher pulls on the host. See [clone-keys.md](https://github.com/npstash/shared/blob/main/tools/auth/docs/clone-keys.md).
+- The containers need no GitHub credential for the code: the launcher pulls on the host. See [clone-keys.md](https://github.com/npstash/maya-agent-kit/blob/main/tools/auth/docs/clone-keys.md).
 
 ### 8.7 Local files
 
@@ -816,7 +816,7 @@ All local files are in the gitignored `.local_assets/` of each component. This f
 flowchart TD
     subgraph N["nuc15 — Ubuntu Server 26.04 LTS"]
         SD["systemd<br/><i>start units, installed by hand</i>"]
-        subgraph CL["clone: projects/voice_code, shared, vaults/vault-voice_code"]
+        subgraph CL["clone: projects/voice_code, maya, vaults/vault-voice_code"]
             L2["run.sh loop<br/>claude_code_server"]
             L1["run.sh loop<br/>discord_voice_code"]
         end
@@ -883,15 +883,15 @@ flowchart TD
 
 ### 9.4 Tests
 
-- CI (GitHub Actions of the repository voice_code) tests the Claude server, `common` and the server layer of the voice client. It checks out the public repository `shared` in the layout of section 9.5. It uses a fake SDK client, a fake server and fake secrets (QAS-013).
+- CI (GitHub Actions of the repository voice_code) tests the Claude server, `common` and the server layer of the voice client. It checks out the public repository `maya-agent-kit` in the layout of section 9.5. It uses a fake SDK client, a fake server and fake secrets (QAS-013).
 - Tests of the voice logic have the pytest mark `voice`. CI does not run them.
 - The tests on the target machine have the pytest mark `target`: `run.sh qas` runs them in the voice client container (QAS-001, QAS-002, QAS-014, QAS-015). Their samples are in `components/discord_voice_code/tests/fixtures/audio/`.
 - The audio of Discord is tested by hand, with the bot in Discord.
 
 ### 9.5 Images
 
-- The launcher builds the image of its container from the clone of the host (`docker compose build`). The build context is `.local_assets/build/` of the component. The launcher fills it with `git archive` of the current commit of voice_code and of `shared/tools/auth`. Thus the image holds only committed code.
-- The image has the layout of the workspace: `/workspace/projects/voice_code/`, `/workspace/shared/tools/auth/`, `/workspace/vaults/vault-voice_code/` (mounted). The parts find `shared` and the vault with `dependencies.txt` of voice_code, in the clone and in the image (rule submodule-dependencies of shared).
+- The launcher builds the image of its container from the clone of the host (`docker compose build`). The build context is `.local_assets/build/` of the component. The launcher fills it with `git archive` of the current commit of voice_code and of `maya/tools/auth`. Thus the image holds only committed code.
+- The image has the layout of the workspace: `/workspace/projects/voice_code/`, `/workspace/maya/tools/auth/`, `/workspace/vaults/vault-voice_code/` (mounted). The parts find `maya-agent-kit` and the vault with `dependencies.txt` of voice_code, in the clone and in the image (rule submodule-dependencies of maya-agent-kit).
 - Base image: `ubuntu:26.04`. Python 3.14 of Ubuntu; a venv with the pinned requirements.
 - The Compose file is `compose.yaml` in the voice_code folder. It names the images, the mounts, the devices and the network.
 

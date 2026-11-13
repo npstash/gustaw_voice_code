@@ -6,7 +6,7 @@ Status: implemented. The move to nuc15 (Ubuntu Server, Docker) is in progress ([
 
 ## SDD
 
-The project follows the [SDD workflow](../../shared/tools/sdd-templates/workflow.md).
+The project follows the [SDD workflow](../../maya/tools/sdd-templates/workflow.md).
 
 - Product: [sdd/PRD.md](sdd/PRD.md)
 - Requirements and user interface: [sdd/SRS.md](sdd/SRS.md)
@@ -30,4 +30,4 @@ The project follows the [SDD workflow](../../shared/tools/sdd-templates/workflow
 - Docker: [compose.yaml](compose.yaml). Each process component has a `Dockerfile`.
 - Each component has `run.sh`. See the README of the component.
 
-Voice Code is a submodule of the repository `personal_workspace`. It needs the repositories `shared` and `vault-voice_code` in the layout of [INSTRUCTIONS.md](INSTRUCTIONS.md), section 3.
+Voice Code is a submodule of the repository `personal_workspace`. It needs the repositories `maya-agent-kit` and `vault-voice_code` in the layout of [INSTRUCTIONS.md](INSTRUCTIONS.md), section 3.

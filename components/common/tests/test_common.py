@@ -147,25 +147,25 @@ def test_vault_find_gives_a_secret_error(tmp_path: Path, monkeypatch: pytest.Mon
     from voice_code_common import dependencies
     real = dependencies.roots   # the search goes up to the roots above; tmp_path can be in a repository
     monkeypatch.setattr(dependencies, "roots", lambda start=None: (r for r in real(start) if r == tmp_path))
-    (tmp_path / "dependencies.txt").write_text("[shared]\n../nothing\n", encoding="utf-8")
-    with pytest.raises(vault.SecretError, match="shared is not found"):
+    (tmp_path / "dependencies.txt").write_text("[maya-agent-kit]\n../nothing\n", encoding="utf-8")
+    with pytest.raises(vault.SecretError, match="maya-agent-kit is not found"):
         vault.vault_tool(tmp_path)
 
 
 def test_from_config_finds_the_vault_by_its_name(tmp_path: Path) -> None:
     (tmp_path / "p").mkdir()
-    (tmp_path / "p" / "dependencies.txt").write_text("[shared]\n../shared\n[vault-x]\n../vault-x\n", encoding="utf-8")
-    for name in ("shared", "vault-x"):
+    (tmp_path / "p" / "dependencies.txt").write_text("[maya-agent-kit]\n../maya\n[vault-x]\n../vault-x\n", encoding="utf-8")
+    for name in ("maya", "vault-x"):
         (tmp_path / name).mkdir()
         (tmp_path / name / "README.md").write_text("x", encoding="utf-8")
     secrets = vault.from_config(tmp_path / "p" / "c", {"vault": "vault-x", "secrets": {}})
-    assert secrets.vault_home == tmp_path / "vault-x" and secrets.tool_dir == tmp_path / "shared" / "tools" / "auth"
+    assert secrets.vault_home == tmp_path / "vault-x" and secrets.tool_dir == tmp_path / "maya" / "tools" / "auth"
 
 
 def test_dependencies_is_a_copy_of_the_reference_code() -> None:
     from voice_code_common import dependencies
-    shared = dependencies.find("shared", Path(__file__).resolve().parents[1])
-    reference = (shared / "rules" / "submodule-dependencies.py").read_text(encoding="utf-8")
+    maya_agent_kit = dependencies.find("maya-agent-kit", Path(__file__).resolve().parents[1])
+    reference = (maya_agent_kit / "rules" / "submodule-dependencies.py").read_text(encoding="utf-8")
     assert Path(dependencies.__file__).read_text(encoding="utf-8") == reference
 
 

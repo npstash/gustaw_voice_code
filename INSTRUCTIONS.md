@@ -21,11 +21,11 @@ The account must also be in the group `render` (the GPU device files): `sudo use
 
 ## 3. Clone
 
-The parts need three repositories. [dependencies.txt](dependencies.txt) gives the folders where the parts look for `shared` and the vault. This is the first layout:
+The parts need three repositories. [dependencies.txt](dependencies.txt) gives the folders where the parts look for `maya-agent-kit` and the vault. This is the first layout:
 
 ```
 <root>/projects/voice_code      npstash/voice_code
-<root>/shared                   npstash/shared
+<root>/maya                     npstash/maya-agent-kit
 <root>/vaults/vault-voice_code  npstash/vault-voice_code
 ```
 
@@ -36,7 +36,8 @@ git clone git@github.com:npstash/personal_workspace.git ~/repos/personal_workspa
 cd ~/repos/personal_workspace && sh setup.sh
 ```
 
-Without `personal_workspace`, clone `shared` and `vault-voice_code` next to `voice_code`, or into it.
+Without `personal_workspace`, clone `maya-agent-kit` and `vault-voice_code` next to `voice_code`, or into it.
+The folder of the `maya-agent-kit` clone can be `maya` or `maya-agent-kit`.
 
 ## 4. Vault
 
@@ -45,11 +46,11 @@ The parts get all secrets from `vaults/vault-voice_code`. Its entries are in [sd
 1. Enrol the clone of the host. In the root folder:
 
    ```bash
-   shared/tools/auth/run.sh --vault-home vaults/vault-voice_code enrol nuc15
+   maya/tools/auth/run.sh --vault-home vaults/vault-voice_code enrol nuc15
    ```
 
    The result is a request. Commit and push `vaults/vault-voice_code/recipients/nuc15.*`.
-2. Approve the request in a trusted clone, then push: `shared/tools/auth/run.sh --vault-home vaults/vault-voice_code approve-enrol nuc15`.
+2. Approve the request in a trusted clone, then push: `maya/tools/auth/run.sh --vault-home vaults/vault-voice_code approve-enrol nuc15`.
 3. Pull `vaults/vault-voice_code` on the host. The key file `clone.nuc15.key` must be plain, with mode 600: the containers have no OS keyring.
 
 In the Discord Developer Portal, turn on the Message Content intent of the bot. Invite the bot to the Discord server: open `https://discord.com/oauth2/authorize?client_id=<application ID>&scope=bot&permissions=3214400` and select the server. The permissions are View Channels, Send Messages, Add Reactions, Read Message History, Connect and Speak. If the channels are private, give the bot access to them.

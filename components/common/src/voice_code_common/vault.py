@@ -1,4 +1,4 @@
-"""Secrets for the two parts. The only real source is the vault (shared/tools/auth).
+"""Secrets for the two parts. The only real source is the vault (maya/tools/auth).
 
 The configuration of each part has this section (DESIGN.md, section 8.6)::
 
@@ -7,8 +7,8 @@ The configuration of each part has this section (DESIGN.md, section 8.6)::
       secrets:
         <name>: {entry: "<vault entry>", key: "<secret key>"}
 
-The vault and the vault tool (shared/tools/auth) are found with dependencies.py (rule
-submodule-dependencies of the repository shared). A part opens its secrets at start. Tests use FakeSecrets.
+The vault and the vault tool (maya/tools/auth) are found with dependencies.py (rule
+submodule-dependencies of the repository maya-agent-kit). A part opens its secrets at start. Tests use FakeSecrets.
 """
 from __future__ import annotations
 
@@ -53,8 +53,8 @@ def find(name: str, start: Path | None = None) -> Path:
 
 
 def vault_tool(start: Path | None = None) -> Path:
-    """The folder of the vault tool: tools/auth in the repository shared."""
-    return find("shared", start) / "tools" / "auth"
+    """The folder of the vault tool: tools/auth in the repository maya-agent-kit."""
+    return find("maya-agent-kit", start) / "tools" / "auth"
 
 
 def load_credstore(tool_dir: Path | None = None) -> ModuleType:

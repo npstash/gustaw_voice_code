@@ -1,1 +1,1 @@
-shared
+maya-agent-kit

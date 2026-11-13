@@ -36,8 +36,8 @@ Check from Windows on 2026-10-27: `nuc15` (LLMNR) and `nuc15.local` (mDNS) resol
 
 | Date | Item | Undo |
 | --- | --- | --- |
-| 2026-10-27 | `~/repos/personal_workspace`: pulled to the new structure. The submodule URLs use SSH (`git config submodule.<path>.url git@github.com:...` in the clone only). `projects/voice_code`, `shared` and `vaults/vault-voice_code` are on the branch `main`, for the launcher. | `git config --unset submodule.<path>.url` |
-| 2026-10-28 | `~/repos/personal_workspace/shared/tools/auth/.venv`: made with the `uv` of the benchmark folder (`uv venv --seed`), because the host has no `python3.14-venv`. | Delete the folder |
+| 2026-10-27 | `~/repos/personal_workspace`: pulled to the new structure. The submodule URLs use SSH (`git config submodule.<path>.url git@github.com:...` in the clone only). `projects/voice_code`, `maya` and `vaults/vault-voice_code` are on the branch `main`, for the launcher. | `git config --unset submodule.<path>.url` |
+| 2026-10-28 | `~/repos/personal_workspace/maya/tools/auth/.venv`: made with the `uv` of the benchmark folder (`uv venv --seed`), because the host has no `python3.14-venv`. | Delete the folder |
 | 2026-10-28 | The clone is enrolled in `vault-voice_code` as `nuc15`: plain key file `vaults/vault-voice_code/clone.nuc15.key` (mode 600). | `run.sh --vault-home vaults/vault-voice_code unenrol-and-rotate-master-key nuc15` in a trusted clone; delete the key file |
 | 2026-10-28 | `~/repos/claude-code/personal_workspace-01`: the working repository of Claude (CLAUDE_REPO), a clone of `personal_workspace` with an HTTPS remote. | Delete the folder |
 | 2026-10-28 | `~/repos/personal_workspace/projects/voice_code/.env`: `CLAUDE_REPO`. | Delete the file |
@@ -55,7 +55,7 @@ Check from Windows on 2026-10-27: `nuc15` (LLMNR) and `nuc15.local` (mDNS) resol
 
 From 2026-10-26 to 2026-10-28, the benchmarks used `~/repos/personal_workspace/projects/voice_code/.local_assets/bench/` (58 GB): `uv`, venvs, local GPU and NPU drivers, models, caches and results. The libraries also wrote `~/.cache/ze_intel_npu_cache`, `~/.cache/neo_compiler_cache`, `~/.cache/Microsoft`, `~/intel` and `~/.local/share/uv`.
 
-On 2026-10-28 all of these were deleted, also the Docker image `hello-world` and the old Docker build cache (the cache of the last builds stays, about 4 GB). The results are in the SDD (PRD, section 3; TODO). The vault tool venv in `shared/tools/auth/.venv` stays: it does not use the deleted files.
+On 2026-10-28 all of these were deleted, also the Docker image `hello-world` and the old Docker build cache (the cache of the last builds stays, about 4 GB). The results are in the SDD (PRD, section 3; TODO). The vault tool venv in `maya/tools/auth/.venv` stays: it does not use the deleted files.
 
 ## Notes
 

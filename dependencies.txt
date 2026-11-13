@@ -1,9 +1,11 @@
-# Folders of the shareable submodules that voice_code uses (rule submodule-dependencies of shared).
+# Folders of the shareable submodules that voice_code uses (rule submodule-dependencies of maya-agent-kit).
 # The layouts: voice_code in projects/ of a workspace, a clone next to voice_code, a clone in voice_code.
-[shared]
-../../shared
-../shared
-./shared
+[maya-agent-kit]
+../../maya
+../maya
+../maya-agent-kit
+./maya
+./maya-agent-kit
 
 [vault-voice_code]
 ../../vaults/vault-voice_code

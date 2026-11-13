@@ -1,6 +1,6 @@
 # Image of the Claude server (DESIGN.md, section 9.5).
 # The build context is .local_assets/build/ of this component: the launcher fills it with
-# git archive of voice_code and of shared/tools/auth, in the layout of the workspace.
+# git archive of voice_code and of maya/tools/auth, in the layout of the workspace.
 FROM ubuntu:26.04
 
 ARG VOICE_CODE_COMMIT=unknown

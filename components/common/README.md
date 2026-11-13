@@ -9,7 +9,7 @@ Each part installs this project in its venv and in its image.
 | Item | Use |
 | --- | --- |
 | `src/voice_code_common/config.py` | Read the default and the local configuration values; write changes to the local file. Keep the comments. |
-| `src/voice_code_common/vault.py` | Get secrets from the vault with the vault tool (`shared/tools/auth`). `FakeSecrets` for tests. |
+| `src/voice_code_common/vault.py` | Get secrets from the vault with the vault tool (`maya/tools/auth`). `FakeSecrets` for tests. |
 | `src/voice_code_common/logs.py` | Log lines with time, level, component and message. One level for each component. |
 | `src/voice_code_common/tls.py` | TLS contexts for the server and the client ([DESIGN.md](../../sdd/DESIGN.md), section 9.2). |
 | `src/voice_code_common/certtool.py` | Make a new server key pair. |

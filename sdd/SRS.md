@@ -635,7 +635,7 @@ Principles:
 | LOG_FILE_COUNT | 5 | files | — | Old log files kept |
 | HEARTBEAT | 60 | s | client and server `watchdog.heartbeat_s` | Interval of the health line |
 | CLAUDE_REPO | — | path | host `.env` file: `CLAUDE_REPO` | The host folder of the repository that Claude works on |
-| VAULT | `vault-voice_code` | — | client and server `credentials.vault` | The name of the vault of the project. `dependencies.txt` gives its folder (rule submodule-dependencies of shared) |
+| VAULT | `vault-voice_code` | — | client and server `credentials.vault` | The name of the vault of the project. `dependencies.txt` gives its folder (rule submodule-dependencies of maya-agent-kit) |
 | CLAUDE_MODEL | `opus` | — | server `claude.model` | Model of the Claude session |
 | CLAUDE_EFFORT | `medium` | — | server `claude.effort` | Effort of the Claude session |
 | VOICE_MODE_PREFIX | `[Voice mode] This command was spoken and transcribed by speech recognition. It can contain recognition errors. The reply will be spoken.` | — | server `claude.voice_mode_prefix` | Line before the text of a voice command |

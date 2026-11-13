@@ -49,7 +49,7 @@ Move Voice Code to nuc15 with Ubuntu Server and Docker. Remove all support for W
 - Speech recognition: Whisper through OpenVINO GenAI on the GPU. The NPU is not used.
 - Two Whisper models stay in memory: large-v3 for utterances up to TRANSCRIPTION_SWITCH (10 s), large-v3-turbo for longer ones. Whisper detects the language, gets a vocabulary prompt of development terms, and runs with timestamps.
 - All models load at start and stay in memory: no loads on demand and no unloads.
-- No repair by a local model. The voice mode prefix tells Claude Code that the command can contain recognition errors. The shared rule voice-mode tells it how to repair them, and when to ask.
+- No repair by a local model. The voice mode prefix tells Claude Code that the command can contain recognition errors. The rule voice-mode of maya-agent-kit tells it how to repair them, and when to ask.
 - Voices: the Piper medium voice of each language, both in memory. Speech starts when the first sentence is ready and continues sentence by sentence.
 - Voice activity detection: Silero VAD. One silence time, SILENCE_TIMEOUT (2500 ms), ends an utterance for pauses and for packet gaps. The audio is cut POST_SPEECH_AUDIO (150 ms) after the last speech.
 - Each process container runs in a Docker container. The launcher on the host pulls, builds the image from the committed code and runs the container. Configuration has default values in the image and local values on the host. Logs, state, models and the vault stay on the host.
