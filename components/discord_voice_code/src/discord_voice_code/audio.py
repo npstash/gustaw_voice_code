@@ -24,10 +24,10 @@ class Downmixer:
             return b""
         stereo = samples.reshape(-1, 2).astype(np.int32)
         mono = ((stereo[:, 0] + stereo[:, 1]) // 2).astype(np.int16)
-        return self._stream.resample_chunk(mono).tobytes()
+        return bytes(self._stream.resample_chunk(mono).tobytes())
 
     def flush(self) -> bytes:
-        return self._stream.resample_chunk(np.zeros(0, dtype=np.int16), last=True).tobytes()
+        return bytes(self._stream.resample_chunk(np.zeros(0, dtype=np.int16), last=True).tobytes())
 
 
 def to_discord(samples: np.ndarray, rate: int) -> bytes:
@@ -38,7 +38,7 @@ def to_discord(samples: np.ndarray, rate: int) -> bytes:
     if rate != DISCORD_RATE:
         data = soxr.resample(data, rate, DISCORD_RATE)
     pcm = np.clip(data * 32767.0, -32768, 32767).astype(np.int16)
-    stereo = np.repeat(pcm, 2).tobytes()
+    stereo: bytes = bytes(np.repeat(pcm, 2).tobytes())
     remainder = len(stereo) % FRAME_BYTES_20MS
     if remainder:
         stereo += b"\x00" * (FRAME_BYTES_20MS - remainder)

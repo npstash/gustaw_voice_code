@@ -48,7 +48,8 @@ def level_number(level: str) -> int:
     name = str(level).upper()
     if name not in LEVELS:
         raise ValueError(f"unknown log level '{level}'")
-    return logging.getLevelName(name)
+    number = logging.getLevelNamesMapping()[name]
+    return number
 
 
 def set_level(component: str, level: str) -> None:

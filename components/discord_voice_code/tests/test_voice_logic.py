@@ -8,7 +8,7 @@ import pytest
 
 from discord_voice_code import guard
 from discord_voice_code.feedback import Feedback, sentences
-from discord_voice_code.segmenter import FRAME_BYTES, Segmenter
+from discord_voice_code.segmenter import FRAME_BYTES, Segmenter, Utterance
 
 pytestmark = pytest.mark.voice
 
@@ -18,13 +18,12 @@ SPEECH = b"\x01" * FRAME
 SILENCE = b"\x00" * FRAME
 
 
-def segmenter(**changes):
-    params = dict(silence_timeout_ms=2500, post_speech_ms=150, min_utterance_ms=500, max_utterance_ms=90000)
-    params.update(changes)
-    return Segmenter(lambda frame: frame[0] == 1, **params)
+def segmenter(*, silence_timeout_ms: int = 2500, max_utterance_ms: int = 90000) -> Segmenter:
+    return Segmenter(lambda frame: frame[0] == 1, silence_timeout_ms=silence_timeout_ms, post_speech_ms=150,
+                     min_utterance_ms=500, max_utterance_ms=max_utterance_ms)
 
 
-def feed(seg, frames, start=0.0):
+def feed(seg: Segmenter, frames: list[bytes], start: float = 0.0) -> tuple[Utterance | None, float]:
     t = start
     for frame in frames:
         out = seg.feed(frame, t)
@@ -36,9 +35,10 @@ def feed(seg, frames, start=0.0):
 
 # --- segmenter ---------------------------------------------------------------------------
 
-def test_speech_pause_ends_utterance_and_cuts_after_the_last_speech():
+def test_speech_pause_ends_utterance_and_cuts_after_the_last_speech() -> None:
     seg = segmenter()
     utterance, t = feed(seg, [SILENCE] * 5 + [SPEECH] * 40 + [SILENCE] * 100)
+    assert utterance is not None
     assert utterance.reason == "pause"
     assert utterance.speech_ms == 40 * 32
     post = 16000 * 150 // 1000 * 2
@@ -47,38 +47,41 @@ def test_speech_pause_ends_utterance_and_cuts_after_the_last_speech():
     assert not seg.active
 
 
-def test_pauses_shorter_than_the_silence_time_stay_inside():
+def test_pauses_shorter_than_the_silence_time_stay_inside() -> None:
     seg = segmenter()
     pause = int(2.4 / STEP)                                    # SAMPLE_PAUSE (2.4 s)
     utterance, _ = feed(seg, [SPEECH] * 20 + [SILENCE] * pause + [SPEECH] * 20 + [SILENCE] * 100)
+    assert utterance is not None
     assert utterance.speech_ms == 40 * 32                      # one utterance with both parts
 
 
-def test_packet_gap_counts_as_silence():
+def test_packet_gap_counts_as_silence() -> None:
     seg = segmenter()
     _, t = feed(seg, [SPEECH] * 30)
     last_speech = t - STEP
     assert seg.check(last_speech + 2.0) is None
     utterance = seg.check(last_speech + 2.6)
+    assert utterance is not None
     assert utterance.reason == "pause" and utterance.speech_ms == 30 * 32
 
 
-def test_noise_is_discarded():
+def test_noise_is_discarded() -> None:
     seg = segmenter()
     utterance, _ = feed(seg, [SPEECH] * 10 + [SILENCE] * 100)
     assert utterance is None and not seg.active
 
 
-def test_maximum_length_and_timer_start_at_first_speech():
+def test_maximum_length_and_timer_start_at_first_speech() -> None:
     seg = segmenter(max_utterance_ms=1000)
     utterance, t = feed(seg, [SILENCE] * 100 + [SPEECH] * 200)
+    assert utterance is not None
     assert utterance.reason == "max"
     assert 0.98 <= t - 100 * STEP <= 1.1     # the timer starts at the first speech, not at the silence
     again, _ = feed(seg, [SPEECH] * 30, start=t)
     assert again is None and seg.active      # a new utterance with a new timer
 
 
-def test_frames_split_over_packets():
+def test_frames_split_over_packets() -> None:
     seg = segmenter()
     data = (SPEECH * 30) + (SILENCE * 100)
     out = None
@@ -89,8 +92,8 @@ def test_frames_split_over_packets():
     assert out is not None and out.speech_ms == 30 * 32
 
 
-def test_reset_resets_the_vad_state():
-    resets = []
+def test_reset_resets_the_vad_state() -> None:
+    resets: list[int] = []
     seg = Segmenter(lambda frame: frame[0] == 1, silence_timeout_ms=2500, post_speech_ms=150,
                     min_utterance_ms=500, max_utterance_ms=90000, reset_vad=lambda: resets.append(1))
     feed(seg, [SPEECH] * 20 + [SILENCE] * 100)
@@ -108,13 +111,13 @@ def test_reset_resets_the_vad_state():
     ("Fix the bill, do its", "do it", None),
     ("Napraw build, zrób to.", "zrób to", "Napraw build"),
 ])
-def test_guard(raw, phrase, expected):
+def test_guard(raw: str, phrase: str, expected: str | None) -> None:
     assert guard.apply(raw, phrase) == expected
 
 
 # --- sentences ------------------------------------------------------------------------------
 
-def test_sentences():
+def test_sentences() -> None:
     assert sentences("First one. Second one? Third!\nFourth line") == ["First one.", "Second one?", "Third!", "Fourth line"]
     assert sentences("Version 1.5 is out. Done.") == ["Version 1.5 is out.", "Done."]
     assert sentences("  ") == []
@@ -123,24 +126,24 @@ def test_sentences():
 # --- status cues ------------------------------------------------------------------------------
 
 class Recorder:
-    def __init__(self):
-        self.played = []
+    def __init__(self) -> None:
+        self.played: list[str | tuple[str, str]] = []
         self.clock = 0.0
 
-    async def play(self, pcm):
+    async def play(self, pcm: bytes) -> None:
         self.played.append(pcm.decode())
         await asyncio.sleep(0.01)
 
-    async def speak(self, text, language):
+    async def speak(self, text: str, language: str) -> bytes:
         return f"{language}:{text}".encode()
 
 
-def make_feedback(rec, interval=0.1, cooldown=0.05):
+def make_feedback(rec: Recorder, interval: float = 0.1, cooldown: float = 0.05) -> Feedback:
     return Feedback(rec.play, rec.speak, lambda: interval, lambda: cooldown, clock=lambda: rec.clock)
 
 
-def test_automatic_cues_speak_only_the_latest_status():
-    async def scenario():
+def test_automatic_cues_speak_only_the_latest_status() -> None:
+    async def scenario() -> list[str | tuple[str, str]]:
         rec = Recorder()
         fb = make_feedback(rec)
         fb.working(True)
@@ -157,8 +160,8 @@ def test_automatic_cues_speak_only_the_latest_status():
     assert played == ["en:editing b", "en:the API failed"]
 
 
-def test_on_demand_cue_has_a_cooldown_and_resets_the_timer():
-    async def scenario():
+def test_on_demand_cue_has_a_cooldown_and_resets_the_timer() -> None:
+    async def scenario() -> tuple[bool, bool, list[str | tuple[str, str]], list[str | tuple[str, str]]]:
         rec = Recorder()
         fb = make_feedback(rec, interval=0.2, cooldown=10)
         fb.working(True)
@@ -179,11 +182,11 @@ def test_on_demand_cue_has_a_cooldown_and_resets_the_timer():
     assert played == ["en:running tests", "en:running tests"]
 
 
-def test_reply_waits_for_the_cue():
-    async def scenario():
+def test_reply_waits_for_the_cue() -> None:
+    async def scenario() -> list[str | tuple[str, str]]:
         rec = Recorder()
 
-        async def slow_play(pcm):
+        async def slow_play(pcm: bytes) -> None:
             rec.played.append(("start", pcm.decode()))
             await asyncio.sleep(0.05)
             rec.played.append(("end", pcm.decode()))
@@ -200,16 +203,16 @@ def test_reply_waits_for_the_cue():
     assert played == [("start", "en:cue"), ("end", "en:cue"), ("start", "pl:the reply"), ("end", "pl:the reply")]
 
 
-def test_text_is_spoken_sentence_by_sentence_and_the_next_is_made_while_one_plays():
-    async def scenario():
-        events = []
+def test_text_is_spoken_sentence_by_sentence_and_the_next_is_made_while_one_plays() -> None:
+    async def scenario() -> list[tuple[str, str]]:
+        events: list[tuple[str, str]] = []
 
-        async def play(pcm):
+        async def play(pcm: bytes) -> None:
             events.append(("play", pcm.decode()))
             await asyncio.sleep(0.05)
             events.append(("played", pcm.decode()))
 
-        async def speak(text, language):
+        async def speak(text: str, language: str) -> bytes:
             events.append(("make", text))
             await asyncio.sleep(0.01)
             return text.encode()

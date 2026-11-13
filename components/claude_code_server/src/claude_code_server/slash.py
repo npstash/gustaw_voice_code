@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any
+from collections.abc import Sequence
+
+from voice_code_common.jsontypes import JsonValue
 
 PREFIX = "claude"
 NAME = re.compile(r"/?([A-Za-z0-9_:.-]+)")
@@ -42,13 +44,17 @@ def parse(text: str) -> Slash | None:
     return Slash(name, rest.strip())
 
 
-def names(commands: list[dict[str, Any]]) -> set[str]:
+def names(commands: Sequence[JsonValue]) -> set[str]:
     """The names and aliases of the commands that Claude Code reports."""
     out: set[str] = set()
     for command in commands:
         if isinstance(command, str):
             out.add(command)
-        elif isinstance(command, dict) and command.get("name"):
-            out.add(command["name"])
-            out.update(command.get("aliases") or [])
+        elif isinstance(command, dict):
+            name = command.get("name")
+            if isinstance(name, str) and name:
+                out.add(name)
+                aliases = command.get("aliases")
+                if isinstance(aliases, list):
+                    out.update(a for a in aliases if isinstance(a, str))
     return out

@@ -4,8 +4,10 @@ These parts do no voice processing.
 """
 import asyncio
 import hashlib
-import logging
 import socket
+from collections.abc import Iterator
+from pathlib import Path
+from typing import cast
 
 import pytest
 from aiohttp import web
@@ -15,17 +17,19 @@ from discord_voice_code.menus import CommandChannel
 from discord_voice_code.plan import ModelPlan
 from discord_voice_code.server_client import ServerClient
 from voice_code_common import logs, tls
+from voice_code_common.config import ConfigFile
+from voice_code_common.jsontypes import JsonObject, JsonValue
 
 from fake_server import PASSWORD, USER, FakeServer
 
 
 @pytest.fixture(autouse=True)
-def levels():
+def levels() -> Iterator[None]:
     logs.setup({}, None, settings.COMPONENTS)
     yield
 
 
-def copy_config(tmp_path):
+def copy_config(tmp_path: Path) -> ConfigFile:
     path = tmp_path / "config.yaml"
     path.write_text(settings.CONFIG_FILE.read_text(encoding="utf-8"), encoding="utf-8")
     return settings.load(path, None)
@@ -33,18 +37,18 @@ def copy_config(tmp_path):
 
 # --- command channel ------------------------------------------------------------------
 
-def test_menus(tmp_path):
-    async def scenario():
+def test_menus(tmp_path: Path) -> None:
+    async def scenario() -> tuple[dict[str, str], list[int], ConfigFile, dict[str, JsonValue]]:
         server = FakeServer(tmp_path)
         await server.start()
         client = ServerClient(server.url, tls.client_context(server.cert), USER, PASSWORD, reconnect_s=lambda: 0.2)
         await client.start()
         await client.wait_connected(5)
         conf = copy_config(tmp_path)
-        restarts = []
+        restarts: list[int] = []
         menu = CommandChannel(conf, client, settings.COMPONENTS, lambda: ["state: Listening"],
                               lambda: restarts.append(3), settings.applies_at_restart, settings.check_models)
-        out = {}
+        out: dict[str, str] = {}
         try:
             out["hello"] = await menu.handle("hello")
             out["status"] = await menu.handle("1")
@@ -122,8 +126,8 @@ def test_menus(tmp_path):
     assert "# safety limit" in saved and "watchdog: WARNING" in saved
 
 
-def test_status_when_server_is_down(tmp_path):
-    async def scenario():
+def test_status_when_server_is_down(tmp_path: Path) -> None:
+    async def scenario() -> tuple[str, str]:
         server = FakeServer(tmp_path)
         await server.start()
         url, cert = server.url, server.cert
@@ -144,7 +148,7 @@ def test_status_when_server_is_down(tmp_path):
 
 # --- log channel ------------------------------------------------------------------------
 
-def test_pack():
+def test_pack() -> None:
     lines = ["a" * 1500, "b" * 600, "c" * 10, "d" * 4500]
     out = logchannel.pack(lines)
     assert all(len(m) <= 2000 for m in out)
@@ -153,12 +157,12 @@ def test_pack():
     assert "".join(out[2:]) == "d" * 4500
 
 
-def test_channel_handler_batches_and_keeps_lines_on_failure():
-    async def scenario():
-        sent = []
+def test_channel_handler_batches_and_keeps_lines_on_failure() -> None:
+    async def scenario() -> list[str]:
+        sent: list[str] = []
         fail = [True]
 
-        async def send(text):
+        async def send(text: str) -> None:
             if fail[0]:
                 fail[0] = False
                 raise RuntimeError("Discord is down")
@@ -187,12 +191,12 @@ def test_channel_handler_batches_and_keeps_lines_on_failure():
     assert len(sent) == 1
 
 
-def test_channel_handler_drops_the_lowest_level_with_a_summary():
+def test_channel_handler_drops_the_lowest_level_with_a_summary() -> None:
     """SRS.md, REQ-087: merge similar lines, then drop the lowest level and report the dropped lines."""
-    async def scenario():
-        sent = []
+    async def scenario() -> list[str]:
+        sent: list[str] = []
 
-        async def send(text):
+        async def send(text: str) -> None:
             sent.append(text)
 
         handler = logchannel.ChannelLogHandler(period_s=0.05, keep_lines=3)
@@ -222,9 +226,10 @@ data = bytes(range(256)) * 400
 digest = hashlib.sha256(data).hexdigest()
 
 
-async def file_server(requests, api_ok=True):
+async def file_server(requests: list[tuple[str, str, str | None, str | None]],
+                      api_ok: bool | list[bool] = True) -> tuple[web.AppRunner, str]:
     """A server with a file, a missing file and a Hugging Face API for the repository org/repo at rev1."""
-    async def model(request):
+    async def model(request: web.Request) -> web.StreamResponse:
         requests.append((request.method, request.path, request.headers.get("Range"),
                          request.headers.get("Authorization")))
         if request.method == "HEAD":
@@ -239,10 +244,10 @@ async def file_server(requests, api_ok=True):
         await response.write(data[start:])
         return response
 
-    async def broken(request):
+    async def broken(request: web.Request) -> web.StreamResponse:
         return web.Response(status=404)
 
-    async def tree(request):
+    async def tree(request: web.Request) -> web.StreamResponse:
         requests.append(("API", request.path, None, request.headers.get("Authorization")))
         if not api_ok[0] if isinstance(api_ok, list) else not api_ok:
             return web.Response(status=503)
@@ -265,16 +270,16 @@ async def file_server(requests, api_ok=True):
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
     await site.start()
-    port = site._server.sockets[0].getsockname()[1]
+    port = runner.addresses[0][1]
     return runner, f"http://127.0.0.1:{port}"
 
 
-def test_downloader_url_files(tmp_path):
-    async def scenario():
-        requests = []
+def test_downloader_url_files(tmp_path: Path) -> None:
+    async def scenario() -> tuple[Path, int, list[tuple[str, str, str | None, str | None]], Path, str]:
+        requests: list[tuple[str, str, str | None, str | None]] = []
         runner, base = await file_server(requests)
         folder = tmp_path / "models"
-        good = {"m": {"files": [{"url": f"{base}/files/model.bin", "sha256": digest}]}}
+        good: JsonObject = {"m": {"files": [{"url": f"{base}/files/model.bin", "sha256": digest}]}}
         try:
             first = await downloader.fetch_all(good, ["m"], folder)
             count_first = len(requests)
@@ -285,13 +290,13 @@ def test_downloader_url_files(tmp_path):
             (folder / "m" / "model.bin.download").write_bytes(data[:1000])
             await downloader.fetch_all(good, ["m"], folder)
             marker = (folder / "m" / "model.bin.done").read_text(encoding="ascii")
-            wrong = {"m": {"files": [{"url": f"{base}/files/model.bin", "sha256": "0" * 64}]}}
+            wrong: JsonObject = {"m": {"files": [{"url": f"{base}/files/model.bin", "sha256": "0" * 64}]}}
             (folder / "m" / "model.bin.done").unlink()
             with pytest.raises(downloader.DownloadError):
                 await downloader.fetch_all(wrong, ["m"], folder, attempts=1)
+            missing: JsonObject = {"x": {"files": [{"url": f"{base}/files/missing.bin"}]}}
             with pytest.raises(downloader.DownloadError):
-                await downloader.fetch_all({"x": {"files": [{"url": f"{base}/files/missing.bin"}]}}, ["x"],
-                                           folder, attempts=1)
+                await downloader.fetch_all(missing, ["x"], folder, attempts=1)
             return path, count_second, requests, folder, marker
         finally:
             await runner.cleanup()
@@ -305,23 +310,24 @@ def test_downloader_url_files(tmp_path):
     assert not (folder / "m" / "model.bin.done").exists()      # the wrong SHA-256 removed the marker
 
 
-def test_downloader_repository_at_a_revision(tmp_path, monkeypatch):
+def test_downloader_repository_at_a_revision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """REQ-077: a model is a repository at a fixed revision; the file list comes from the API."""
-    async def scenario():
-        requests = []
+    async def scenario() -> tuple[dict[downloader.ModelFile, Path], dict[downloader.ModelFile, Path], list[tuple[str, str, str | None, str | None]]]:
+        requests: list[tuple[str, str, str | None, str | None]] = []
         api_ok = [True]
         runner, base = await file_server(requests, api_ok)
         monkeypatch.setattr(downloader, "HF", base)
         folder = tmp_path / "models"
-        models = {"all": {"repo": "org/repo", "revision": "rev1"},
+        models: JsonObject = {"all": {"repo": "org/repo", "revision": "rev1"},
                   "one": {"repo": "org/repo", "revision": "rev1", "files": ["weights/model.bin"]}}
         try:
             result = await downloader.fetch_all(models, ["all", "one"], folder, token="secret")
             api_ok[0] = False                                  # the API is down: the saved list is used
             again = await downloader.fetch_all(models, ["one"], folder, token="secret")
             with_token = list(requests)
+            unknown: JsonObject = {"x": {"repo": "org/repo", "revision": "rev1"}}
             with pytest.raises(downloader.DownloadError):
-                await downloader.fetch_all({"x": {"repo": "org/repo", "revision": "rev1"}}, ["x"], folder)
+                await downloader.fetch_all(unknown, ["x"], folder)
             return result, again, with_token
         finally:
             await runner.cleanup()
@@ -334,14 +340,14 @@ def test_downloader_repository_at_a_revision(tmp_path, monkeypatch):
     assert all(auth == "Bearer secret" for kind, path, _, auth in requests if kind in ("API", "GET"))
 
 
-def test_downloader_without_the_server_needs_a_completed_download(tmp_path):
+def test_downloader_without_the_server_needs_a_completed_download(tmp_path: Path) -> None:
     """SRS.md, REQ-077: without the server, only a file with a correct marker is used."""
     folder = tmp_path / "models"
     (folder / "m").mkdir(parents=True)
     with socket.socket() as probe:                        # a closed port: the connection fails at once
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    models = {"m": {"files": [{"url": f"http://127.0.0.1:{port}/files/model.bin"}]}}
+    models: JsonObject = {"m": {"files": [{"url": f"http://127.0.0.1:{port}/files/model.bin"}]}}
     target = folder / "m" / "model.bin"
     target.write_bytes(b"x" * 100)
     with pytest.raises(downloader.DownloadError):        # no marker: not a completed download
@@ -353,7 +359,7 @@ def test_downloader_without_the_server_needs_a_completed_download(tmp_path):
         asyncio.run(downloader.fetch_all(models, ["m"], folder, attempts=1))
 
 
-def test_model_plan(tmp_path):
+def test_model_plan(tmp_path: Path) -> None:
     conf = copy_config(tmp_path)
     plan = ModelPlan(conf.get, tmp_path / "models")
     assert plan.names() == ["whisper_large_v3", "whisper_large_v3_turbo", "piper_en_lessac_medium",
@@ -365,13 +371,13 @@ def test_model_plan(tmp_path):
     assert plan.folder("whisper_large_v3") == tmp_path / "models" / "whisper_large_v3"
 
 
-def test_back_is_first_and_escaped(tmp_path):
+def test_back_is_first_and_escaped(tmp_path: Path) -> None:
     """Discord showed "0. Back" after "9. ..." as "10. Back" (2026-10-10)."""
     from discord_voice_code import menus
 
-    async def scenario():
+    async def scenario() -> tuple[str, str]:
         conf = copy_config(tmp_path)
-        menu = menus.CommandChannel(conf, None, settings.COMPONENTS, lambda: [], lambda: None)
+        menu = menus.CommandChannel(conf, cast(menus.ServerApi, None), settings.COMPONENTS, lambda: [], lambda: None)
         out = await menu.handle("7")
         lines = out.splitlines()
         back_at = lines.index("Menu:") + 1

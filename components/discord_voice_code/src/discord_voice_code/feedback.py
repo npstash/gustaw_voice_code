@@ -13,6 +13,7 @@ import time
 from collections.abc import Awaitable, Callable
 
 from voice_code_common import logs
+from voice_code_common.jsontypes import JsonObject
 
 log = logs.get("feedback")
 
@@ -69,10 +70,10 @@ class Feedback:
         self._cooldown_s = cooldown_s
         self._clock = clock
         self._output = asyncio.Lock()
-        self.latest_status: dict | None = None
+        self.latest_status: JsonObject | None = None
         self.language = "en"
         self._working = False
-        self._timer: asyncio.Task | None = None
+        self._timer: asyncio.Task[None] | None = None
         self._last_on_demand = -1e9
         self._cueing = False
 
@@ -93,8 +94,8 @@ class Feedback:
         async with self._output:
             log.debug("Spoken (%s): %s", language, text)
             for following in [*parts[1:], None]:
-                upcoming = (asyncio.get_running_loop().create_task(self._speak(following, language))
-                            if following is not None else None)
+                upcoming: asyncio.Future[bytes] | None = (
+                    asyncio.ensure_future(self._speak(following, language)) if following is not None else None)
                 try:
                     await self._play(pcm)
                 except BaseException:
@@ -113,7 +114,7 @@ class Feedback:
 
     # --- status cues ------------------------------------------------------------------
 
-    def on_status(self, body: dict) -> None:
+    def on_status(self, body: JsonObject) -> None:
         """Keep only the latest status. Older statuses are not spoken."""
         self.latest_status = body
 
@@ -149,10 +150,13 @@ class Feedback:
         status = self.latest_status
         if status is None:
             return
-        log.debug("Status cue (%s): %s", why, status["text"])
+        cue = status["text"]
+        if not isinstance(cue, str):
+            return
+        log.debug("Status cue (%s): %s", why, cue)
         self._cueing = True
         try:
-            await self.say(status["text"])
+            await self.say(cue)
         finally:
             self._cueing = False
 

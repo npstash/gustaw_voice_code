@@ -4,12 +4,14 @@ import logging
 import re
 import ssl
 import uuid
+from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 
 import pytest
 from aiohttp import web, ClientSession, TCPConnector
 
 from voice_code_common import config as cfg
+from voice_code_common.jsontypes import JsonValue
 from voice_code_common import certtool, logs, messages, sse, tls, vault, gitinfo
 
 
@@ -33,13 +35,13 @@ logging:
 """
 
 
-def make_config(tmp_path, text=SAMPLE, validators=None):
+def make_config(tmp_path: Path, text: str = SAMPLE, validators: Mapping[str, cfg.Validator] | None = None) -> cfg.ConfigFile:
     path = tmp_path / "config.yaml"
     path.write_text(text, encoding="utf-8")
     return cfg.ConfigFile(path, validators)
 
 
-def test_get_and_items(tmp_path):
+def test_get_and_items(tmp_path: Path) -> None:
     conf = make_config(tmp_path)
     assert conf.get("server.reconnect_s") == 5
     assert conf.get("discord.allowed_user_ids") == ["1", "2"]
@@ -49,7 +51,7 @@ def test_get_and_items(tmp_path):
                     "discord.allowed_user_ids", "segmenter.vad_threshold", "logging.levels.segmenter"]
 
 
-def test_set_keeps_comments_and_types(tmp_path):
+def test_set_keeps_comments_and_types(tmp_path: Path) -> None:
     conf = make_config(tmp_path)
     conf.set("server.reconnect_s", 7)
     conf.set("guard.enabled", True)
@@ -65,7 +67,7 @@ def test_set_keeps_comments_and_types(tmp_path):
     assert again.get("segmenter.vad_threshold") == 0.6
 
 
-def test_set_rejects_wrong_type_and_validator(tmp_path):
+def test_set_rejects_wrong_type_and_validator(tmp_path: Path) -> None:
     conf = make_config(tmp_path, validators={"segmenter.vad_threshold": cfg.number_range(0.1, 0.9)})
     with pytest.raises(cfg.ConfigError):
         conf.set("server.reconnect_s", "five")
@@ -75,7 +77,7 @@ def test_set_rejects_wrong_type_and_validator(tmp_path):
         conf.set("server.nothing", 1)
 
 
-def test_local_values_replace_defaults_and_take_the_changes(tmp_path, caplog):
+def test_local_values_replace_defaults_and_take_the_changes(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     make_config(tmp_path)
     local = tmp_path / "state" / "local.yaml"
     local.parent.mkdir()
@@ -96,7 +98,7 @@ def test_local_values_replace_defaults_and_take_the_changes(tmp_path, caplog):
     assert again.get("server.reconnect_s") == 9
 
 
-def test_missing_local_file_is_made_at_the_first_change(tmp_path):
+def test_missing_local_file_is_made_at_the_first_change(tmp_path: Path) -> None:
     make_config(tmp_path)
     local = tmp_path / "state" / "config" / "local.yaml"
     conf = cfg.ConfigFile(tmp_path / "config.yaml", local_path=local)
@@ -105,12 +107,12 @@ def test_missing_local_file_is_made_at_the_first_change(tmp_path):
     assert local.read_text(encoding="utf-8").strip() == "guard:\n  enabled: true"
 
 
-def test_validator_at_load(tmp_path):
+def test_validator_at_load(tmp_path: Path) -> None:
     with pytest.raises(cfg.ConfigError):
         make_config(tmp_path, validators={"guard.phrase": cfg.one_of("go")})
 
 
-def test_parse_value():
+def test_parse_value() -> None:
     assert cfg.parse_value("12", 5) == 12
     assert cfg.parse_value("0.15", 0.0) == 0.15
     assert cfg.parse_value("Yes", False) is True
@@ -123,7 +125,7 @@ def test_parse_value():
         cfg.parse_value("maybe", True)
 
 
-def test_log_level_and_secret_ref():
+def test_log_level_and_secret_ref() -> None:
     cfg.log_level("debug")
     with pytest.raises(cfg.ConfigError):
         cfg.log_level("loud")
@@ -134,14 +136,14 @@ def test_log_level_and_secret_ref():
 
 # --- secrets ------------------------------------------------------------------
 
-def test_fake_secrets():
+def test_fake_secrets() -> None:
     secrets = vault.FakeSecrets({"a": "1"})
     assert secrets.get("a") == "1"
     with pytest.raises(vault.SecretError):
         secrets.get("b")
 
 
-def test_vault_find_gives_a_secret_error(tmp_path, monkeypatch):
+def test_vault_find_gives_a_secret_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from voice_code_common import dependencies
     real = dependencies.roots   # the search goes up to the roots above; tmp_path can be in a repository
     monkeypatch.setattr(dependencies, "roots", lambda start=None: (r for r in real(start) if r == tmp_path))
@@ -150,7 +152,7 @@ def test_vault_find_gives_a_secret_error(tmp_path, monkeypatch):
         vault.vault_tool(tmp_path)
 
 
-def test_from_config_finds_the_vault_by_its_name(tmp_path):
+def test_from_config_finds_the_vault_by_its_name(tmp_path: Path) -> None:
     (tmp_path / "p").mkdir()
     (tmp_path / "p" / "dependencies.txt").write_text("[shared]\n../shared\n[vault-x]\n../vault-x\n", encoding="utf-8")
     for name in ("shared", "vault-x"):
@@ -160,19 +162,19 @@ def test_from_config_finds_the_vault_by_its_name(tmp_path):
     assert secrets.vault_home == tmp_path / "vault-x" and secrets.tool_dir == tmp_path / "shared" / "tools" / "auth"
 
 
-def test_dependencies_is_a_copy_of_the_reference_code():
+def test_dependencies_is_a_copy_of_the_reference_code() -> None:
     from voice_code_common import dependencies
     shared = dependencies.find("shared", Path(__file__).resolve().parents[1])
     reference = (shared / "rules" / "submodule-dependencies.py").read_text(encoding="utf-8")
     assert Path(dependencies.__file__).read_text(encoding="utf-8") == reference
 
 
-def test_resolve_path(tmp_path):
+def test_resolve_path(tmp_path: Path) -> None:
     assert vault.resolve_path(tmp_path, "x/y") == (tmp_path / "x" / "y").resolve()
     assert vault.resolve_path(tmp_path, str(tmp_path)) == tmp_path
 
 
-def test_vault_secrets_with_a_real_vault(tmp_path):
+def test_vault_secrets_with_a_real_vault(tmp_path: Path) -> None:
     credstore = vault.load_credstore()
     home = tmp_path / "vault-home"
     home.mkdir()
@@ -191,7 +193,7 @@ def test_vault_secrets_with_a_real_vault(tmp_path):
 
 # --- logging ------------------------------------------------------------------
 
-def test_log_lines_and_levels(tmp_path):
+def test_log_lines_and_levels(tmp_path: Path) -> None:
     log_file = tmp_path / "logs" / "part.log"
     logs.setup({"segmenter": "INFO", "transcription": "DEBUG"}, log_file)
     logs.get("segmenter").debug("hidden")
@@ -212,11 +214,20 @@ def test_log_lines_and_levels(tmp_path):
     logs.setup({}, None)
 
 
-def test_level_applies_only_to_level_handlers():
+class _Collector(logging.Handler):
+    def __init__(self, records: list[logging.LogRecord]) -> None:
+        super().__init__()
+        self.records = records
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
+def test_level_applies_only_to_level_handlers() -> None:
     logs.setup({"segmenter": "INFO"}, None, ["segmenter"])
-    everything, by_level = [], []
-    h1, h2 = logging.Handler(), logging.Handler()
-    h1.emit, h2.emit = everything.append, by_level.append
+    everything: list[logging.LogRecord] = []
+    by_level: list[logging.LogRecord] = []
+    h1, h2 = _Collector(everything), _Collector(by_level)
     logs.add_handler(h1)
     logs.add_handler(h2, by_level=True)
     try:
@@ -234,7 +245,7 @@ def test_level_applies_only_to_level_handlers():
 
 # --- messages -----------------------------------------------------------------
 
-def test_messages_validate():
+def test_messages_validate() -> None:
     cid = str(uuid.uuid4())
     messages.validate("CommandRequest", {"id": cid, "text": "hi", "mode": "voice"})
     messages.validate("CommandRequest", {"id": cid, "text": "hi"})
@@ -253,36 +264,37 @@ def test_messages_validate():
     assert messages.error_body("busy", "working") == {"error": "busy", "message": "working"}
 
 
-def test_schema_is_the_schema_of_the_design():
+def test_schema_is_the_schema_of_the_design() -> None:
     design = Path(__file__).resolve().parents[3] / "sdd" / "DESIGN.md"
     if not design.is_file():
         pytest.skip("no design file")
     import re
     block = re.search(r"### [0-9.]+ Message schemas.*?```json\n(.*?)```", design.read_text(encoding="utf-8"), re.S)
+    assert block is not None
     assert json.loads(block.group(1)) == messages.schema()
 
 
 # --- SSE ----------------------------------------------------------------------
 
-def test_sse_round_trip():
+def test_sse_round_trip() -> None:
     data = sse.encode("reply", {"message": "zażółć"}) + sse.COMMENT + sse.encode("state", {"state": "idle"})
     decoder = sse.Decoder()
     text = data.decode("utf-8")
-    events = []
+    events: list[tuple[str, JsonValue]] = []
     for i in range(0, len(text), 7):   # split inside lines
         events += decoder.feed(text[i:i + 7])
     assert events == [("reply", {"message": "zażółć"}), ("state", {"state": "idle"})]
 
 
-def test_sse_split_in_multibyte_characters():
+def test_sse_split_in_multibyte_characters() -> None:
     data = sse.encode("reply", {"message": "zażółć gęślą jaźń"})
 
     class Content:
-        async def iter_any(self):
+        async def iter_any(self) -> AsyncIterator[bytes]:
             for i in range(0, len(data), 3):
                 yield data[i:i + 3]
 
-    async def collect():
+    async def collect() -> list[tuple[str, JsonValue]]:
         return [e async for e in sse.read_events(Content())]
 
     assert asyncio.run(collect()) == [("reply", {"message": "zażółć gęślą jaźń"})]
@@ -290,7 +302,7 @@ def test_sse_split_in_multibyte_characters():
 
 # --- TLS and certificate tool --------------------------------------------------
 
-def test_tls_pair_and_key_file_removed(tmp_path):
+def test_tls_pair_and_key_file_removed(tmp_path: Path) -> None:
     cert_pem, key_pem = certtool.make_key_pair(days=2)
     cert = tmp_path / "server.crt"
     cert.write_bytes(cert_pem)
@@ -300,8 +312,8 @@ def test_tls_pair_and_key_file_removed(tmp_path):
     client_ctx = tls.client_context(cert)
     assert client_ctx.verify_mode == ssl.CERT_REQUIRED and not client_ctx.check_hostname
 
-    async def scenario():
-        async def hello(request):
+    async def scenario() -> tuple[str, bool]:
+        async def hello(request: web.Request) -> web.Response:
             return web.Response(text="ok")
 
         app = web.Application()
@@ -310,7 +322,8 @@ def test_tls_pair_and_key_file_removed(tmp_path):
         await runner.setup()
         site = web.TCPSite(runner, "127.0.0.1", 0, ssl_context=server_ctx)
         await site.start()
-        port = site._server.sockets[0].getsockname()[1]
+        assert runner.addresses
+        port = runner.addresses[0][1]
         try:
             async with ClientSession(connector=TCPConnector(ssl=client_ctx)) as session:
                 async with session.get(f"https://127.0.0.1:{port}/") as resp:
@@ -333,7 +346,7 @@ def test_tls_pair_and_key_file_removed(tmp_path):
     assert failed, "a client with another certificate must not connect"
 
 
-def test_certtool_writes_key_to_vault(tmp_path):
+def test_certtool_writes_key_to_vault(tmp_path: Path) -> None:
     credstore = vault.load_credstore()
     home = tmp_path / "vault-home"
     home.mkdir()
@@ -348,10 +361,10 @@ def test_certtool_writes_key_to_vault(tmp_path):
     tls.server_context(cert, key, tmp_path / "scratch")
 
 
-def test_committed_certificate_is_valid():
+def test_committed_certificate_is_valid() -> None:
     from cryptography import x509
     conf = cfg.ConfigFile(certtool.CONFIG_FILE, certtool.VALIDATORS)
-    crt = vault.resolve_path(certtool.PROJECT, conf.get("cert.file"))
+    crt = vault.resolve_path(certtool.PROJECT, conf.get_str("cert.file"))
     if not crt.is_file():
         pytest.skip("no committed certificate yet")
     x509.load_pem_x509_certificate(crt.read_bytes())
@@ -360,7 +373,7 @@ def test_committed_certificate_is_valid():
 
 # --- facts --------------------------------------------------------------------
 
-def test_git_commit_and_memory():
+def test_git_commit_and_memory() -> None:
     commit = gitinfo.git_commit(Path(__file__).parent)
     assert commit == "unknown" or len(commit) == 12
     assert gitinfo.uptime_s() >= 0
@@ -368,26 +381,26 @@ def test_git_commit_and_memory():
     assert mem is None or mem > 0
 
 
-def test_version_from_image(monkeypatch):
+def test_version_from_image(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("VOICE_CODE_COMMIT", "0123456789abcdef")
     monkeypatch.setenv("VOICE_CODE_COMMIT_DATE", "2026-10-28T10:00:00+01:00")
     monkeypatch.setenv("VOICE_CODE_COMMIT_SUBJECT", "x" * 100)
     assert gitinfo.version(Path(__file__).parent) == f"0123456789ab 2026-10-28T10:00:00+01:00 {'x' * 80}"
 
 
-def test_version_from_git(monkeypatch):
+def test_version_from_git(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("VOICE_CODE_COMMIT", "VOICE_CODE_COMMIT_DATE", "VOICE_CODE_COMMIT_SUBJECT"):
         monkeypatch.delenv(name, raising=False)
     text = gitinfo.version(Path(__file__).parent)
     assert text == "unknown unknown" or len(text.split(" ", 2)[0]) == 12
 
 
-def test_public_context_checks_certificates():
+def test_public_context_checks_certificates() -> None:
     context = tls.public_context()
     assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
 
 
-def test_start_values_keep_restart_keys(tmp_path):
+def test_start_values_keep_restart_keys(tmp_path: Path) -> None:
     path = tmp_path / "c.yaml"
     path.write_text("a:\n  live: 1\n  fixed: 2\nm:\n  x: [1, 2]\n", encoding="utf-8")
     conf = cfg.ConfigFile(path)

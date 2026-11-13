@@ -91,11 +91,12 @@ class Segmenter:
 
     def check(self, now: float) -> Utterance | None:
         """Call this often. End the utterance after the silence time or at the maximum length."""
-        if not self.active:
+        started, last = self._started_at, self._last_speech_at
+        if started is None or last is None:
             return None
-        if (now - self._last_speech_at) * 1000 >= self.silence_timeout_ms:
+        if (now - last) * 1000 >= self.silence_timeout_ms:
             return self._end("pause")
-        if (now - self._started_at) * 1000 >= self.max_utterance_ms:
+        if (now - started) * 1000 >= self.max_utterance_ms:
             return self._end("max")
         return None
 

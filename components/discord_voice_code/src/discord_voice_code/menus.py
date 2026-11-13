@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import json
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Protocol
 
 from voice_code_common import config as cfg
 from voice_code_common import logs
+from voice_code_common.jsontypes import JsonObject, JsonValue
 
 from .server_client import ServerError
 
@@ -32,7 +33,34 @@ MAIN = [
 BACK = "0\\. Back"
 
 
-def _show(value: Any) -> str:
+class ServerApi(Protocol):
+    """What the menus use of the server. ServerClient implements it."""
+
+    @property
+    def connected(self) -> bool: ...
+
+    async def status(self) -> JsonObject: ...
+
+    async def session(self, action: str) -> JsonObject: ...
+
+    async def restart_server(self) -> JsonObject: ...
+
+    async def config(self) -> list[JsonObject]: ...
+
+    async def set_config(self, key: str, value: JsonValue) -> JsonObject: ...
+
+
+def _pairs(values: list[JsonObject]) -> list[tuple[str, JsonValue]]:
+    """(key, value) of each configuration value that the server lists."""
+    out: list[tuple[str, JsonValue]] = []
+    for v in values:
+        key = v.get("key")
+        if isinstance(key, str) and "value" in v:
+            out.append((key, v["value"]))
+    return out
+
+
+def _show(value: JsonValue) -> str:
     if isinstance(value, str):
         return value
     return json.dumps(value, ensure_ascii=False)
@@ -42,10 +70,10 @@ class CommandChannel:
     def __init__(
         self,
         conf: cfg.ConfigFile,
-        server: Any,
+        server: ServerApi,
         components: tuple[str, ...],
         bot_status: Callable[[], list[str]],
-        restart_bot: Callable[[], Any],
+        restart_bot: Callable[[], object],
         at_restart: Callable[[str], bool] = lambda key: True,
         check: Callable[[cfg.ConfigFile], None] = lambda conf: None,
     ):
@@ -57,7 +85,7 @@ class CommandChannel:
         self.bot_status = bot_status
         self.restart_bot = restart_bot
         self.menu = "main"
-        self._server_keys: list[tuple[str, Any]] = []
+        self._server_keys: list[tuple[str, JsonValue]] = []
         self._server_levels: dict[str, str] | None = None   # None: the server did not answer
 
     # --- lists ----------------------------------------------------------------------
@@ -150,7 +178,7 @@ class CommandChannel:
             self.menu = "config"
             return []
         if number == 9:
-            self._server_keys = [(v["key"], v["value"]) for v in await self.server.config()]
+            self._server_keys = _pairs(await self.server.config())
             self.menu = "server"
             return []
         return [f"There is no command {number}."]
@@ -180,8 +208,8 @@ class CommandChannel:
         except Exception:  # noqa: BLE001 - the menu shows "not available"
             self._server_levels = None
             return
-        self._server_levels = {v["key"][len(prefix):]: v["value"] for v in values
-                               if v["key"].startswith(prefix)}
+        self._server_levels = {key[len(prefix):]: str(value) for key, value in _pairs(values)
+                               if key.startswith(prefix)}
 
     async def _levels(self, number: int, level: str) -> list[str]:
         if number == 0:
@@ -224,7 +252,7 @@ class CommandChannel:
             value = cfg.parse_value(text, current)
             if key.startswith("logging.levels."):
                 cfg.log_level(value)
-                value = value.upper()
+                value = cfg.as_str(key, value).upper()
             value = self.conf.set(key, value, save=False)
             try:
                 self.check(self.conf)       # a value that stops the next start is refused
@@ -235,7 +263,7 @@ class CommandChannel:
         except cfg.ConfigError as exc:
             return [f"{key}: {exc}"]
         if key.startswith("logging.levels."):
-            logs.set_level(key.rsplit(".", 1)[1], value)
+            logs.set_level(key.rsplit(".", 1)[1], cfg.as_str(key, value))
         return [f"{key} = {_show(value)}. The change applies {self._when(key)}."]
 
     async def _server_config(self, number: int, text: str) -> list[str]:
@@ -250,6 +278,6 @@ class CommandChannel:
         except cfg.ConfigError as exc:
             return [f"{key}: {exc}"]
         result = await self.server.set_config(key, value)
-        self._server_keys = [(v["key"], v["value"]) for v in await self.server.config()]
+        self._server_keys = _pairs(await self.server.config())
         when = "applies now" if result["applied"] == "now" else "applies at restart"
         return [f"{key} = {_show(result['value'])}: {when}."]

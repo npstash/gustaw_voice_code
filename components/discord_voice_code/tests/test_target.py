@@ -10,18 +10,23 @@ from __future__ import annotations
 import json
 import time
 import wave
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
 pytestmark = pytest.mark.target
-np = pytest.importorskip("numpy")      # CI has no audio libraries (DESIGN.md, section 9.4)
+pytest.importorskip("numpy")           # CI has no audio libraries (DESIGN.md, section 9.4)
+
+import numpy as np  # noqa: E402
+from voice_code_common.config import ConfigFile  # noqa: E402
+from voice_code_common.jsontypes import JsonValue  # noqa: E402
 
 from discord_voice_code import settings  # noqa: E402
 from discord_voice_code.engines import PiperVoices, SileroVad, WhisperTranscriber  # noqa: E402
 from discord_voice_code.feedback import sentences  # noqa: E402
 from discord_voice_code.plan import LANGUAGES, ModelPlan  # noqa: E402
-from discord_voice_code.segmenter import FRAME_BYTES, Segmenter  # noqa: E402
+from discord_voice_code.segmenter import FRAME_BYTES, Segmenter, Utterance  # noqa: E402
 
 AUDIO = Path(__file__).parent / "fixtures" / "audio"
 REPORT = settings.LOCAL_DIR / "qas" / "report.json"
@@ -85,10 +90,10 @@ def joined(language: str, seconds: float) -> np.ndarray:
 
 
 def pcm(audio: np.ndarray) -> bytes:
-    return (np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes()
+    return bytes((np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes())
 
 
-def record(key: str, value) -> None:
+def record(key: str, value: JsonValue) -> None:
     REPORT.parent.mkdir(parents=True, exist_ok=True)
     data = json.loads(REPORT.read_text(encoding="utf-8")) if REPORT.is_file() else {}
     data[key] = value
@@ -96,8 +101,17 @@ def record(key: str, value) -> None:
     print(key, value)
 
 
+@dataclass
+class Engines:
+    conf: ConfigFile
+    transcriber: WhisperTranscriber
+    voices: PiperVoices
+    vad: SileroVad
+    load_s: float
+
+
 @pytest.fixture(scope="module")
-def engines():
+def engines() -> Engines:
     """Load all models as the bot does (REQ-006). The time is QAS-015."""
     conf = settings.load()
     plan = ModelPlan(conf.get, settings.MODELS_DIR)
@@ -105,31 +119,31 @@ def engines():
     if missing:
         pytest.skip(f"the model files are not downloaded: {', '.join(missing)}; start the bot one time")
     accurate, fast = plan.whisper_names()
-    transcriber = WhisperTranscriber(plan.folder(accurate), plan.folder(fast), conf.get("transcription.device"),
-                                     float(conf.get("transcription.switch_s")),
-                                     conf.get("transcription.vocabulary_prompt"), settings.OV_CACHE_DIR)
+    transcriber = WhisperTranscriber(plan.folder(accurate), plan.folder(fast), conf.get_str("transcription.device"),
+                                     conf.get_float("transcription.switch_s"),
+                                     conf.get_str("transcription.vocabulary_prompt"), settings.OV_CACHE_DIR)
     voices = PiperVoices()
-    vad = SileroVad(plan.file(plan.vad_name(), ".onnx"), float(conf.get("segmenter.vad_threshold")))
+    vad = SileroVad(plan.file(plan.vad_name(), ".onnx"), conf.get_float("segmenter.vad_threshold"))
     started = time.monotonic()
     transcriber.load()
     voices.load({lang: plan.file(plan.voice_name(lang), ".onnx") for lang in LANGUAGES})
     vad.load()
     load_s = time.monotonic() - started
-    return {"conf": conf, "transcriber": transcriber, "voices": voices, "vad": vad, "load_s": load_s}
+    return Engines(conf, transcriber, voices, vad, load_s)
 
 
-def test_qas_015_start_time(engines):
-    record("QAS-015 load_s", round(engines["load_s"], 2))
-    assert engines["load_s"] <= START_MAX
+def test_qas_015_start_time(engines: Engines) -> None:
+    record("QAS-015 load_s", round(engines.load_s, 2))
+    assert engines.load_s <= START_MAX
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
 @pytest.mark.parametrize("seconds", [SAMPLE_SPEECH_SHORT, SAMPLE_SPEECH_LENGTH])
-def test_qas_001_speech_to_command(engines, language, seconds):
-    transcriber = engines["transcriber"]
+def test_qas_001_speech_to_command(engines: Engines, language: str, seconds: float) -> None:
+    transcriber = engines.transcriber
     audio = pcm(joined(language, seconds))
     transcriber.transcribe(audio)                         # warm-up
-    times = []
+    times: list[float] = []
     for _ in range(3):
         started = time.monotonic()
         text, detected = transcriber.transcribe(audio)
@@ -144,12 +158,12 @@ def test_qas_001_speech_to_command(engines, language, seconds):
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
-def test_qas_002_reply_to_speech(engines, language):
-    voices = engines["voices"]
+def test_qas_002_reply_to_speech(engines: Engines, language: str) -> None:
+    voices = engines.voices
     first = sentences(REPLY[language])[0]
     assert len(first.split()) <= 30 and len(REPLY[language].split()) >= 150
     voices.speak("Start.", language)                      # warm-up
-    times = []
+    times: list[float] = []
     for _ in range(5):
         started = time.monotonic()
         voices.speak(sentences(REPLY[language])[0], language)
@@ -160,15 +174,16 @@ def test_qas_002_reply_to_speech(engines, language):
     assert median <= REPLY_TO_SPEECH_MAX
 
 
-def run_segmenter(vad, audio: np.ndarray, conf) -> list:
+def run_segmenter(vad: SileroVad, audio: np.ndarray, conf: ConfigFile) -> list[tuple[Utterance, float]]:
     """Feed 20 ms packets in real time steps; return the utterances and the end times."""
     stream = vad.stream()
-    seg = Segmenter(stream.is_speech, silence_timeout_ms=int(conf.get("segmenter.silence_timeout_ms")),
-                    post_speech_ms=int(conf.get("segmenter.post_speech_ms")),
-                    min_utterance_ms=int(conf.get("segmenter.min_utterance_ms")),
-                    max_utterance_ms=int(conf.get("segmenter.max_utterance_ms")), reset_vad=stream.reset)
+    seg = Segmenter(stream.is_speech, silence_timeout_ms=conf.get_int("segmenter.silence_timeout_ms"),
+                    post_speech_ms=conf.get_int("segmenter.post_speech_ms"),
+                    min_utterance_ms=conf.get_int("segmenter.min_utterance_ms"),
+                    max_utterance_ms=conf.get_int("segmenter.max_utterance_ms"), reset_vad=stream.reset)
     data = pcm(audio)
-    out, t = [], 0.0
+    out: list[tuple[Utterance, float]] = []
+    t = 0.0
     for i in range(0, len(data), 640):
         utterance = seg.feed(data[i:i + 640], t) or seg.check(t)
         if utterance is not None:
@@ -177,8 +192,8 @@ def run_segmenter(vad, audio: np.ndarray, conf) -> list:
     return out
 
 
-def test_qas_014_silence_detection(engines):
-    vad, conf = engines["vad"], engines["conf"]
+def test_qas_014_silence_detection(engines: Engines) -> None:
+    vad, conf = engines.vad, engines.conf
     noise = read("car_noise_prius.wav")
     # 1. Noise only: almost no speech frames and no utterance.
     long_noise = np.tile(noise, 4)
@@ -194,7 +209,7 @@ def test_qas_014_silence_detection(engines):
     noisy = with_pause + mix_noise(noise, with_pause, 10)
     pause_utterances = run_segmenter(vad, noisy, conf)
     # 3. The detected end of speech against the reference end, at 20, 10 and 5 dB.
-    errors = {}
+    errors: dict[int, list[float | None]] = {}
     for snr in (20, 10, 5):
         for language in LANGUAGES:
             for audio, _ in clips(language)[:3]:
@@ -205,7 +220,7 @@ def test_qas_014_silence_detection(engines):
                 errors.setdefault(snr, []).append(
                     None if reference is None or detected is None else round(detected - reference, 3))
     record("QAS-014", {"noise_speech_share": round(share, 4), "noise_utterances": len(noise_utterances),
-                       "pause_utterances": len(pause_utterances), "end_error_s": errors})
+                       "pause_utterances": len(pause_utterances), "end_error_s": {str(k): list(v) for k, v in errors.items()}})
     assert share <= NOISE_SPEECH_MAX and not noise_utterances
     assert len(pause_utterances) == 1
 
@@ -216,12 +231,12 @@ def mix_noise(noise: np.ndarray, speech: np.ndarray, snr_db: float) -> np.ndarra
     return (tiled / np.sqrt(np.mean(tiled ** 2)) * level / 10 ** (snr_db / 20)).astype(np.float32)
 
 
-def speech_end(vad, signal: np.ndarray, conf) -> float | None:
+def speech_end(vad: SileroVad, signal: np.ndarray, conf: ConfigFile) -> float | None:
     """The end of the last speech of the first utterance, in seconds of the signal, or None."""
     found = run_segmenter(vad, signal, conf)
     if not found:
         return None
     utterance, _ = found[0]
-    post = int(conf.get("segmenter.post_speech_ms")) / 1000
+    post = conf.get_int("segmenter.post_speech_ms") / 1000
     start = pcm(signal).find(utterance.audio[:FRAME_BYTES]) / 2 / RATE   # the audio is a slice of the input
     return start + len(utterance.audio) / 2 / RATE - post

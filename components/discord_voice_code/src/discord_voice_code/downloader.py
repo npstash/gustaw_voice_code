@@ -16,11 +16,13 @@ import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypedDict
 from urllib.parse import quote, unquote, urlparse
 
 import aiohttp
 
 from voice_code_common import logs, tls
+from voice_code_common.jsontypes import JsonObject, JsonValue
 
 log = logs.get("downloader")
 CHUNK = 1024 * 1024
@@ -30,6 +32,12 @@ MANIFEST = ".manifest.json"
 
 class DownloadError(RuntimeError):
     pass
+
+
+class RepoFile(TypedDict):
+    """A file of a repository, as the API of Hugging Face lists it."""
+    size: int | None
+    sha256: str | None
 
 
 @dataclass(frozen=True)
@@ -49,29 +57,40 @@ def path_of(folder: Path, model_file: ModelFile) -> Path:
     return Path(folder) / model_file.model / model_file.rel
 
 
-def url_files(name: str, entry: dict) -> list[ModelFile]:
+def url_files(name: str, entry: JsonObject) -> list[ModelFile]:
     """The files of a model that gives file URLs."""
-    return [ModelFile(name, item["url"], Path(unquote(urlparse(item["url"]).path)).name, item.get("sha256"))
-            for item in entry["files"]]
+    files = entry.get("files")
+    if not isinstance(files, list):
+        raise DownloadError(f"{name}: the model has no list of files")
+    out: list[ModelFile] = []
+    for item in files:
+        url = item.get("url") if isinstance(item, dict) else None
+        if not isinstance(item, dict) or not isinstance(url, str):
+            raise DownloadError(f"{name}: a file has no URL")
+        sha256 = item.get("sha256")
+        out.append(ModelFile(name, url, Path(unquote(urlparse(url).path)).name,
+                             sha256 if isinstance(sha256, str) else None))
+    return out
 
 
 def repo_url(repo: str, revision: str, path: str) -> str:
     return f"{HF}/{repo}/resolve/{revision}/{quote(path)}"
 
 
-async def repo_files(http: aiohttp.ClientSession, name: str, entry: dict, folder: Path,
-                     headers: dict) -> list[ModelFile]:
+async def repo_files(http: aiohttp.ClientSession, name: str, entry: JsonObject, folder: Path,
+                     headers: dict[str, str]) -> list[ModelFile]:
     """The files of a model in a Hugging Face repository at its revision.
 
     The list comes from the API and is saved in the folder of the model. Without the API,
     the saved list is used.
     """
-    repo, revision = entry["repo"], str(entry["revision"])
-    wanted = list(entry.get("files") or [])
+    repo, revision = str(entry["repo"]), str(entry["revision"])
+    files = entry.get("files")
+    wanted = [p for p in files if isinstance(p, str)] if isinstance(files, list) else []
     manifest = Path(folder) / name / MANIFEST
     try:
         url: str | None = f"{HF}/api/models/{repo}/tree/{revision}?recursive=1"
-        tree: list = []
+        tree: list[JsonObject] = []
         while url:                            # the API gives a large list in pages
             async with http.get(url, headers=headers) as response:
                 if response.status >= 400:
@@ -79,8 +98,13 @@ async def repo_files(http: aiohttp.ClientSession, name: str, entry: dict, folder
                 tree += await response.json()
                 following = response.links.get("next")
                 url = str(following["url"]) if following else None
-        listing = {item["path"]: {"size": item.get("size"), "sha256": (item.get("lfs") or {}).get("oid")}
-                   for item in tree if item.get("type") == "file"}
+        listing: dict[str, RepoFile] = {}
+        for item in tree:
+            if item.get("type") == "file":
+                lfs, size = item.get("lfs"), item.get("size")
+                oid = lfs.get("oid") if isinstance(lfs, dict) else None
+                listing[str(item["path"])] = {"size": size if isinstance(size, int) else None,
+                                              "sha256": oid if isinstance(oid, str) else None}
         manifest.parent.mkdir(parents=True, exist_ok=True)
         manifest.write_text(json.dumps({"repo": repo, "revision": revision, "files": listing}, indent=1),
                             encoding="utf-8")
@@ -101,11 +125,13 @@ async def repo_files(http: aiohttp.ClientSession, name: str, entry: dict, folder
             for p in paths]
 
 
-async def resolve(http: aiohttp.ClientSession, models: dict, names: Iterable[str], folder: Path,
-                  headers: dict | None = None) -> list[ModelFile]:
+async def resolve(http: aiohttp.ClientSession, models: JsonObject, names: Iterable[str], folder: Path,
+                  headers: dict[str, str] | None = None) -> list[ModelFile]:
     out: list[ModelFile] = []
     for name in dict.fromkeys(names):
         entry = models[name]
+        if not isinstance(entry, dict):
+            raise DownloadError(f"{name}: the model entry is no mapping")
         if "repo" in entry:
             out += await repo_files(http, name, entry, folder, headers or {})
         else:
@@ -121,7 +147,7 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-async def _remote_size(http: aiohttp.ClientSession, url: str, headers: dict) -> int | None:
+async def _remote_size(http: aiohttp.ClientSession, url: str, headers: dict[str, str]) -> int | None:
     async with http.head(url, allow_redirects=True, headers=headers) as response:
         if response.status >= 400:
             raise DownloadError(f"{url}: the server answered {response.status}")
@@ -150,13 +176,13 @@ def _hash_ok(model_file: ModelFile, path: Path) -> bool:
     return model_file.sha256 is None or _sha256(path) == model_file.sha256.lower()
 
 
-def _headers_for(url: str, headers: dict) -> dict:
+def _headers_for(url: str, headers: dict[str, str]) -> dict[str, str]:
     """Send the Hugging Face token only to the host of Hugging Face."""
     return headers if urlparse(url).hostname == urlparse(HF).hostname else {}
 
 
 async def fetch(http: aiohttp.ClientSession, model_file: ModelFile, folder: Path,
-                headers: dict | None = None) -> Path:
+                headers: dict[str, str] | None = None) -> Path:
     """Make sure that one file is complete. Download it if necessary.
 
     A download goes to "<name>.download". The rename to "<name>" and the marker
@@ -221,9 +247,11 @@ async def fetch(http: aiohttp.ClientSession, model_file: ModelFile, folder: Path
     return target
 
 
-async def fetch_all(models: dict, names: Iterable[str], folder: Path, token: str | None = None,
+async def fetch_all(models: JsonValue, names: Iterable[str], folder: Path, token: str | None = None,
                     attempts: int = 3) -> dict[ModelFile, Path]:
     """Make sure that all files of the models are complete. Try each download up to ``attempts`` times."""
+    if not isinstance(models, dict):
+        raise DownloadError("the section models is no mapping")
     timeout = aiohttp.ClientTimeout(total=None, sock_connect=30, sock_read=120)
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     result: dict[ModelFile, Path] = {}

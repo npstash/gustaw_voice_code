@@ -16,9 +16,11 @@ import importlib
 import sys
 from collections.abc import Mapping
 from pathlib import Path
+from types import ModuleType
 from typing import Protocol
 
 from . import dependencies
+from .jsontypes import JsonObject
 
 
 class SecretError(RuntimeError):
@@ -55,7 +57,7 @@ def vault_tool(start: Path | None = None) -> Path:
     return find("shared", start) / "tools" / "auth"
 
 
-def load_credstore(tool_dir: Path | None = None):
+def load_credstore(tool_dir: Path | None = None) -> ModuleType:
     """Import the credstore module of the vault tool in ``tool_dir`` (default: found by vault_tool())."""
     tool = Path(tool_dir) if tool_dir is not None else vault_tool()
     src = tool / "src"
@@ -74,6 +76,12 @@ def resolve_path(base_dir: Path, value: str) -> Path:
     return path
 
 
+class _Credential(Protocol):
+    """What this module reads from a credential of the vault tool."""
+
+    def secrets(self) -> Mapping[str, str]: ...
+
+
 class VaultSecrets:
     """Secrets from the vault. ``open()`` reads all of them at once."""
 
@@ -85,7 +93,7 @@ class VaultSecrets:
 
     def open(self, names: list[str] | None = None) -> "VaultSecrets":
         credstore = load_credstore(self.tool_dir)
-        cache: dict[str, object] = {}
+        cache: dict[str, _Credential] = {}
         for name in names if names is not None else list(self.refs):
             ref = self.refs.get(name)
             if ref is None:
@@ -109,7 +117,15 @@ class VaultSecrets:
             raise SecretError(f"the secret '{name}' is not open") from None
 
 
-def from_config(base_dir: Path, credentials: Mapping) -> VaultSecrets:
+def from_config(base_dir: Path, credentials: JsonObject) -> VaultSecrets:
     """Make a VaultSecrets from the ``credentials`` section. ``base_dir`` is the folder of the part."""
-    return VaultSecrets(find(credentials["vault"], base_dir), credentials.get("secrets", {}),
-                        vault_tool(base_dir))
+    vault = credentials["vault"]
+    secrets = credentials.get("secrets", {})
+    if not isinstance(vault, str) or not isinstance(secrets, dict):
+        raise SecretError("the credentials section needs a vault name and a secrets mapping")
+    refs: dict[str, Mapping[str, str]] = {}
+    for name, ref in secrets.items():
+        if not isinstance(ref, dict) or not all(isinstance(v, str) for v in ref.values()):
+            raise SecretError(f"the secret reference '{name}' must be a mapping of strings")
+        refs[name] = {k: v for k, v in ref.items() if isinstance(v, str)}
+    return VaultSecrets(find(vault, base_dir), refs, vault_tool(base_dir))

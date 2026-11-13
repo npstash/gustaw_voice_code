@@ -15,17 +15,19 @@ import logging
 import os
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
-from typing import Any
+from types import EllipsisType
 
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
+
+from .jsontypes import JsonObject, JsonValue
 
 
 class ConfigError(ValueError):
     """The configuration or a new value is not correct."""
 
 
-Validator = Callable[[Any], None]
+Validator = Callable[[JsonValue], None]
 
 
 def _yaml() -> YAML:
@@ -36,7 +38,7 @@ def _yaml() -> YAML:
     return yaml
 
 
-def plain(value: Any) -> Any:
+def plain(value: object) -> JsonValue:
     """Return a copy of a ruamel value as plain dict, list and scalar values."""
     if isinstance(value, Mapping):
         return {str(k): plain(v) for k, v in value.items()}
@@ -50,10 +52,10 @@ def plain(value: Any) -> Any:
         return float(value)
     if isinstance(value, str):
         return str(value)
-    return value
+    raise ConfigError(f"a value of the type {type(value).__name__} is not a configuration value")
 
 
-def leaves(data: Mapping, prefix: str = "") -> Iterator[tuple[str, Any]]:
+def leaves(data: Mapping[str, object], prefix: str = "") -> Iterator[tuple[str, JsonValue]]:
     """Give each leaf as (dotted key, plain value), in file order."""
     for key, value in data.items():
         path = f"{prefix}{key}"
@@ -63,7 +65,7 @@ def leaves(data: Mapping, prefix: str = "") -> Iterator[tuple[str, Any]]:
             yield path, plain(value)
 
 
-def parse_value(text: str, current: Any) -> Any:
+def parse_value(text: str, current: JsonValue) -> JsonValue:
     """Convert the text of a menu entry to the type of the current value.
 
     A list takes items separated by commas. Each item gets the type of the
@@ -92,14 +94,14 @@ def parse_value(text: str, current: Any) -> Any:
             return float(text)
         except ValueError:
             raise ConfigError(f"'{text}' is not a number") from None
-    if isinstance(current, Mapping):
+    if isinstance(current, dict):
         raise ConfigError("this key holds a group of values; set its parts one by one")
     if current is None:
         return text
     return text
 
 
-def check_type(value: Any, current: Any) -> Any:
+def check_type(value: JsonValue, current: JsonValue) -> JsonValue:
     """Make sure that a value from JSON has the type of the current value. Return the value."""
     if isinstance(current, bool):
         if not isinstance(value, bool):
@@ -119,8 +121,8 @@ def check_type(value: Any, current: Any) -> Any:
             raise ConfigError("the value must be a list")
         if current:
             value = [check_type(item, current[0]) for item in value]
-    elif isinstance(current, Mapping):
-        if not isinstance(value, Mapping):
+    elif isinstance(current, dict):
+        if not isinstance(value, dict):
             raise ConfigError("the value must be a mapping")
     return value
 
@@ -128,9 +130,16 @@ def check_type(value: Any, current: Any) -> Any:
 def _load(path: Path) -> CommentedMap:
     with path.open("r", encoding="utf-8") as handle:
         data = _yaml().load(handle) or CommentedMap()
-    if not isinstance(data, Mapping):
+    if not isinstance(data, CommentedMap):
         raise ConfigError(f"{path}: the top level must be a mapping")
     return data
+
+
+def _child(node: object, part: str) -> object:
+    """The value of `part` in a mapping node. Raise KeyError if `node` is no mapping or has no `part`."""
+    if not isinstance(node, Mapping) or part not in node:
+        raise KeyError(part)
+    return node[part]
 
 
 class ConfigFile:
@@ -141,6 +150,9 @@ class ConfigFile:
     ``unknown_keys`` lists the local keys that the default file does not have; they are
     not used. ``validators`` maps a dotted key to a function that raises ConfigError
     for a value that is not permitted.
+
+    ``get`` gives a value of any type. ``get_str``, ``get_int``, ``get_float``, ``get_bool``
+    and ``get_list``, ``get_str_map`` check the type of the value and raise ConfigError if it differs.
     """
 
     def __init__(self, path: Path | str, validators: Mapping[str, Validator] | None = None,
@@ -170,10 +182,10 @@ class ConfigFile:
                     "%s: the key %s is not a configuration key; the value is not used", self.local_path, key)
         self.validate_all()
 
-    def _local_node(self, key: str) -> Any:
-        node: Any = self.local
+    def _local_node(self, key: str) -> object:
+        node: object = self.local
         for part in key.split("."):
-            node = node[part]
+            node = _child(node, part)
         return node
 
     def validate_all(self) -> None:
@@ -187,38 +199,54 @@ class ConfigFile:
             except ConfigError as exc:
                 raise ConfigError(f"{self.path}: {key}: {exc}") from None
 
-    def _parent(self, key: str) -> tuple[Any, str]:
+    def _parent(self, key: str) -> tuple[CommentedMap, str]:
         parts = key.split(".")
-        node: Any = self.data
+        node: object = self.data
         for part in parts[:-1]:
-            if not isinstance(node, Mapping) or part not in node:
-                raise KeyError(key)
-            node = node[part]
-        if not isinstance(node, Mapping) or parts[-1] not in node:
+            node = _child(node, part)
+        if not isinstance(node, CommentedMap) or parts[-1] not in node:
             raise KeyError(key)
         return node, parts[-1]
 
-    def get(self, key: str, default: Any = ...) -> Any:
+    def get(self, key: str, default: JsonValue | EllipsisType = ...) -> JsonValue:
         """Give the plain value of a dotted key."""
         try:
             node, last = self._parent(key)
         except KeyError:
-            if default is ...:
+            if isinstance(default, EllipsisType):
                 raise
             return default
         return plain(node[last])
 
-    def section(self, key: str) -> dict:
+    def get_str(self, key: str) -> str:
+        return as_str(key, self.get(key))
+
+    def get_int(self, key: str) -> int:
+        return as_int(key, self.get(key))
+
+    def get_float(self, key: str) -> float:
+        return as_float(key, self.get(key))
+
+    def get_bool(self, key: str) -> bool:
+        return as_bool(key, self.get(key))
+
+    def get_list(self, key: str) -> list[JsonValue]:
+        return as_list(key, self.get(key))
+
+    def get_str_map(self, key: str) -> dict[str, str]:
+        return as_str_map(key, self.get(key))
+
+    def section(self, key: str) -> JsonObject:
         value = self.get(key)
         if not isinstance(value, dict):
             raise ConfigError(f"{key} is not a mapping")
         return value
 
-    def items(self) -> list[tuple[str, Any]]:
+    def items(self) -> list[tuple[str, JsonValue]]:
         """Give each leaf as (dotted key, plain value), in file order."""
         return list(leaves(self.data))
 
-    def set(self, key: str, value: Any, save: bool = True) -> Any:
+    def set(self, key: str, value: JsonValue, save: bool = True) -> JsonValue:
         """Set an existing key. Check the type and the validator. Save the file. Return the value."""
         node, last = self._parent(key)
         current = plain(node[last])
@@ -234,7 +262,7 @@ class ConfigFile:
         return value
 
     @staticmethod
-    def _yaml_value(value: Any, old: Any) -> Any:
+    def _yaml_value(value: JsonValue, old: object) -> object:
         if isinstance(value, list):
             seq = CommentedSeq(value)
             if isinstance(old, CommentedSeq) and old.fa.flow_style():
@@ -242,11 +270,13 @@ class ConfigFile:
             return seq
         return value
 
-    def _set_local(self, key: str, value: Any) -> None:
+    def _set_local(self, key: str, value: JsonValue) -> None:
         """Write the value into the local document. Make the parent mappings if necessary."""
         parts = key.split(".")
-        node: Any = self.local
-        default_node: Any = _load(self.path)
+        node = self.local
+        if node is None:
+            raise ConfigError("there is no local file")
+        default_node = _load(self.path)
         for part in parts[:-1]:
             default_node = default_node[part]
             if part not in node or not isinstance(node[part], Mapping):
@@ -257,7 +287,10 @@ class ConfigFile:
 
     def save(self) -> None:
         """Write the local file (or, without one, the default file) through a temporary file."""
-        target, data = (self.local_path, self.local) if self.local is not None else (self.path, self.data)
+        if self.local is not None and self.local_path is not None:
+            target, data = self.local_path, self.local
+        else:
+            target, data = self.path, self.data
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_name(target.name + ".tmp")
         with tmp.open("w", encoding="utf-8", newline="\n") as handle:
@@ -265,12 +298,54 @@ class ConfigFile:
         os.replace(tmp, target)
 
 
+def as_str(key: str, value: JsonValue) -> str:
+    if not isinstance(value, str):
+        raise ConfigError(f"{key} is not a string")
+    return value
+
+
+def as_int(key: str, value: JsonValue) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ConfigError(f"{key} is not an integer")
+    return value
+
+
+def as_float(key: str, value: JsonValue) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ConfigError(f"{key} is not a number")
+    return float(value)
+
+
+def as_bool(key: str, value: JsonValue) -> bool:
+    if not isinstance(value, bool):
+        raise ConfigError(f"{key} is not true or false")
+    return value
+
+
+def as_str_list(key: str, value: JsonValue) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ConfigError(f"{key} is not a list of strings")
+    return [v for v in value if isinstance(v, str)]
+
+
+def as_str_map(key: str, value: JsonValue) -> dict[str, str]:
+    if not isinstance(value, dict) or not all(isinstance(v, str) for v in value.values()):
+        raise ConfigError(f"{key} is not a mapping of strings")
+    return {k: v for k, v in value.items() if isinstance(v, str)}
+
+
+def as_list(key: str, value: JsonValue) -> list[JsonValue]:
+    if not isinstance(value, list):
+        raise ConfigError(f"{key} is not a list")
+    return value
+
+
 class StartValues:
     """Give the values that the running process uses.
 
     A key for which ``at_restart(key)`` is true keeps the value from the start of the
     process. A menu can change the file, but the change applies only after a restart.
-    The other keys give the current value of the file.
+    The other keys give the current value of the file. The typed getters work as in ConfigFile.
     """
 
     def __init__(self, conf: ConfigFile, at_restart: Callable[[str], bool]):
@@ -278,19 +353,37 @@ class StartValues:
         self.at_restart = at_restart
         self._start = plain(conf.data)
 
-    def get(self, key: str, default: Any = ...) -> Any:
+    def get(self, key: str, default: JsonValue | EllipsisType = ...) -> JsonValue:
         if not self.at_restart(key):
             return self.conf.get(key, default)
-        node: Any = self._start
+        node: JsonValue = self._start
         for part in key.split("."):
-            if not isinstance(node, Mapping) or part not in node:
-                if default is ...:
+            if not isinstance(node, dict) or part not in node:
+                if isinstance(default, EllipsisType):
                     raise KeyError(key)
                 return default
             node = node[part]
         return copy.deepcopy(node)
 
-    def section(self, key: str) -> dict:
+    def get_str(self, key: str) -> str:
+        return as_str(key, self.get(key))
+
+    def get_int(self, key: str) -> int:
+        return as_int(key, self.get(key))
+
+    def get_float(self, key: str) -> float:
+        return as_float(key, self.get(key))
+
+    def get_bool(self, key: str) -> bool:
+        return as_bool(key, self.get(key))
+
+    def get_list(self, key: str) -> list[JsonValue]:
+        return as_list(key, self.get(key))
+
+    def get_str_map(self, key: str) -> dict[str, str]:
+        return as_str_map(key, self.get(key))
+
+    def section(self, key: str) -> JsonObject:
         value = self.get(key)
         if not isinstance(value, dict):
             raise ConfigError(f"{key} is not a mapping")
@@ -299,15 +392,15 @@ class StartValues:
 
 # Validators that both parts use.
 
-def one_of(*allowed: Any) -> Validator:
-    def check(value: Any) -> None:
+def one_of(*allowed: JsonValue) -> Validator:
+    def check(value: JsonValue) -> None:
         if value not in allowed:
             raise ConfigError(f"the value must be one of: {', '.join(str(a) for a in allowed)}")
     return check
 
 
 def number_range(low: float | None = None, high: float | None = None) -> Validator:
-    def check(value: Any) -> None:
+    def check(value: JsonValue) -> None:
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ConfigError("the value must be a number")
         if low is not None and value < low:
@@ -320,12 +413,12 @@ def number_range(low: float | None = None, high: float | None = None) -> Validat
 LOG_LEVELS = ("ERROR", "WARNING", "INFO", "DEBUG")
 
 
-def log_level(value: Any) -> None:
+def log_level(value: JsonValue) -> None:
     if not isinstance(value, str) or value.upper() not in LOG_LEVELS:
         raise ConfigError(f"the level must be one of: {', '.join(LOG_LEVELS)}")
 
 
-def secret_ref(value: Any) -> None:
+def secret_ref(value: JsonValue) -> None:
     if not (isinstance(value, dict) and isinstance(value.get("entry"), str)
             and isinstance(value.get("key"), str) and set(value) == {"entry", "key"}):
         raise ConfigError("a secret reference must be {entry: <vault entry>, key: <secret name>}")

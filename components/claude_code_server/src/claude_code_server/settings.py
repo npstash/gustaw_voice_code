@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from voice_code_common import config as cfg
+from voice_code_common.jsontypes import JsonValue
 
 PROJECT = Path(__file__).resolve().parents[2]
 CONFIG_FILE = PROJECT / "config" / "config.yaml"
@@ -24,12 +25,12 @@ RESTART_PREFIXES = (
 )
 
 
-def _languages(value):
+def _languages(value: JsonValue) -> None:
     if not isinstance(value, list) or not value or any(v not in LANGUAGES for v in value):
         raise cfg.ConfigError(f"give a list with items from: {', '.join(LANGUAGES)}")
 
 
-def _backoff(value):
+def _backoff(value: JsonValue) -> None:
     if not isinstance(value, list) or not value or any(
             isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 for v in value):
         raise cfg.ConfigError("give a list of seconds, for example 1, 5, 30")
