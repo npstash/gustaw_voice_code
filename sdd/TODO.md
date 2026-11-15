@@ -20,14 +20,72 @@ Each item is open. When an item is done, remove it and record the decisions in [
 - The first target tests on nuc15 passed (2026-10-28). The values are in the PRD, section 3.
 - END_TOLERANCE of QAS-014 has no value. Measured worst end errors with VAD_THRESHOLD 0.5: 0.10 s at 20 dB, 0.23 s at 10 dB, 1.28 s at 5 dB (quiet last words lost). With 0.3: 0.06 s, 0.16 s, 0.45 s; car noise stays at 0% speech. The owner decides VAD_THRESHOLD and END_TOLERANCE.
 - QAS-001 for 30 s of Polish speech has a small margin: 1.96 s of 2 s.
+- QAS-001 with the audio service is not measured. Measured on nuc15 ([ADR-20261115-service_split](adr/ADR-20261115-service_split.md)): Whisper turbo needs 1.0 to 1.2 s for 30 s of speech alone, and 1.3 s while the NPU works.
+- A voice command can wait for one chunk of another request: up to 4.4 s behind Whisper large-v3. This occurs only when no voice command came in the 60 s before.
 - QAS-003 has no test that measures the time. QAS-008 and QAS-010 have no test. QAS-011 needs a test that checks the logs for secret values.
+
+## Wrong language of Whisper large-v3
+
+- Whisper large-v3 returned a wrong language (Croatian) and wrong text for one 5.6 s Polish clip. Whisper turbo was correct.
+- Short clips up to TRANSCRIPTION_SWITCH use large-v3 (REQ-023). The [DESIGN of the audio service](https://github.com/npstash/gustaw_audio_service/blob/main/sdd/DESIGN.md), section 11, records the same issue.
 
 ## Bring-up on nuc15
 
-- Done 2026-10-28: Docker, the enrolment of nuc15 in `vault-voice_code`, CLAUDE_REPO, both images, the models, the target tests, the first start of both parts and a command from the command-line mode.
+- Done 2026-10-28: Docker, the enrolment of nuc15 in `vault-voice_code`, the host folder of the working repository, both images, the models, the target tests, the first start of both parts and a command from the command-line mode.
 - Both launchers run by hand (`nohup`). The start units are not installed. The owner installs them by hand ([INSTRUCTIONS.md](../INSTRUCTIONS.md), section 8).
 - Test a spoken command in the car.
 
 ## Open question: `run.sh cli --voice`
 
 - Question A1 of 2026-10-07: add a `--voice` option to the command-line mode, so that it sends commands with the mode `voice`. Not answered.
+
+## Implementation of ADR-20261115-service_split
+
+Each item is one work package in voice_code. The steps are the "Order of the implementation" of [ADR-20261115-service_split](adr/ADR-20261115-service_split.md). Step 1 and the work in the other projects are not in this list. Each package names the sections of [DESIGN.md](DESIGN.md) that it implements.
+
+### Step 2: Claude server, agent API with several sessions
+
+- Agent Broker files: `dependencies.txt` gives the folder of the Agent Broker; `messages` reads the schema from it; the build context holds the client library, the schema and the certificate; remove the copy of the schema. DESIGN 5.1, 8.3, 9.3, 9.5.
+- `api`: the routes of the agent API on `127.0.0.1`, SERVER_PORT, with no TLS and no authentication; `GET /status` and the configuration operations. DESIGN 5.1, 6.1.
+- `session`: create, list, read and delete sessions; the workspace under WORKSPACE_ROOT with `force`; the client ID as the tag. DESIGN 5.1, 6.1, 8.1.
+- `session`: one Claude Code process for each open session; start on a stream or at the first command; end after SESSION_CLOSE_GRACE; one command at a time in each session. DESIGN 5.1, 6.1, 8.1.
+- `hub`: the streams of each session, the last reply of each session, the agent stream with the lifecycle and log events. DESIGN 5.1, 6.1, 7.3.
+- Watchdog and silence restart for the process of each session. DESIGN 7.4, 7.5.
+- Remove the old API, TLS, authentication, `certtool` and the certificate file from `common` and the Claude server. DESIGN 5.1, 6.1, 6.2.
+
+### Step 3: voice client, agent client
+
+- Vault entries: `Agent Broker API 01` in place of `Voice Code server API 01`; delete `Voice Code server TLS 01`. DESIGN 8.6.
+- Agent client with the broker client and the session client of the client library, in place of `server_client`; the certificate of the Agent Broker. DESIGN 5.2, 6.1, 9.2.
+- Session of the agent AGENT: the stored session ID; a new session when none is stored or the session is gone; WORKSPACE with `force`. DESIGN 5.2, 8.2.
+- Command delivery, reconnect and reply replay through the Agent Broker; the lifecycle and log events of the broker stream. DESIGN 7.1, 7.2, 7.3.
+- Menus (status, log levels, server configuration) and the command-line mode through the Agent Broker. DESIGN 6.1, 7.7.
+
+### Step 4: transcriber provider over HTTP
+
+- Transcriber provider: the request to the audio service with the fields and the preferences of section 6.1. DESIGN 5.2, 6.1.
+- Remove the Whisper code, the Whisper models, their download, OpenVINO and its cache from the voice client. DESIGN 5.2, 8.5, 8.7, 9.3.
+- Target test of QAS-001 with the audio service. DESIGN 9.4.
+
+### Step 5: Compose, `update.sh`, removal of the launcher
+
+- `compose.yaml`: both containers, the restart policy `unless-stopped`, the container name `claude_code_server`, the mount of the workspaces. DESIGN 9.2, 9.5.
+- `update.sh`: pull, build, `docker compose up -d`. DESIGN 6.1, 7.6.
+- Remove the launcher loop from `run.sh` of both components; update [INSTRUCTIONS.md](../INSTRUCTIONS.md). DESIGN 6.1, 8.7, 9.
+
+### Step 6: agent selection
+
+- Current agent in the state folder; the slash command that changes the agent; the close of the old session client. DESIGN 5.2, 7.8, 8.2.
+
+### Step 7: denoiser provider
+
+- Denoiser provider with DENOISER_PROVIDER and the provider `none`. DESIGN 5.2, 7.1.
+
+### Step 8: owner check
+
+- Owner check with OWNER_IDENTITY and `speakers=identify`; the rejection with a spoken message. DESIGN 5.2, 6.1, 8.4.
+
+### No step in the ADR: segmenter provider
+
+- Segmenter provider with SEGMENTER_PROVIDER and the provider `silero`. DESIGN 5.2.
+- **MISSING:** the step of this package. The order of the implementation in the ADR does not name the segmenter provider.

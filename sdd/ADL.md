@@ -277,3 +277,30 @@
 - 20261028-01 Nestor 8269dfa5b926 Each part logs its version at start: commit ID, commit date and commit subject (80 characters maximum); the voice client sends it also to the log channel
 - 20261030-01 Nestor 7812e7d6dbdd The configuration gives the name of the vault (credentials.vault); dependencies.txt of voice_code gives the folders of the vault and of maya-agent-kit
 - 20261030-02 Nestor 7812e7d6dbdd certtool reads the certificate file, the vault and the vault entry from config/config.yaml of the project common
+- 20261115-01 Nestor 40d86ef1d4e4 The voice client uses the agents only through the Agent Broker, with the client library of the Agent Broker
+- 20261115-02 Nestor 40d86ef1d4e4 The audio service does the speech to text; the Whisper code, the Whisper models and their download leave the voice client
+- 20261115-03 Nestor 40d86ef1d4e4 The voice client sends each clip to the audio service as WAV, 16 kHz mono, with model auto and the vocabulary prompt
+- 20261115-04 Nestor 40d86ef1d4e4 A clip up to the switch length gets the preferences quality, performance; a longer clip gets performance, quality; both are performance requests
+- 20261115-05 Nestor 40d86ef1d4e4 The segmenter is a provider; the current implementation is the default provider
+- 20261115-06 Nestor 40d86ef1d4e4 The voice client has a denoiser provider: clip in, clip out, on a finished clip before the speech to text; the provider none changes nothing
+- 20261115-07 Nestor 40d86ef1d4e4 The segmenter works on the audio that is not denoised
+- 20261115-08 Nestor 40d86ef1d4e4 With an owner identity set, the voice client asks the audio service to identify the speaker and accepts a command only from the owner identity
+- 20261115-09 Nestor 40d86ef1d4e4 If the speaker identification is not possible or gives no identity, the voice client rejects the command and says so
+- 20261115-10 Nestor 40d86ef1d4e4 The voice client uses one broker client with one client ID
+- 20261115-11 Nestor 40d86ef1d4e4 A configured default agent applies; a slash command changes the current agent; the state folder holds the current agent
+- 20261115-12 Nestor 40d86ef1d4e4 The state folder holds one session ID for each agent; the voice client creates and stores a new session when it has none or the session is gone
+- 20261115-13 Nestor 40d86ef1d4e4 A new session uses one configured workspace for each agent; the voice client sends force only for the default workspace
+- 20261115-14 Nestor 40d86ef1d4e4 One session client is open at a time; after a change of agent the old session client closes when it expects no more events
+- 20261115-15 Nestor 40d86ef1d4e4 The broker stream gives the lifecycle and log events of the agents to the voice client
+- 20261115-16 Nestor 40d86ef1d4e4 The Claude server implements the agent API of the Agent Broker; the message schema comes from the Agent Broker and Voice Code keeps no copy
+- 20261115-17 Nestor 40d86ef1d4e4 The Claude server holds several sessions; each session is bound to one workspace folder under the workspace root
+- 20261115-18 Nestor 40d86ef1d4e4 The Claude server stores the client ID of a session as the tag of the Claude session and lists all Claude sessions of all workspaces; a session with no tag has the client null
+- 20261115-19 Nestor 40d86ef1d4e4 One Claude Code process serves one open session; it starts when a stream names the session or at the first command, and ends after a grace time with no stream and no command
+- 20261115-20 Nestor 40d86ef1d4e4 One command runs at a time in each session; several sessions work in parallel
+- 20261115-21 Nestor 40d86ef1d4e4 The Claude server has no TLS and no authentication and listens only on 127.0.0.1
+- 20261115-22 Nestor 40d86ef1d4e4 The Claude server has no session start, stop and restart and no server restart; the session stream and the restart of its container by the Agent Broker replace them
+- 20261115-23 Nestor 40d86ef1d4e4 The launcher loop is removed; Docker Compose runs the voice client and the Claude server with the restart policy unless-stopped
+- 20261115-24 Nestor 40d86ef1d4e4 The images hold the code; a host script pulls, builds and starts the containers; a restart of a container does not update the code
+- 20261115-25 Nestor 40d86ef1d4e4 A host folder of workspaces is mounted as the workspace root of the Claude server
+- 20261115-26 Nestor 40d86ef1d4e4 The images take the client library, the schema and the certificate of the Agent Broker from its folder that dependencies.txt gives
+- 20261115-27 Nestor 40d86ef1d4e4 The voice client logs in to the Agent Broker with a copy of the broker login in vault-voice_code; the server login and the TLS key of the Claude server are removed

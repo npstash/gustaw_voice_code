@@ -1,9 +1,9 @@
 # ADR-20261115-service_split: Use an agent broker and an audio service; keep the voice client and the Claude server
 
-- ADL entry: n/a
+- ADL entry: `20261115-01` to `20261115-27` in [ADL.md](../ADL.md)
 - Name: Nestor
 - Commit: 40d86ef1d4e4
-- Status: Proposed
+- Status: Accepted
 
 ## Context
 
@@ -102,7 +102,8 @@ The Claude server becomes an agent behind the broker.
 - One command runs at a time in each session. Several sessions work in parallel.
 - It keeps the language detection of the replies.
 - It loses TLS and authentication. It listens on `127.0.0.1`, port SERVER_PORT (38444).
-- It loses `POST /session/start`, `stop`, `restart`, `POST /server/restart` and `GET /status`. The session stream, the broker and Docker replace them.
+- It loses `POST /session/start`, `stop`, `restart` and `POST /server/restart`. The session stream, the broker and Docker replace them.
+- It keeps `GET /status` as an operation of the agent API. `AgentStatus` replaces the content of `ServerStatus`.
 
 ### Deployment
 
