@@ -322,3 +322,5 @@
 - 20261115-43 Nestor 9c7533a8698a The system has no systemd start units; Docker starts the containers at boot by the restart policy
 - 20261115-44 Nestor 9c7533a8698a The voice client uses no GPU
 - 20261115-45 Nestor 9c7533a8698a The Agent Broker repository is private; CI of voice_code skips the tests that need its files
+- 20261115-46 Nestor 26e00c210948 After a 404 for a command the voice client drops the command and says so; it does not send it to the new session
+- 20261115-47 Nestor 26e00c210948 The Claude server makes the session ID of the agent API itself; it is not a Claude session ID

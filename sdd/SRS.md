@@ -83,7 +83,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 #### REQ-020 — Transcription by the audio service
 
 - **Basic Flow:** The voice client shall get the text of each utterance from the audio service at AUDIO_SERVICE_URL (`http://127.0.0.1:38445`), on the local machine. It shall send the utterance as WAV, 16 kHz mono, with the model `auto`. It shall load no speech recognition model.
-- **Alternative Flow:** The audio service answers `429` → the voice client tries again until DELIVERY_TIMEOUT (30 s) ends.
+- **Alternative Flow:** The audio service answers `429` → the voice client tries again until DELIVERY_TIMEOUT (30 s) ends. It waits the time of the header `Retry-After` before each try.
 - **Exception Flow:** The audio service is not reachable or answers with an error → the voice client speaks the message "error", drops the utterance and logs an ERROR.
 
 #### REQ-022 — Vocabulary
@@ -447,7 +447,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-154 — Stable session ID
 
-- **Basic Flow:** The Claude server shall keep the session ID of the agent API for the whole life of a session. This applies also when `/clear` or a failed resume gives a new Claude session ID (REQ-111, REQ-137).
+- **Basic Flow:** The Claude server shall make the session ID of the agent API itself when it creates a session. This ID is not a Claude session ID. The Claude server shall keep it for the whole life of the session. This applies also when `/clear` or a failed resume gives a new Claude session ID (REQ-111, REQ-137).
 
 #### REQ-155 — Delete a session
 
@@ -574,7 +574,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 - **Trigger:** The voice client starts, or the current agent changes.
 - **Basic Flow:** The voice client shall use the session ID that its state folder holds for the current agent. It shall send all commands to this session. It shall keep one session ID for each agent. A change to another session of the same agent is out of scope.
 - **Alternative Flow:**
-  - The state folder holds no session ID for the agent, or the session is gone → the voice client creates a session. The session is gone when the Agent Broker answers `404` for the session stream or for a command. The session gets the client ID CLIENT_ID (`voice_code`) and the workspace WORKSPACE (`voice_code_workspace`). The voice client stores the new session ID for the agent. **MISSING:** if the voice client sends a command again to the new session after a `404` for that command.
+  - The state folder holds no session ID for the agent, or the session is gone → the voice client creates a session. The session is gone when the Agent Broker answers `404` for the session stream or for a command. The session gets the client ID CLIENT_ID (`voice_code`) and the workspace WORKSPACE (`voice_code_workspace`). The voice client stores the new session ID for the agent. After a `404` for a command, the voice client drops that command and says so. It does not send the command to the new session.
   - The new session uses the default value of WORKSPACE (`voice_code_workspace`) → the voice client sends `force`. For another value, it does not send `force`.
 
 ---

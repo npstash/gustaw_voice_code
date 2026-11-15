@@ -298,7 +298,7 @@ Speech to text:
 - The voice client sends no language. The audio service detects the language of each clip (REQ-007).
 - The voice client always asks for `verbose_json`. It uses the `text` of the result. It writes the detected language to the log at DEBUG.
 - The audio service is not reachable or answers with an error: the voice client speaks the message "error", drops the utterance and logs an ERROR (REQ-020).
-- The audio service answers `429`: the voice client tries again until DELIVERY_TIMEOUT (30 s) ends. **MISSING:** the interval of these tries.
+- The audio service answers `429`: the voice client tries again until DELIVERY_TIMEOUT (30 s) ends. It waits the time of the header `Retry-After` before each try.
 
 Owner check:
 
@@ -318,7 +318,7 @@ Agent client:
 - AGENT (`claude`) gives the default agent. A numbered command in the command channel changes the current agent (REQ-141, UI-02). The state folder holds the current agent.
 - The state folder holds one session ID for each agent.
 - For the current agent, the voice client takes the stored session ID. If it has none, or the session is gone, it creates a session and stores the new ID (REQ-142).
-- The session is gone when the Agent Broker answers `404` for the session stream or for a command.
+- The session is gone when the Agent Broker answers `404` for the session stream or for a command. After a `404` for a command, the voice client drops that command and says so (REQ-142).
 - The command-line mode selects the agent and the session with the same rules.
 - The workspace of a new session is WORKSPACE (`voice_code_workspace`), one value for each agent. For this default value only, the voice client sends `force`.
 - One session client is open at a time. After a change of agent, the old session client stays until it expects no more events. Then it closes (section 7.8).
@@ -349,7 +349,7 @@ Speech output:
 | `GET /config`, `GET /config/{key}`, `PUT /config/{key}` | The configuration of the server (section 8.5, REQ-106, REQ-107). |
 
 - The Claude server has no operation that restarts it. The Agent Broker restarts its container `claude_code_server` through Docker.
-- The session ID of the agent API does not change during the life of a session. `/clear` or a failed resume gives a new Claude session ID (REQ-111, REQ-137). The server then writes the session ID of the agent API and the client ID into the tag of the new Claude session.
+- The Claude server makes the session ID of the agent API itself at the creation of a session. It is not a Claude session ID. It does not change during the life of the session. `/clear` or a failed resume gives a new Claude session ID (REQ-111, REQ-137). The server then writes the session ID of the agent API and the client ID into the tag of the new Claude session.
 
 **Voice client: Agent Broker.** The voice client uses the client library of the Agent Broker ([DESIGN of the Agent Broker][broker], sections 6.1 and 6.4). HTTPS to BROKER_URL (`https://localhost:38443`), with the login of the vault entry `Agent Broker API 01` (section 8.6). The voice client trusts the certificate of the Agent Broker (section 9.2). It uses:
 
@@ -899,7 +899,7 @@ flowchart TD
 - The session workspaces are mounted at WORKSPACE_ROOT (`/workspaces`), beside the image layout under `/workspace`.
 - Base image: `ubuntu:26.04`. Python 3.14 of Ubuntu; a venv with the pinned requirements.
 - The Compose file is `compose.yaml` in the voice_code folder. It names the images, the containers, the restart policy, the mounts and the network.
-- Each host path in `compose.yaml` is a fixed path, relative to the voice_code folder.
+- The host path of the workspaces in `compose.yaml` is a fixed path, relative to the voice_code folder. The vault has no fixed path: `update.sh` finds the vault folder with `dependencies.txt` and gives it to Compose.
 
 | Mount (host → container) | Container |
 | --- | --- |
