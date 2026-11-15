@@ -304,3 +304,21 @@
 - 20261115-25 Nestor 40d86ef1d4e4 A host folder of workspaces is mounted as the workspace root of the Claude server
 - 20261115-26 Nestor 40d86ef1d4e4 The images take the client library, the schema and the certificate of the Agent Broker from its folder that dependencies.txt gives
 - 20261115-27 Nestor 40d86ef1d4e4 The voice client logs in to the Agent Broker with a copy of the broker login in vault-voice_code; the server login and the TLS key of the Claude server are removed
+- 20261115-28 Nestor 9c7533a8698a DELETE of a session removes the stored Claude chat and ends its open process
+- 20261115-29 Nestor 9c7533a8698a The session ID of the agent API stays the same for the whole life of a session, also after /clear or a failed resume; the Claude server keeps it in the tag of the Claude session beside the client ID and keeps no file of its own
+- 20261115-30 Nestor 9c7533a8698a The restart limit of the Claude server counts the failures of each session separately
+- 20261115-31 Nestor 9c7533a8698a The silence restart ends only the process of that session
+- 20261115-32 Nestor 9c7533a8698a A change of the model or the effort applies to each open session
+- 20261115-33 Nestor 9c7533a8698a A numbered command in the command channel changes the current agent; the voice client does not interpret the text of a command
+- 20261115-34 Nestor 9c7533a8698a The command channel starts, stops and restarts the current agent through the Agent Broker; the server configuration and the server log levels act on the current agent
+- 20261115-35 Nestor 9c7533a8698a The command-line mode selects the agent and the session with the same rules as the bot
+- 20261115-36 Nestor 9c7533a8698a The answer 503 agent_unavailable of the Agent Broker is the reason unreachable; the voice client waits and tries again until the delivery timeout
+- 20261115-37 Nestor 9c7533a8698a A stored session is gone when the Agent Broker answers 404 for the session stream or for a command; the voice client then creates a session
+- 20261115-38 Nestor 9c7533a8698a The voice client keeps the current agent and one session ID for each agent in one JSON file in its state folder
+- 20261115-39 Nestor 9c7533a8698a When the audio service is not reachable or answers with an error, the voice client speaks an error message, drops the utterance and logs an ERROR; for 429 it tries again until the delivery timeout
+- 20261115-40 Nestor 9c7533a8698a The owner check is on only when an owner identity is set and the owner filter is enabled; when it is off, the voice client sends no speakers field and accepts each speaker
+- 20261115-41 Nestor 9c7533a8698a With the owner check on, the voice client drops the command of another identity with no spoken message and logs it at INFO
+- 20261115-42 Nestor 9c7533a8698a The owner check comes before the guard; the guard does not get speech that the owner check drops
+- 20261115-43 Nestor 9c7533a8698a The system has no systemd start units; Docker starts the containers at boot by the restart policy
+- 20261115-44 Nestor 9c7533a8698a The voice client uses no GPU
+- 20261115-45 Nestor 9c7533a8698a The Agent Broker repository is private; CI of voice_code skips the tests that need its files

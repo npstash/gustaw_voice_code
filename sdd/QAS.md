@@ -63,7 +63,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Stimulus:** The process of an open session ends. The end after SESSION_CLOSE_GRACE (60 s) does not count.
 - **Environment:** Normal operation, with or without an open command.
 - **Artifact:** Claude server: session and its watchdog
-- **Response:** The server resumes the session after each value of CLAUDE_RESTART_BACKOFF (1, 5, 30 s) in turn. After more than CLAUDE_MAX_RESTARTS (3) failures in CLAUDE_RESTART_WINDOW (10 min), it stops the retries, logs an ERROR and sends a notice. **MISSING:** if the limit counts the failures of each session or of all sessions.
+- **Response:** The server resumes the session after each value of CLAUDE_RESTART_BACKOFF (1, 5, 30 s) in turn. After more than CLAUDE_MAX_RESTARTS (3) failures in CLAUDE_RESTART_WINDOW (10 min), it stops the retries, logs an ERROR and sends a notice. The limit counts the failures of each session separately.
 - **Response measure:** First resume after the first value of CLAUDE_RESTART_BACKOFF (1, 5, 30 s). No retry after the limit.
 - **Related ADR:** —
 - **Verification (test):** `test_crash_resumes_session_and_fails_open_command`, `test_repeated_crashes_stop_the_retries`, `test_failed_resume_starts_new_session_and_sends_the_command_again`
@@ -74,9 +74,9 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Source of stimulus:** Claude Code
 - **Stimulus:** Sends no event for SILENCE_RESTART (3600 s) while a command is open.
 - **Environment:** A command is open.
-- **Artifact:** Claude server: session and its watchdog; the restart policy of Docker Compose
-- **Response:** The server sends a notice of kind `command_dropped`, logs an ERROR and ends with RESTART_EXIT_CODE (3). Docker starts the container again (REQ-152). The server resumes the session when a stream names it. The dropped command is not sent again. **MISSING:** the effect on the other sessions.
-- **Response measure:** Restart at SILENCE_RESTART (3600 s) after the last event. The dropped command runs 0 more times.
+- **Artifact:** Claude server: session and its watchdog
+- **Response:** The server sends a notice of kind `command_dropped`, logs an ERROR and ends the process of that session. The other sessions continue. The server resumes the session as REQ-148 says. The dropped command is not sent again.
+- **Response measure:** End of the process at SILENCE_RESTART (3600 s) after the last event. The dropped command runs 0 more times.
 - **Related ADR:** —
 - **Verification (test):** `test_silence_check_drops_command_and_restarts`
 
@@ -87,7 +87,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Stimulus:** The session stream breaks.
 - **Environment:** Normal operation. A reply can be ready while the client is not connected.
 - **Artifact:** Voice client: server layer and watchdog; the Agent Broker; Claude server: event hub
-- **Response:** The client speaks "unreachable" one time and connects again every RECONNECT_INTERVAL (5 s). At each connection, the Claude server sends the state of the session. Then it sends the last reply one time, if it is not older than REPLY_REPLAY (600 s) and no stream got it. REPLY_REPLAY is defined in the [DESIGN of the Agent Broker](https://github.com/npstash/gustaw_agent_broker/blob/main/sdd/DESIGN.md), section 12. **MISSING:** if the client library of the Agent Broker uses RECONNECT_INTERVAL.
+- **Response:** The client speaks "unreachable" one time and connects again every RECONNECT_INTERVAL (5 s). At each connection, the Claude server sends the state of the session. Then it sends the last reply one time, if it is not older than REPLY_REPLAY (600 s) and no stream got it. RECONNECT_INTERVAL is a value of the client library. The [DESIGN of the Agent Broker](https://github.com/npstash/gustaw_agent_broker/blob/main/sdd/DESIGN.md), section 12, defines RECONNECT_INTERVAL and REPLY_REPLAY.
 - **Response measure:** Interval between tries = RECONNECT_INTERVAL (5 s). A reply not older than REPLY_REPLAY (600 s) reaches the client 1 time.
 - **Related ADR:** [ADR-20261003-server_client_split](adr/ADR-20261003-server_client_split.md)
 - **Verification (test):** `test_reconnect_after_the_stream_breaks`, `test_server_not_reachable`, `test_server_not_reachable_is_spoken_once`, `test_last_reply_replay`, `test_reply_too_old_is_not_replayed`
@@ -103,18 +103,6 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Response measure:** Interval between tries = VOICE_REJOIN (10 s)
 - **Related ADR:** —
 - **Verification (test):** **MISSING:** no automatic test. `test_voice_presence_joins_for_allowed_users_and_leaves_when_empty` covers only the presence.
-
-## QAS-009 — Request from another machine
-
-- **Quality attribute:** Security
-- **Source of stimulus:** A program on another machine in the network
-- **Stimulus:** Sends a request to the port SERVER_PORT (38444) of the target machine.
-- **Environment:** The Claude server listens only on `127.0.0.1`, with no authentication (REQ-151). The Agent Broker authenticates the clients.
-- **Artifact:** Claude server: API
-- **Response:** The request does not reach the Claude server.
-- **Response measure:** Requests from another machine that have an effect = 0
-- **Related ADR:** [ADR-20261115-service_split](adr/ADR-20261115-service_split.md)
-- **Verification (test):** **MISSING:** a test of the listen address.
 
 ## QAS-010 — Identity of the Agent Broker
 
@@ -192,6 +180,18 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Related ADR:** [ADR-20261027-move_to_nuc15](adr/ADR-20261027-move_to_nuc15.md), [ADR-20261115-service_split](adr/ADR-20261115-service_split.md)
 - **Verification (test):** `test_qas_015_start_time` (target machine).
 
+## QAS-016 — Request from another machine
+
+- **Quality attribute:** Security
+- **Source of stimulus:** A program on another machine in the network
+- **Stimulus:** Sends a request to the port SERVER_PORT (38444) of the target machine.
+- **Environment:** The Claude server listens only on `127.0.0.1`, with no authentication (REQ-151). The Agent Broker authenticates the clients.
+- **Artifact:** Claude server: API
+- **Response:** The request does not reach the Claude server.
+- **Response measure:** Requests from another machine that have an effect = 0
+- **Related ADR:** [ADR-20261115-service_split](adr/ADR-20261115-service_split.md)
+- **Verification (test):** **MISSING:** a test of the listen address.
+
 ---
 
 ## Scenario register
@@ -203,16 +203,16 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 | QAS-003 | Performance | ≤ EVENT_PUSH_MAX (0.5 s) | — | **MISSING** |
 | QAS-004 | Reliability | 1 run | ADR-20261003-server_client_split | yes |
 | QAS-005 | Availability | backoff, limit | — | yes |
-| QAS-006 | Availability | restart at SILENCE_RESTART (3600 s) | — | yes |
+| QAS-006 | Availability | end of the process at SILENCE_RESTART (3600 s) | — | yes |
 | QAS-007 | Availability | RECONNECT_INTERVAL (5 s), 1 replay | ADR-20261003-server_client_split | yes |
 | QAS-008 | Availability | VOICE_REJOIN (10 s) | — | **MISSING** |
-| QAS-009 | Security | 0 effects | ADR-20261115-service_split | **MISSING** |
 | QAS-010 | Security | 0 accepted | ADR-20261115-service_split | **MISSING** |
 | QAS-011 | Security | 0 secret values | — | partial |
 | QAS-012 | Modifiability | 0 server changes | ADR-20261003-server_client_split, ADR-20261115-service_split | review |
 | QAS-013 | Testability | 0 such tests in CI | ADR-20261003-server_client_split | yes |
 | QAS-014 | Performance | NOISE_SPEECH_MAX (1%), 0 splits, END_TOLERANCE | ADR-20261027-move_to_nuc15 | target machine |
 | QAS-015 | Availability | ≤ START_MAX (60 s) | ADR-20261027-move_to_nuc15, ADR-20261115-service_split | target machine |
+| QAS-016 | Security | 0 effects | ADR-20261115-service_split | **MISSING** |
 
 ## Default values
 
@@ -230,8 +230,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 | END_TOLERANCE | **MISSING** | ms | — | Maximum error of the detected end of speech; set after the first target test |
 | START_MAX | 60 | s | — | Maximum time to load all models at start |
 | CLAUDE_RESTART_BACKOFF | 1, 5, 30 | s | server `watchdog.claude_restart_backoff_s` | Waits before the resumes after a crash |
-| CLAUDE_MAX_RESTARTS | 3 | — | server `watchdog.claude_max_restarts` | Maximum failures in CLAUDE_RESTART_WINDOW |
+| CLAUDE_MAX_RESTARTS | 3 | — | server `watchdog.claude_max_restarts` | Maximum failures of one session in CLAUDE_RESTART_WINDOW |
 | CLAUDE_RESTART_WINDOW | 10 | min | — | Time window of CLAUDE_MAX_RESTARTS |
-| SILENCE_RESTART | 3600 | s | server `claude.silence_restart_s` | Time without SDK events that restarts the server |
-| RECONNECT_INTERVAL | 5 | s | client `server.reconnect_s` | Interval of the reconnect tries |
+| SILENCE_RESTART | 3600 | s | server `claude.silence_restart_s` | Time without SDK events that ends the process of a session |
 | VOICE_REJOIN | 10 | s | client `watchdog.voice_rejoin_s` | Interval of the voice rejoin tries |

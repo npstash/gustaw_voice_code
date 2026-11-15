@@ -32,7 +32,7 @@ Each item is open. When an item is done, remove it and record the decisions in [
 ## Bring-up on nuc15
 
 - Done 2026-10-28: Docker, the enrolment of nuc15 in `vault-voice_code`, the host folder of the working repository, both images, the models, the target tests, the first start of both parts and a command from the command-line mode.
-- Both launchers run by hand (`nohup`). The start units are not installed. The owner installs them by hand ([INSTRUCTIONS.md](../INSTRUCTIONS.md), section 8).
+- Both launchers run by hand (`nohup`). Step 5 replaces them: Docker starts the containers at boot with the restart policy.
 - Test a spoken command in the car.
 
 ## Open question: `run.sh cli --voice`
@@ -52,6 +52,7 @@ Each item is one work package in voice_code. The steps are the "Order of the imp
 - `hub`: the streams of each session, the last reply of each session, the agent stream with the lifecycle and log events. DESIGN 5.1, 6.1, 7.3.
 - Watchdog and silence restart for the process of each session. DESIGN 7.4, 7.5.
 - Remove the old API, TLS, authentication, `certtool` and the certificate file from `common` and the Claude server. DESIGN 5.1, 6.1, 6.2.
+- Select by the conventions of the code: the configuration keys of WORKSPACE_ROOT and SESSION_CLOSE_GRACE; the path of the Agent Broker files in the image. DESIGN 8.5, 9.5, 12.
 
 ### Step 3: voice client, agent client
 
@@ -59,33 +60,38 @@ Each item is one work package in voice_code. The steps are the "Order of the imp
 - Agent client with the broker client and the session client of the client library, in place of `server_client`; the certificate of the Agent Broker. DESIGN 5.2, 6.1, 9.2.
 - Session of the agent AGENT: the stored session ID; a new session when none is stored or the session is gone; WORKSPACE with `force`. DESIGN 5.2, 8.2.
 - Command delivery, reconnect and reply replay through the Agent Broker; the lifecycle and log events of the broker stream. DESIGN 7.1, 7.2, 7.3.
-- Menus (status, log levels, server configuration) and the command-line mode through the Agent Broker. DESIGN 6.1, 7.7.
+- Menus (status, start, stop and restart of the current agent, log levels, server configuration) and the command-line mode through the Agent Broker. DESIGN 6.1, 7.7.
+- Select by the conventions of the code: the configuration keys of AGENT, CLIENT_ID, WORKSPACE and BROKER_URL; the module name of the agent client; the name of the state file. DESIGN 5.2, 8.2, 8.5, 8.7, 12.
 
 ### Step 4: transcriber provider over HTTP
 
 - Transcriber provider: the request to the audio service with the fields and the preferences of section 6.1. DESIGN 5.2, 6.1.
 - Remove the Whisper code, the Whisper models, their download, OpenVINO and its cache from the voice client. DESIGN 5.2, 8.5, 8.7, 9.3.
 - Target test of QAS-001 with the audio service. DESIGN 9.4.
+- Remove the GPU device files, the group setting `RENDER_GID` of `.env` and the Intel GPU runtime from the voice client. Verify that no other part of the voice client uses the GPU. DESIGN 9.2, 9.3.
+- Select by the conventions of the code: the configuration key of AUDIO_SERVICE_URL; the module name of the transcriber. DESIGN 5.2, 8.5, 12.
 
 ### Step 5: Compose, `update.sh`, removal of the launcher
 
 - `compose.yaml`: both containers, the restart policy `unless-stopped`, the container name `claude_code_server`, the mount of the workspaces. DESIGN 9.2, 9.5.
 - `update.sh`: pull, build, `docker compose up -d`. DESIGN 6.1, 7.6.
 - Remove the launcher loop from `run.sh` of both components; update [INSTRUCTIONS.md](../INSTRUCTIONS.md). DESIGN 6.1, 8.7, 9.
+- Remove the systemd start units: `deployment/install_units.sh`, `deployment/remove_units.sh` and their references. DESIGN 9.2.
+- `compose.yaml` with fixed paths, relative to the voice_code folder; the workspaces at `../../../claude-code`. DESIGN 9.5.
+- CI skips the tests that need the files of the Agent Broker. DESIGN 9.4.
 
 ### Step 6: agent selection
 
-- Current agent in the state folder; the slash command that changes the agent; the close of the old session client. DESIGN 5.2, 7.8, 8.2.
+- Current agent in the state file; the Agent command of the command channel (menu 6); the close of the old session client. DESIGN 5.2, 7.8, 8.2.
 
-### Step 7: denoiser provider
+### Step 7: denoiser provider and segmenter provider
 
 - Denoiser provider with DENOISER_PROVIDER and the provider `none`. DESIGN 5.2, 7.1.
+- Segmenter provider with SEGMENTER_PROVIDER and the provider `silero`. DESIGN 5.2.
+- Select by the conventions of the code: the configuration keys of DENOISER_PROVIDER and SEGMENTER_PROVIDER; the module name of the denoiser. DESIGN 5.2, 8.5, 12.
 
 ### Step 8: owner check
 
-- Owner check with OWNER_IDENTITY and `speakers=identify`; the rejection with a spoken message. DESIGN 5.2, 6.1, 8.4.
-
-### No step in the ADR: segmenter provider
-
-- Segmenter provider with SEGMENTER_PROVIDER and the provider `silero`. DESIGN 5.2.
-- **MISSING:** the step of this package. The order of the implementation in the ADR does not name the segmenter provider.
+- Owner check with OWNER_IDENTITY, OWNER_FILTER_ENABLED and `speakers=identify`; the drop and the rejection; the owner check before the guard. DESIGN 5.2, 6.1, 8.4.
+- Write the key and the English and Polish texts of the spoken message for "identification not possible". DESIGN 8.4.
+- Select by the conventions of the code: the configuration keys of OWNER_IDENTITY and OWNER_FILTER_ENABLED; the module name of the owner check. DESIGN 5.2, 8.5, 12.
