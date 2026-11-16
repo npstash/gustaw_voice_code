@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Launcher of the project common.
 #   run.sh test [pytest args]   install the dev requirements and run the tests
-#   run.sh cert [args]          make a new server key pair (DESIGN.md, section 9.2)
 set -euo pipefail
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$dir"
@@ -24,12 +23,8 @@ case "${1:-}" in
         .venv/bin/python -m pip install --quiet -r requirements-dev.txt
         exec .venv/bin/python -m pytest tests "$@"
         ;;
-    cert)
-        shift
-        exec .venv/bin/python -m voice_code_common.certtool "$@"
-        ;;
     *)
-        echo "usage: run.sh test | cert [--vault-home DIR] [--entry NAME] [--cert FILE] [--days N]" >&2
+        echo "usage: run.sh test [pytest args]" >&2
         exit 2
         ;;
 esac

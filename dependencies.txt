@@ -11,3 +11,8 @@
 ../../vaults/vault-voice_code
 ../vault-voice_code
 ./vault-voice_code
+
+[gustaw_agent_broker]
+../gustaw/gustaw_agent_broker
+../gustaw_agent_broker
+./gustaw_agent_broker

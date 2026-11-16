@@ -1,8 +1,0 @@
-# Configuration of certtool: a new key pair for the Claude server (DESIGN.md, section 9.2).
-# Relative paths start at the folder of the project common.
-cert:
-  file: tls/server.crt
-credentials:
-  vault: vault-voice_code            # the name of the vault; dependencies.txt finds it
-  secrets:
-    tls_private_key: {entry: "Voice Code server TLS 01", key: private_key}
