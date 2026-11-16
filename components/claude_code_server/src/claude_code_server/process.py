@@ -133,7 +133,7 @@ class ProcessContext:
     clock: Callable[[], float]
     sleep: Callable[[float], Awaitable[None]]
     spawn: Callable[[Coroutine[object, object, None]], asyncio.Task[None]]  # a task that ends at shutdown
-    set_config: Callable[[str, JsonValue], JsonValue] | None = None
+    set_config: Callable[[str, JsonValue, str], JsonValue] | None = None   # key, value, origin session
 
 
 class SessionProcess:
@@ -711,10 +711,12 @@ class SessionProcess:
             return
         value = slash.args.split()[0]
         try:
-            self._ctx.set_config(key, value)
+            self._ctx.set_config(key, value, self.session_id)
         except Exception as exc:  # noqa: BLE001 - for example a value that the validator refuses
             log.warning("Session %s: %s was not saved: %s", self.session_id, key, exc)
             return
+        if key == "claude.effort":
+            self._pending_effort = None     # an effort that waits is older than the value of this session
         log.info("Session %s: %s is now %s", self.session_id, key, value)
 
     # --- watchdog ---------------------------------------------------------------

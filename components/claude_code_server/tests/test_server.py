@@ -871,6 +871,38 @@ def test_model_and_effort_apply_to_each_open_session(tmp_path: Path) -> None:
     assert events == [events[0]]                          # no reply and no state change for a setting
 
 
+def test_slash_setting_reaches_the_other_sessions_not_the_origin(tmp_path: Path) -> None:
+    """/effort typed in a session: the other open sessions get it. The origin session gets it only one time."""
+    behaviour = Behaviour()
+
+    def respond(client: FakeClient, prompt: str) -> list[Message]:
+        sid = client.session_id
+        if prompt.startswith("/effort"):
+            return [init(sid), result(sid, f"Set effort level to {prompt.split()[1]} (this session only)")]
+        return [init(sid), result(sid, "ok")]
+
+    behaviour.answer = respond
+
+    async def scenario() -> list[FakeClient]:
+        async with Harness(tmp_path, behaviour) as h:
+            first, second = await h.create("x"), await h.create("y")
+            await h.session_stream(first)
+            await h.session_stream(second)
+            _, status, body = await h.command(first, "/effort high", mode="text")
+            assert status == 202, body
+            await h.idle(first)
+            await asyncio.sleep(0.2)
+            await h.idle(second)
+            return list(behaviour.clients)
+
+    clients = run(scenario())
+    by_session = {client.session_id: client for client in clients}
+    assert len(clients) == 2
+    origin = next(client for client in clients if client.prompts and client.prompts[0] == "/effort high")
+    other = next(client for client in clients if client is not origin)
+    assert origin.prompts == ["/effort high"] and other.prompts == ["/effort high"], by_session.keys()
+
+
 def test_slash_commands_have_no_prefix_done_and_unknown(tmp_path: Path) -> None:
     behaviour = Behaviour()
 

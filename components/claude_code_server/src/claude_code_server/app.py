@@ -162,15 +162,17 @@ class Server:
         await self.sessions.apply_setting(key, value)
         return value
 
-    def keep_config(self, key: str, value: JsonValue) -> JsonValue:
-        """Save a value that a session got from a slash command. The same path as ``set_config``.
+    def keep_config(self, key: str, value: JsonValue, origin: str) -> JsonValue:
+        """Save a value that the session ``origin`` got from a slash command. The same path as ``set_config``.
+
+        The session ``origin`` has the value already: the open sessions get it, but not this one.
 
         The callback has no ``await``: the task that applies the value to the open sessions
         runs in the background.
         """
         value = self._store(key, value)
         if key in ("claude.model", "claude.effort"):
-            task = asyncio.get_running_loop().create_task(self.sessions.apply_setting(key, value))
+            task = asyncio.get_running_loop().create_task(self.sessions.apply_setting(key, value, origin))
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)
         return value

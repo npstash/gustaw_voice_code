@@ -117,14 +117,16 @@ class Rig:
         self.hub = RecordingHub(self.timer.clock)
         self.store = FakeChatStore()
         self.catalogue = Catalogue(self.store, root, now=lambda: T0)
+        self.set_by: list[tuple[str, str]] = []     # the settings that a session kept: (key, origin)
         self.sessions = Sessions(
             hub=self.hub, catalogue=self.catalogue, get=self.config.__getitem__,
             env=lambda: {"CLAUDE_CODE_OAUTH_TOKEN": "token"}, detect=fake_detect, set_config=self._set,
             client_factory=lambda options: FakeClient(options, self.behaviour),
             clock=self.timer.clock, sleep=self.timer.sleep)
 
-    def _set(self, key: str, value: JsonValue) -> JsonValue:
+    def _set(self, key: str, value: JsonValue, origin: str) -> JsonValue:
         self.config[key] = value
+        self.set_by.append((key, origin))
         return value
 
     def _chat_file(self, client: FakeClient) -> None:
@@ -930,6 +932,29 @@ def test_command_before_the_waiting_effort(root: Path) -> None:
         reply = rig.hub.last_reply(sid)
         assert reply is not None and reply.body["command_id"] == second and reply.body["message"] == "two"
         assert client.prompts == ["first", "second", "/effort high"] and rig.sessions.state(sid) == "idle"
+        await rig.sessions.shutdown()
+    run(scenario)
+
+
+def test_own_effort_replaces_the_waiting_effort(root: Path) -> None:
+    """/effort of the session is newer than an effort that waits: the session does not send the older value."""
+    async def scenario() -> None:
+        rig = Rig(root)
+        rig.behaviour.answer = no_result
+        sid = await rig.create()
+        await rig.command(sid, "/effort low")
+        await rig.sessions.apply_setting("claude.effort", "high", "other-session")   # waits: the session is working
+        client = rig.clients[0]
+        client.send(result(client.session_id, "Set effort level to low"))
+        await settle()
+        assert client.prompts == ["/effort low"] and rig.sessions.state(sid) == "idle"
+        assert rig.set_by == [("claude.effort", sid)] and rig.config["claude.effort"] == "low"
+        await rig.sessions.apply_setting("claude.effort", "high", sid)               # the origin gets no command
+        await settle()
+        assert client.prompts == ["/effort low"]
+        await rig.sessions.apply_setting("claude.effort", "high")                    # no origin: each session
+        await settle()
+        assert client.prompts == ["/effort low", "/effort high"]
         await rig.sessions.shutdown()
     run(scenario)
 

@@ -67,8 +67,11 @@ class SessionManager(Protocol):
         """End the process, delete the session and end its streams. Give False if it does not exist."""
         ...
 
-    async def apply_setting(self, key: str, value: JsonValue) -> None:
-        """Apply ``claude.model`` or ``claude.effort`` to each open process. Ignore other keys."""
+    async def apply_setting(self, key: str, value: JsonValue, origin: str | None = None) -> None:
+        """Apply ``claude.model`` or ``claude.effort`` to each open process. Ignore other keys.
+
+        Skip the session ``origin``: it ran the slash command that gave the value.
+        """
         ...
 
     def set_detector(self, detect: Detect) -> None:
@@ -105,7 +108,7 @@ class Sessions(SessionManager):
         get: Callable[[str], JsonValue],
         env: Callable[[], dict[str, str]],
         detect: Detect,
-        set_config: Callable[[str, JsonValue], JsonValue] | None = None,
+        set_config: Callable[[str, JsonValue, str], JsonValue] | None = None,
         client_factory: Callable[[ClaudeAgentOptions], AgentClient] = ClaudeSDKClient,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -222,11 +225,12 @@ class Sessions(SessionManager):
         self._hub.forget(session_id)            # this also ends the streams
         return True
 
-    async def apply_setting(self, key: str, value: JsonValue) -> None:
+    async def apply_setting(self, key: str, value: JsonValue, origin: str | None = None) -> None:
         if key not in ("claude.model", "claude.effort"):
             return
-        for process in list(self._processes.values()):
-            await process.apply_setting(key, value)
+        for session_id, process in list(self._processes.items()):
+            if session_id != origin:
+                await process.apply_setting(key, value)
 
     def set_detector(self, detect: Detect) -> None:
         self._detect = detect
