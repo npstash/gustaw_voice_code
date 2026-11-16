@@ -6,7 +6,8 @@
 #   launcher.sh <part> build         build the image one time, from the current commit
 #   launcher.sh <part> download      one run of the model download in the container (voice client)
 # <part> is claude_code_server or discord_voice_code.
-# The loop: exit code 0 stops the launcher, 3 restarts at once, another code restarts after 10 seconds.
+# The loop: exit code 0 stops the launcher. Another code restarts the container after 10 seconds.
+# Only the voice client has the exit code 3: it restarts at once. The Claude server has no such exit code.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 project="$(dirname "$here")"                       # the voice_code folder
@@ -108,7 +109,7 @@ while true; do
     note "the $service ended with exit code $code"
     case $code in
         0) exit 0 ;;
-        3) ;;
+        3) [[ "$service" == client ]] || sleep 10 ;;
         *) sleep 10 ;;
     esac
 done

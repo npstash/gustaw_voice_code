@@ -1,23 +1,33 @@
+"""Tests of the agent API: the real aiohttp app on 127.0.0.1 with a fake Claude SDK client and a fake session store."""
+from __future__ import annotations
+
 import asyncio
 import io
 import logging
+import os
+import signal
+import threading
 import uuid
-from collections.abc import Callable, Coroutine, Iterator
+from collections.abc import Coroutine, Iterator
 from pathlib import Path
 
+import aiohttp
 import pytest
+from claude_agent_sdk import Message
 
+from claude_code_server import api as api_module
 from claude_code_server import settings
+from claude_code_server import workspace as workspace_module
+from claude_code_server.app import LogForwardHandler, serve
+from claude_code_server.catalogue import ChatInfo, ChatStoreError, decode_tag
 from claude_code_server.git_credential import answer
 from claude_code_server.language import ReplyLanguage
-from claude_code_server import session as session_module
-from claude_code_server.session import check_repo_path, claude_env, looks_like_auth_failure
+from claude_code_server.session import claude_env, looks_like_auth_failure
 from claude_code_server.status import StatusTracker, approval_line, describe_tool
-from claude_agent_sdk import Message, PermissionResultAllow, ToolPermissionContext
+from fake_store import FakeChatStore
+from helpers import Behaviour, Event, FakeClient, Harness, Reply, answer_with, field, init, result
 from voice_code_common import logs, messages
 from voice_code_common.jsontypes import JsonObject, JsonValue
-
-from helpers import Behaviour, Event, FakeClient, Harness, PASSWORD, Reply, USER, field, init, result, text, tool
 
 
 def run[T](coro: Coroutine[object, object, T]) -> T:
@@ -26,373 +36,879 @@ def run[T](coro: Coroutine[object, object, T]) -> T:
 
 @pytest.fixture(autouse=True)
 def own_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # The pytest folders are in the real clone. A fake clone lets the tests use a working repository.
-    monkeypatch.setattr(session_module, "OWN_CLONE", tmp_path / "server-clone")
+    # The pytest folders are in the real clone. A fake clone lets the tests use a workspace root.
+    monkeypatch.setattr(workspace_module, "OWN_CLONE", tmp_path / "server-clone")
 
 
 @pytest.fixture(autouse=True)
 def quiet_logs(tmp_path: Path) -> Iterator[None]:
-    # The default of the committed configuration: only ERROR lines go to the clients.
+    # The default of the committed configuration: only ERROR lines go to the agent stream.
     logs.setup({c: "ERROR" for c in settings.COMPONENTS}, tmp_path / "server.log", settings.COMPONENTS)
     yield
     logs.setup({}, None)
 
 
-def kinds(events: list[Event]) -> list[str]:
-    return [e[0] for e in events]
+def check(name: str, reply: Reply) -> Reply:
+    """Check the body of an answer against the schema of the Agent Broker."""
+    messages.validate(name, reply[1])
+    return reply
 
 
-# --- the main flow ----------------------------------------------------------------------
+def sessions_in(reply: Reply) -> list[JsonObject]:
+    items = reply[1]["sessions"]
+    if not isinstance(items, list):
+        raise AssertionError("sessions is no list")
+    return [item for item in items if isinstance(item, dict)]
+
+
+class FailingStore(FakeChatStore):
+    """A session store that fails."""
+
+    async def list_chats(self) -> list[ChatInfo]:
+        raise ChatStoreError("the store is broken")
+
+
+class BrokenStore(FakeChatStore):
+    """A session store with an error that the server does not expect."""
+
+    async def list_chats(self) -> list[ChatInfo]:
+        raise RuntimeError("not expected")
+
+
+# --- /status -------------------------------------------------------------------------
+
+def test_status(tmp_path: Path) -> None:
+    async def scenario() -> tuple[Reply, Reply]:
+        async with Harness(tmp_path) as h:
+            first = check("AgentStatus", await h.call("GET", "/status"))
+            sid = await h.create()
+            await h.session_stream(sid)
+            return first, check("AgentStatus", await h.call("GET", "/status"))
+
+    first, second = run(scenario())
+    assert first[0] == 200 and first[1]["open_sessions"] == 0
+    assert isinstance(first[1]["uptime_s"], int) and field(first[1], "version")
+    assert set(first[1]) == {"uptime_s", "version", "open_sessions"}
+    assert second[1]["open_sessions"] == 1
+
+
+def test_no_tls_and_no_authentication(tmp_path: Path) -> None:
+    async def scenario() -> tuple[Reply, bool]:
+        async with Harness(tmp_path) as h:
+            plain = await h.call("GET", "/status")       # no Authorization header
+            https_failed = False
+            async with aiohttp.ClientSession() as http:
+                try:
+                    async with http.get(h.url.replace("http:", "https:") + "/status", ssl=False):
+                        pass
+                except aiohttp.ClientError:
+                    https_failed = True
+            return plain, https_failed
+
+    plain, https_failed = run(scenario())
+    assert plain[0] == 200
+    assert https_failed
+
+
+# --- sessions ---------------------------------------------------------------------------
+
+def test_create_get_list_session(tmp_path: Path) -> None:
+    async def scenario() -> tuple[Reply, Reply, Reply, Reply, Path]:
+        async with Harness(tmp_path) as h:
+            created = check("Session", await h.call("POST", "/sessions", {"client": "voice_code",
+                                                                            "workspace": "x", "force": True}))
+            other = check("Session", await h.call("POST", "/sessions", {"client": "web", "workspace": "/"}))
+            one = check("Session", await h.call("GET", f"/sessions/{field(created[1], 'id')}"))
+            listed = check("SessionList", await h.call("GET", "/sessions"))
+            return created, other, one, listed, h.root
+
+    created, other, one, listed, root = run(scenario())
+    assert created[0] == 201 and other[0] == 201 and one[0] == 200
+    body = created[1]
+    uuid.UUID(field(body, "id"))
+    assert body["agent"] == "claude" and body["client"] == "voice_code" and body["workspace"] == "x"
+    assert body["workspace_path"] == str((root / "x").resolve()) and body["state"] == "idle"
+    assert body["title"] is None
+    assert (root / "x").is_dir()                         # force made the folder
+    assert other[1]["workspace"] == "." and other[1]["client"] == "web"
+    assert one[1] == body
+    assert {item["id"] for item in sessions_in(listed)} == {body["id"], other[1]["id"]}
+
+
+def test_create_without_force_and_errors(tmp_path: Path) -> None:
+    async def scenario() -> dict[str, Reply]:
+        async with Harness(tmp_path) as h:
+            (h.tmp / "elsewhere").mkdir()
+            (h.root / "link").symlink_to(h.tmp / "elsewhere")
+            (h.root / "have").mkdir()
+            out: dict[str, Reply] = {}
+            out["missing"] = await h.call("POST", "/sessions", {"client": "c", "workspace": "nothing"})
+            out["force_false"] = await h.call("POST", "/sessions", {"client": "c", "workspace": "nothing",
+                                                                    "force": False})
+            out["have"] = await h.call("POST", "/sessions", {"client": "c", "workspace": "./have"})
+            out["nested"] = await h.call("POST", "/sessions", {"client": "c", "workspace": "a/b", "force": True})
+            out["outside"] = await h.call("POST", "/sessions", {"client": "c", "workspace": "../x", "force": True})
+            out["symlink"] = await h.call("POST", "/sessions", {"client": "c", "workspace": "link"})
+            out["no_client"] = await h.call("POST", "/sessions", {"workspace": "x"})
+            out["empty"] = await h.call("POST", "/sessions", {"client": "c", "workspace": ""})
+            out["force_type"] = await h.call("POST", "/sessions", {"client": "c", "workspace": "x", "force": "yes"})
+            out["extra"] = await h.call("POST", "/sessions", {"client": "c", "workspace": "x", "agent": "claude"})
+            out["not_json"] = await h.call("POST", "/sessions", raw="not json")
+            out["no_folder"] = await h.call("GET", "/sessions")
+            return out
+
+    out = run(scenario())
+    assert out["missing"][0] == 404 and out["missing"][1]["error"] == "workspace_not_found"
+    assert out["force_false"][0] == 404
+    assert out["have"][0] == 201 and out["have"][1]["workspace"] == "have"
+    for name in ("nested", "outside", "symlink", "no_client", "empty", "force_type", "extra", "not_json"):
+        assert out[name][0] == 400 and out[name][1]["error"] == "bad_request", name
+    for name in ("missing", "force_false", "nested", "outside", "symlink", "no_client", "empty", "force_type",
+                 "extra", "not_json"):
+        messages.validate("ErrorResponse", out[name][1])
+    assert sessions_in(out["no_folder"]) != []           # the session of "have" only
+
+
+def test_unknown_session_gives_404(tmp_path: Path) -> None:
+    async def scenario() -> dict[str, Reply]:
+        async with Harness(tmp_path) as h:
+            sid = str(uuid.uuid4())
+            body: JsonValue = {"id": str(uuid.uuid4()), "text": "hi"}
+            out: dict[str, Reply] = {}
+            out["get"] = await h.call("GET", f"/sessions/{sid}")
+            out["delete"] = await h.call("DELETE", f"/sessions/{sid}")
+            out["command"] = await h.call("POST", f"/sessions/{sid}/commands", body)
+            out["interrupt"] = await h.call("POST", f"/sessions/{sid}/interrupt")
+            stream = await h.stream(f"/sessions/{sid}/events")
+            out["stream"] = (stream.status, {})
+            return out
+
+    out = run(scenario())
+    for name in ("get", "delete", "command", "interrupt"):
+        assert out[name][0] == 404 and out[name][1]["error"] == "not_found", name
+        messages.validate("ErrorResponse", out[name][1])
+    assert out["stream"][0] == 404
+
+
+def test_unknown_paths_and_old_routes_give_404(tmp_path: Path) -> None:
+    async def scenario() -> list[Reply]:
+        async with Harness(tmp_path) as h:
+            calls = [("GET", "/nothing"), ("PATCH", "/sessions"), ("DELETE", "/status"), ("PUT", "/sessions/x"),
+                     ("POST", "/commands"), ("POST", "/session/start"), ("POST", "/session/stop"),
+                     ("POST", "/session/restart"), ("POST", "/server/restart")]
+            return [await h.call(method, path, {"id": str(uuid.uuid4()), "text": "hi"}) for method, path in calls]
+
+    for status, body in run(scenario()):
+        assert status == 404 and body["error"] == "not_found"
+        messages.validate("ErrorResponse", body)
+
+
+def test_store_failure_gives_503(tmp_path: Path) -> None:
+    async def scenario() -> tuple[Reply, Reply]:
+        async with Harness(tmp_path, store=FailingStore()) as h:
+            return await h.call("GET", "/sessions"), await h.call("GET", "/status")
+
+    listed, status = run(scenario())
+    assert listed[0] == 503 and listed[1]["error"] == "agent_unavailable"
+    messages.validate("ErrorResponse", listed[1])
+    assert status[0] == 200
+
+
+def test_unexpected_error_gives_500_with_an_error_body(tmp_path: Path) -> None:
+    async def scenario() -> tuple[Reply, Reply]:
+        async with Harness(tmp_path, store=BrokenStore()) as h:
+            return await h.call("GET", "/sessions"), await h.call("GET", "/status")
+
+    listed, status = run(scenario())
+    assert listed[0] == 500 and listed[1]["error"] == "agent_unavailable"
+    assert "RuntimeError" in field(listed[1], "message")
+    messages.validate("ErrorResponse", listed[1])
+    assert status[0] == 200                              # the server continues
+
+
+def test_body_that_is_too_large_gives_400(tmp_path: Path) -> None:
+    async def scenario() -> Reply:
+        async with Harness(tmp_path) as h:
+            return await h.call("POST", "/sessions", raw="x" * (1024 ** 2 + 1))
+
+    status, body = run(scenario())
+    assert status == 400 and body["error"] == "bad_request"
+    messages.validate("ErrorResponse", body)
+
+
+def test_session_of_the_store_without_tag(tmp_path: Path) -> None:
+    async def scenario() -> tuple[str, Reply, Reply]:
+        async with Harness(tmp_path) as h:
+            root = h.server.catalogue.root
+            assert root is not None
+            (root / "x").mkdir()
+            outside = h.tmp / "outside"
+            chat = h.store.add(root / "x", title="from the store")
+            h.store.add(outside)                          # C6: not under the root, not listed
+            return (chat, check("SessionList", await h.call("GET", "/sessions")),
+                    check("Session", await h.call("GET", f"/sessions/{chat}")))
+
+    chat, listed, one = run(scenario())
+    items = sessions_in(listed)
+    assert [item["id"] for item in items] == [chat]
+    assert items[0]["client"] is None and items[0]["title"] == "from the store"
+    assert one[0] == 200 and one[1]["id"] == chat
+
+
+def test_first_command_writes_the_tag(tmp_path: Path) -> None:
+    async def scenario() -> tuple[str, list[tuple[str, str]]]:
+        async with Harness(tmp_path) as h:
+            sid = await h.create("x", client="voice_code")
+            stream = await h.session_stream(sid)
+            await h.command(sid, "work")
+            await stream.wait_for(lambda e: e[0] == "reply")
+            await asyncio.sleep(0.1)
+            return sid, list(h.store.tags_written)
+
+    sid, tags = run(scenario())
+    assert len(tags) == 1
+    tag = decode_tag(tags[0][1])
+    assert tag is not None and tag.session == sid and tag.client == "voice_code"
+
+
+def test_delete_session(tmp_path: Path) -> None:
+    async def scenario() -> tuple[Reply, Reply, Reply, int, list[str], bool, JsonValue]:
+        async with Harness(tmp_path) as h:
+            sid = await h.create()
+            stream = await h.session_stream(sid)
+            await h.command(sid, "work")
+            await stream.wait_for(lambda e: e[0] == "reply")
+            await asyncio.sleep(0.1)
+            chats_before = len(h.store.chats)
+            deleted = await h.call("DELETE", f"/sessions/{sid}")
+            await stream.wait_end()
+            again = await h.call("GET", f"/sessions/{sid}")
+            second = await h.call("DELETE", f"/sessions/{sid}")
+            client = h.behaviour.clients[-1]
+            open_sessions = check("AgentStatus", await h.call("GET", "/status"))[1]["open_sessions"]
+            return deleted, again, second, chats_before, list(h.store.chats), client.disconnected, open_sessions
+
+    deleted, again, second, before, chats_after, disconnected, open_sessions = run(scenario())
+    assert deleted == (204, {})
+    assert again[0] == 404 and second[0] == 404
+    assert before == 1 and chats_after == []             # the chat file is removed
+    assert disconnected and open_sessions == 0
+
+
+# --- commands -----------------------------------------------------------------------------
 
 def test_voice_command_gives_status_and_reply(tmp_path: Path) -> None:
-    async def scenario() -> tuple[list[Event], str, str | None, str | None]:
+    async def scenario() -> tuple[list[Event], str, str, FakeClient, Path]:
         async with Harness(tmp_path) as h:
-            await h.connect_events()
-            cid, status, body = await h.command("fix the config file")
+            sid = await h.create()
+            stream = await h.session_stream(sid)
+            cid, status, body = await h.command(sid, "fix the config file")
             assert status == 202 and body == {"id": cid, "status": "accepted"}
-            reply = await h.wait_for(lambda e: e[0] == "reply")
-            await h.wait_for(lambda e: e == ("state", {"state": "idle"}), start=h.events.index(reply))
-            client = h.behaviour.clients[-1]
-            assert client.prompts == ["[Voice mode] This command was spoken. The reply will be spoken."
-                                      "\n\nfix the config file"]
-            assert client.options.permission_mode == "auto"
-            assert client.options.disallowed_tools == ["AskUserQuestion"]
-            assert client.options.include_partial_messages is True
-            assert client.options.env["CLAUDE_CODE_OAUTH_TOKEN"] == "oauth-token"
-            return h.events, cid, h.server.session.session_id, h.server.session.state_file.read()
+            messages.validate("CommandAccepted", body)
+            reply = await stream.wait_for(lambda e: e[0] == "reply")
+            await stream.wait_for(lambda e: e == ("state", {"session": sid, "state": "idle"}),
+                                  start=stream.events.index(reply))
+            return list(stream.events), cid, sid, h.behaviour.clients[-1], h.root.resolve()
 
-    events, cid, sid, saved = run(scenario())
-    statuses = [e[1]["text"] for e in events if e[0] == "status"]
-    assert statuses == ["Let me look at the configuration", "editing config.yaml"]
-    assert ("reply", {"command_id": cid, "message": "All good. The file is fixed.", "language": "en"}) in events
-    assert ("state", {"state": "working"}) in events
-    assert sid == saved and sid is not None
-    for event, body in events:
-        messages.validate_event(event, body)
+    events, cid, sid, client, root = run(scenario())
+    assert events[0] == ("state", {"session": sid, "state": "idle"})
+    assert [e[1]["text"] for e in events if e[0] == "status"] == ["Let me look at the configuration",
+                                                                  "editing config.yaml"]
+    assert ("reply", {"session": sid, "command_id": cid, "message": "All good. The file is fixed.",
+                      "language": "en"}) in events
+    assert ("state", {"session": sid, "state": "working"}) in events
+    assert all("agent" not in body for _, body in events)
+    assert client.prompts == ["[Voice mode] This command was spoken. The reply will be spoken."
+                              "\n\nfix the config file"]
+    assert client.options.permission_mode == "auto" and client.options.cwd == str(root / "x")
+    assert client.options.disallowed_tools == ["AskUserQuestion"]
+    assert client.options.env["CLAUDE_CODE_OAUTH_TOKEN"] == "oauth-token"
 
 
 def test_text_mode_has_no_prefix_and_language_changes(tmp_path: Path) -> None:
     behaviour = Behaviour()
-    behaviour.answer = lambda client, prompt: [init(client.session_id),
-                                               result(client.session_id, "Zrobione, plik jest już poprawiony.")]
+    behaviour.answer = answer_with("Zrobione, plik jest już poprawiony.")
 
-    async def scenario() -> tuple[list[str], Event, JsonObject]:
+    async def scenario() -> tuple[list[str], Event]:
         async with Harness(tmp_path, behaviour) as h:
-            await h.connect_events()
-            cid, status, _ = await h.command("napraw plik", mode="text")
-            reply = await h.wait_for(lambda e: e[0] == "reply")
-            _, st = await h.call("GET", "/status")
-            return behaviour.clients[-1].prompts, reply, st
+            sid = await h.create()
+            stream = await h.session_stream(sid)
+            _, status, _ = await h.command(sid, "napraw plik", mode="text")
+            assert status == 202
+            reply = await stream.wait_for(lambda e: e[0] == "reply")
+            return behaviour.clients[-1].prompts, reply
 
-    prompts, reply, st = run(scenario())
+    prompts, reply = run(scenario())
     assert prompts == ["napraw plik"]
     assert reply[1]["language"] == "pl"
-    assert st["language"] == "pl"
-    messages.validate("ServerStatus", st)
+
+
+def test_command_with_no_mode_is_a_text_command(tmp_path: Path) -> None:
+    async def scenario() -> tuple[int, list[str]]:
+        async with Harness(tmp_path) as h:
+            sid = await h.create()
+            status, _ = await h.call("POST", f"/sessions/{sid}/commands", {"id": str(uuid.uuid4()), "text": "hi"})
+            await asyncio.sleep(0.1)
+            return status, h.behaviour.clients[-1].prompts
+
+    status, prompts = run(scenario())
+    assert status == 202 and prompts == ["hi"]
 
 
 def test_duplicate_and_busy(tmp_path: Path) -> None:
-    gate = asyncio.Event
     behaviour = Behaviour()
     behaviour.answer = lambda client, prompt: [init(client.session_id)]   # no result yet
 
-    async def scenario() -> tuple[str, tuple[str, int, JsonObject], tuple[str, int, JsonObject], JsonObject, tuple[str, int, JsonObject], int]:
+    async def scenario() -> tuple[str, Reply, Reply, Reply, Reply, int, Reply]:
         async with Harness(tmp_path, behaviour) as h:
-            await h.connect_events()
-            cid, status, body = await h.command("long work")
-            again = await h.command("long work", command_id=cid)
-            other = await h.command("other work")
-            st = (await h.call("GET", "/status"))[1]
-            client = behaviour.clients[-1]
+            sid = await h.create()
+            stream = await h.session_stream(sid)
+            cid, _, _ = await h.command(sid, "long work")
+            again = await h.command(sid, "long work", command_id=cid)
+            other = await h.command(sid, "other work")
+            second = await h.create("y")                  # another session is free
+            second_command = await h.command(second, "other session work")
+            session = check("Session", await h.call("GET", f"/sessions/{sid}"))
+            client = behaviour.clients[0]
             client.queue.put_nowait(result(client.session_id, "finished"))
-            await h.wait_for(lambda e: e[0] == "reply")
-            after = await h.command("long work", command_id=cid)
-            return cid, again, other, st, after, len(client.prompts)
+            await stream.wait_for(lambda e: e[0] == "reply")
+            await h.idle(sid)
+            after = await h.command(sid, "long work", command_id=cid)
+            return (cid, (again[1], again[2]), (other[1], other[2]), (second_command[1], second_command[2]),
+                    session, len(client.prompts), (after[1], after[2]))
 
-    cid, again, other, st, after, count = run(scenario())
-    assert again[1:] == (202, {"id": cid, "status": "duplicate"})
-    assert other[1] == 409 and other[2]["error"] == "busy"
-    assert st["current_command"] == cid and st["session_state"] == "working"
-    assert after[1:] == (202, {"id": cid, "status": "duplicate"})
+    cid, again, other, second, session, count, after = run(scenario())
+    assert again == (202, {"id": cid, "status": "duplicate"})
+    assert other[0] == 409 and other[1]["error"] == "busy"
+    messages.validate("ErrorResponse", other[1])
+    assert second[0] == 202 and second[1]["status"] == "accepted"
+    assert session[1]["state"] == "working"
+    assert after == (202, {"id": cid, "status": "duplicate"})
     assert count == 1
 
 
-def test_bad_requests_and_authentication(tmp_path: Path) -> None:
+def test_bad_commands(tmp_path: Path) -> None:
     async def scenario() -> dict[str, Reply]:
         async with Harness(tmp_path) as h:
-            out = {}
-            out["no_auth"] = await h.call("GET", "/status", headers={})
-            out["wrong"] = await h.call("GET", "/status", headers=h.auth(USER, "wrong"))
-            out["bad_id"] = await h.call("POST", "/commands", {"id": "x", "text": "hi"})
-            out["empty"] = await h.call("POST", "/commands", {"id": str(uuid.uuid4()), "text": ""})
-            out["unknown"] = await h.call("GET", "/nothing")
-            out["not_json"] = await h.call("PUT", "/config/server.reply_replay_s", None)
+            sid = await h.create()
+            path = f"/sessions/{sid}/commands"
+            good = str(uuid.uuid4())
+            out: dict[str, Reply] = {}
+            out["bad_id"] = await h.call("POST", path, {"id": "x", "text": "hi"})
+            out["empty"] = await h.call("POST", path, {"id": good, "text": ""})
+            out["no_text"] = await h.call("POST", path, {"id": good})
+            out["mode"] = await h.call("POST", path, {"id": good, "text": "hi", "mode": "shout"})
+            out["extra"] = await h.call("POST", path, {"id": good, "text": "hi", "other": 1})
+            out["not_json"] = await h.call("POST", path, raw="{")
+            out["list"] = await h.call("POST", path, raw="[]")
+            out["started"] = (len(h.behaviour.clients), {})
             return out
 
     out = run(scenario())
-    assert out["no_auth"][0] == 401 and out["no_auth"][1]["error"] == "unauthorized"
-    assert out["wrong"][0] == 401
-    assert out["bad_id"][0] == 400 and out["empty"][0] == 400
-    assert out["unknown"][0] == 404 and out["unknown"][1]["error"] == "not_found"
-    assert out["not_json"][0] == 400
-    for status, body in out.values():
-        messages.validate("ErrorResponse", body)
+    for name in ("bad_id", "empty", "no_text", "mode", "extra", "not_json", "list"):
+        assert out[name][0] == 400 and out[name][1]["error"] == "bad_request", name
+        messages.validate("ErrorResponse", out[name][1])
+    assert out["started"][0] == 0                       # a bad request starts no process
 
 
-def test_error_results_make_notices(tmp_path: Path) -> None:
-    behaviour = Behaviour()
-    answers: Iterator[Callable[[str], list[Message]]] = iter([
-        lambda sid: [init(sid), result(sid, "You've hit your session limit · resets 3:45pm", error=True)],
-        lambda sid: [init(sid), text(sid, "Please log in", error="authentication_failed"),
-                     result(sid, "Invalid API key · Please run /login", error=True)],
-    ])
-    behaviour.answer = lambda client, prompt: next(answers)(client.session_id)
+def test_interrupt_without_process_changes_nothing(tmp_path: Path) -> None:
+    async def scenario() -> tuple[Reply, int]:
+        async with Harness(tmp_path) as h:
+            sid = await h.create()
+            reply = check("SessionResult", await h.call("POST", f"/sessions/{sid}/interrupt"))
+            return reply, len(h.behaviour.clients)
 
-    async def scenario() -> tuple[list[Event], str, str]:
-        async with Harness(tmp_path, behaviour) as h:
-            await h.connect_events()
-            first, _, _ = await h.command("one")
-            await h.wait_for(lambda e: e[0] == "notice" and e[1]["command_id"] == first)
-            await h.wait_for(lambda e: e == ("state", {"state": "idle"}), start=len(h.events) - 1)
-            second, _, _ = await h.command("two")
-            await h.wait_for(lambda e: e[0] == "notice" and e[1]["command_id"] == second)
-            return h.events, first, second
-
-    events, first, second = run(scenario())
-    notices = [e[1] for e in events if e[0] == "notice" and e[1]["kind"] == "command_failed"]
-    assert notices[0] == {"kind": "command_failed", "command_id": first,
-                          "text": "You've hit your session limit · resets 3:45pm"}
-    assert notices[1]["text"] == "Claude login expired"
-    assert not any(e[0] == "reply" for e in events)
+    reply, started = run(scenario())
+    assert reply == (200, {"session_state": "idle"})
+    assert started == 0                                 # decision B5: no process starts
 
 
-def test_stop_interrupts_and_start_resumes(tmp_path: Path) -> None:
+def test_interrupt_of_a_running_command(tmp_path: Path) -> None:
     behaviour = Behaviour()
     behaviour.answer = lambda client, prompt: [init(client.session_id)]
 
-    async def scenario() -> tuple[list[Event], Reply, Reply, Reply, tuple[str, int, JsonObject], str | None, list[FakeClient], str]:
+    async def scenario() -> tuple[Reply, bool, Reply]:
         async with Harness(tmp_path, behaviour) as h:
-            await h.connect_events()
-            cid, _, _ = await h.command("long")
-            await h.wait_for(lambda e: e == ("state", {"state": "working"}))
-            stop = await h.call("POST", "/session/stop")
-            sid = h.server.session.session_id
-            busy = await h.command("while stopped")
-            start = await h.call("POST", "/session/start")
-            restart = await h.call("POST", "/session/restart")
-            return h.events, stop, start, restart, busy, sid, behaviour.clients, cid
+            sid = await h.create()
+            stream = await h.session_stream(sid)
+            await h.command(sid, "long work")
+            await stream.wait_for(lambda e: e == ("state", {"session": sid, "state": "working"}))
+            reply = check("SessionResult", await h.call("POST", f"/sessions/{sid}/interrupt"))
+            await h.idle(sid)
+            return reply, behaviour.clients[-1].interrupted, check(
+                "Session", await h.call("GET", f"/sessions/{sid}"))
 
-    events, stop, start, restart, busy, sid, clients, cid = run(scenario())
-    assert stop == (200, {"session_state": "stopped"})
-    assert start == (200, {"session_state": "idle"})
-    assert restart == (200, {"session_state": "idle"})
-    assert busy[1] == 409
-    assert clients[0].interrupted and clients[0].disconnected
-    assert clients[1].options.resume == sid and clients[2].options.resume == sid
-    notices = [e[1] for e in events if e[0] == "notice"]
-    assert {"kind": "lifecycle", "command_id": cid, "text": "The command was interrupted."} in notices
-    assert {"kind": "lifecycle", "command_id": None, "text": "Claude is stopped."} in notices
-    assert {"kind": "lifecycle", "command_id": None, "text": "Claude session resumed."} in notices
+    reply, interrupted, session = run(scenario())
+    assert reply[0] == 200 and reply[1]["session_state"] in ("idle", "working")
+    assert interrupted
+    assert session[1]["state"] == "idle"
 
 
-def test_crash_resumes_session_and_fails_open_command(tmp_path: Path) -> None:
-    behaviour = Behaviour()
-    behaviour.answer = lambda client, prompt: [init(client.session_id)]
-
-    async def scenario() -> tuple[list[Event], str, str | None, list[FakeClient]]:
-        async with Harness(tmp_path, behaviour) as h:
-            await h.connect_events()
-            cid, _, _ = await h.command("work")
-            await h.wait_for(lambda e: e == ("state", {"state": "working"}))
-            sid = h.server.session.session_id
-            behaviour.clients[-1].crash("exit code 1")
-            await h.wait_for(lambda e: e[0] == "notice" and e[1]["text"] == "Claude session resumed.")
-            await h.wait_for(lambda e: e == ("state", {"state": "idle"}), start=len(h.events) - 2)
-            return h.events, cid, sid, behaviour.clients
-
-    events, cid, sid, clients = run(scenario())
-    notices = [e[1] for e in events if e[0] == "notice"]
-    assert {"kind": "command_failed", "command_id": cid,
-            "text": "Claude Code stopped during the command."} in notices
-    assert any(n["text"] == "Claude Code stopped. The session resumes." for n in notices)
-    assert any(e[0] == "log" and e[1]["level"] == "ERROR" for e in events)
-    assert not any(e[0] == "status" and e[1]["kind"] != "activity" for e in events)
-    assert len(clients) == 2 and clients[1].options.resume == sid
-
-
-def test_repeated_crashes_stop_the_retries(tmp_path: Path) -> None:
-    behaviour = Behaviour()
-
-    async def scenario() -> tuple[list[Event], str, int]:
-        async with Harness(tmp_path, behaviour) as h:
-            await h.connect_events()
-            for _ in range(4):
-                await h.wait_for(lambda e: e == ("state", {"state": "idle"}), start=len(h.events) - 1)
-                behaviour.clients[-1].crash()
-                await h.wait_for(lambda e: e[0] == "notice" and "stopped" in field(e[1], "text"), start=len(h.events))
-            await asyncio.sleep(0.2)
-            return h.events, h.server.session.state, len(behaviour.clients)
-
-    events, state, count = run(scenario())
-    assert state == "stopped"
-    assert count == 4
-    assert field(events[-1][1], "text").startswith("Claude Code stopped too often")
-
-
-def test_failed_resume_starts_new_session_and_sends_the_command_again(tmp_path: Path) -> None:
-    behaviour = Behaviour()
-    old = str(uuid.uuid4())
-    behaviour.unknown_sessions = {old}
-
-    async def scenario() -> tuple[str | None, str | None, list[FakeClient]]:
-        h = Harness(tmp_path, behaviour)
-        h.server.session.state_file.write(old)
-        h.server.session.session_id = old
-        async with h:
-            for _ in range(300):
-                if len(behaviour.clients) == 2 and h.server.session.state == "idle":
+def test_process_ends_after_the_close_grace(tmp_path: Path) -> None:
+    async def scenario() -> tuple[int, int]:
+        async with Harness(tmp_path, server__session_close_grace_s=1) as h:
+            sid = await h.create()
+            stream = await h.session_stream(sid)
+            during = (await h.call("GET", "/status"))[1]["open_sessions"]
+            await stream.close()
+            for _ in range(500):
+                if (await h.call("GET", "/status"))[1]["open_sessions"] == 0:
                     break
                 await asyncio.sleep(0.01)
-            await h.connect_events()
-            cid, status, _ = await h.command("hello")
-            await h.wait_for(lambda e: e[0] == "reply")
-            return h.server.session.session_id, h.server.session.state_file.read(), behaviour.clients
+            return int(str(during)), int(str((await h.call("GET", "/status"))[1]["open_sessions"]))
 
-    sid, saved, clients = run(scenario())
-    assert sid != old and saved == sid
-    assert clients[0].options.resume == old and clients[1].options.resume is None
+    assert run(scenario()) == (1, 0)
 
 
-def test_silence_check_drops_command_and_restarts(tmp_path: Path) -> None:
-    behaviour = Behaviour()
-    behaviour.answer = lambda client, prompt: [init(client.session_id)]
+# --- session streams --------------------------------------------------------------------------
 
-    async def scenario() -> tuple[int, list[Event], str]:
-        h = Harness(tmp_path, behaviour, claude__silence_restart_s=1)
-        h.server.session._sleep = lambda d: asyncio.sleep(min(d, 0.05))
-        task = asyncio.create_task(h.server.run())
-        h._task = None
-        for _ in range(300):
-            if h.server.port and h.server.session.state == "idle":
-                break
-            await asyncio.sleep(0.01)
-        import aiohttp
-        h.http = aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=h.ssl_client))
-        await h.connect_events()
-        cid, _, _ = await h.command("hang")
-        code = await asyncio.wait_for(task, 10)
-        await h.disconnect_events()
-        await h.http.close()
-        return code, h.events, cid
+def test_stream_has_the_state_first_and_each_session_its_own_events(tmp_path: Path) -> None:
+    async def scenario() -> tuple[str, str, list[Event], list[Event]]:
+        async with Harness(tmp_path) as h:
+            first, second = await h.create("x"), await h.create("y")
+            one = await h.session_stream(first)
+            two = await h.session_stream(second)
+            await h.command(first, "work")
+            await one.wait_for(lambda e: e[0] == "reply")
+            await asyncio.sleep(0.1)
+            return first, second, list(one.events), list(two.events)
 
-    code, events, cid = run(scenario())
-    assert code == 3
-    assert any(e[0] == "notice" and e[1]["kind"] == "command_dropped" and e[1]["command_id"] == cid
-               for e in events)
+    first, second, one, two = run(scenario())
+    assert one[0] == ("state", {"session": first, "state": "idle"})
+    assert two == [("state", {"session": second, "state": "idle"})]
+    assert all(body["session"] == first for _, body in one)
 
 
 def test_last_reply_replay(tmp_path: Path) -> None:
     async def scenario() -> tuple[list[Event], list[Event], str]:
         async with Harness(tmp_path) as h:
-            cid, _, _ = await h.command("no listener")
-            for _ in range(300):
-                if h.server.hub.last_reply is not None:
+            sid = await h.create()
+            cid, _, _ = await h.command(sid, "no listener")
+            for _ in range(500):
+                if h.server.hub.last_reply(sid) is not None:
                     break
                 await asyncio.sleep(0.01)
-            await h.connect_events()
-            await h.wait_for(lambda e: e[0] == "reply")
+            first = await h.session_stream(sid)
+            await first.wait_for(lambda e: e[0] == "reply")
             await asyncio.sleep(0.05)
-            await h.disconnect_events()
-            first = list(h.events)
-            h.events.clear()
-            await h.connect_events()
+            await first.close()
+            second = await h.session_stream(sid)
             await asyncio.sleep(0.1)
-            return first, list(h.events), cid
+            return list(first.events), list(second.events), cid
 
     first, second, cid = run(scenario())
-    assert first[0] == ("state", {"state": "idle"})
+    assert first[0][0] == "state"
     assert first[1][0] == "reply" and first[1][1]["command_id"] == cid
-    assert kinds(second) == ["state"]
+    assert [name for name, _ in second] == ["state"]    # the first stream got the reply
 
 
 def test_reply_too_old_is_not_replayed(tmp_path: Path) -> None:
     async def scenario() -> list[Event]:
         async with Harness(tmp_path, server__reply_replay_s=0) as h:
-            await h.command("no listener")
-            for _ in range(300):
-                if h.server.hub.last_reply is not None:
+            sid = await h.create()
+            await h.command(sid, "no listener")
+            for _ in range(500):
+                if h.server.hub.last_reply(sid) is not None:
                     break
                 await asyncio.sleep(0.01)
             await asyncio.sleep(0.02)
-            await h.connect_events()
+            stream = await h.session_stream(sid)
             await asyncio.sleep(0.1)
-            return list(h.events)
+            return list(stream.events)
 
-    assert kinds(run(scenario())) == ["state"]
+    assert [name for name, _ in run(scenario())] == ["state"]
 
+
+def test_error_results_make_notices(tmp_path: Path) -> None:
+    behaviour = Behaviour()
+    behaviour.answer = lambda client, prompt: [init(client.session_id),
+                                               result(client.session_id, "failed", error=True,
+                                                      subtype="error_during_execution")]
+
+    async def scenario() -> tuple[Event, str]:
+        async with Harness(tmp_path, behaviour) as h:
+            sid = await h.create()
+            stream = await h.session_stream(sid)
+            cid, _, _ = await h.command(sid, "work")
+            notice = await stream.wait_for(lambda e: e[0] == "notice")
+            return notice, cid
+
+    notice, cid = run(scenario())
+    assert notice[1]["kind"] == "command_failed" and notice[1]["command_id"] == cid
+
+
+def test_quiet_stream_stays_open_and_loses_no_event(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(api_module, "DISCONNECT_CHECK_S", 0.02)    # many checks of the connection
+
+    async def scenario() -> tuple[list[Event], str, str, bool]:
+        async with Harness(tmp_path) as h:
+            sid = await h.create()
+            stream = await h.session_stream(sid)
+            await asyncio.sleep(0.3)                     # no event: the server only looks at the connection
+            open_after_wait = not stream.ended.is_set() and h.server.hub.stream_count(sid) == 1
+            cid, _, _ = await h.command(sid, "fix the config file")
+            reply = await stream.wait_for(lambda e: e[0] == "reply")
+            await stream.wait_for(lambda e: e == ("state", {"session": sid, "state": "idle"}),
+                                  start=stream.events.index(reply))
+            return list(stream.events), sid, cid, open_after_wait
+
+    events, sid, cid, open_after_wait = run(scenario())
+    assert open_after_wait
+    assert [name for name, _ in events] == ["state", "state", "status", "status", "reply", "state"]
+    assert events[4][1]["command_id"] == cid and all(body["session"] == sid for _, body in events)
+
+
+def test_stream_of_a_client_that_left_ends(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(api_module, "DISCONNECT_CHECK_S", 0.02)
+
+    async def scenario() -> tuple[int, int, int, int]:
+        async with Harness(tmp_path) as h:
+            sid = await h.create()
+            hub = h.server.hub
+            others = hub.agent_stream_count()            # the stream of the harness
+            stream = await h.session_stream(sid)
+            agent = await h.stream("/events")
+            before = (hub.stream_count(sid), hub.agent_stream_count() - others)
+            await stream.close()                         # the client drops the connection; the server writes nothing
+            await agent.close()
+            for _ in range(300):
+                if hub.stream_count(sid) == 0 and hub.agent_stream_count() == others:
+                    break
+                await asyncio.sleep(0.01)
+            return before[0], before[1], hub.stream_count(sid), hub.agent_stream_count() - others
+
+    assert run(scenario()) == (1, 1, 0, 0)
+
+
+# --- agent stream -----------------------------------------------------------------------------
+
+def test_log_lines_at_the_level_go_to_the_agent_stream(tmp_path: Path) -> None:
+    async def scenario() -> tuple[Event, list[Event], list[str]]:
+        async with Harness(tmp_path) as h:
+            stream = await h.stream("/events")
+            logs.set_level("watchdog", "WARNING")
+            logs.get("watchdog").info("not sent")
+            logs.get("watchdog").warning("sent %d", 1)
+            logs.get("watchdog").critical("critical line")
+            event = await stream.wait_for(lambda e: e[0] == "log" and e[1]["message"] == "sent 1")
+            critical = await stream.wait_for(lambda e: e[0] == "log" and e[1]["message"] == "critical line")
+            await asyncio.sleep(0.1)
+            return event, [critical], [field(e[1], "message") for e in stream.events if e[0] == "log"]
+
+    event, critical, texts = run(scenario())
+    assert event[1]["component"] == "watchdog" and event[1]["level"] == "WARNING" and event[1]["time"]
+    assert critical[0][1]["level"] == "ERROR"            # CRITICAL is not a level of the schema
+    assert "not sent" not in texts
+    assert "session" not in event[1] and "agent" not in event[1]
+
+
+def test_stop_sends_the_notice_and_ends_each_stream(tmp_path: Path) -> None:
+    async def scenario() -> tuple[list[Event], list[Event], int, float, list[Exception | None]]:
+        async with Harness(tmp_path) as h:
+            stream = await h.stream("/events")
+            sid = await h.create()
+            session_stream = await h.session_stream(sid)
+            loop = asyncio.get_running_loop()
+            start = loop.time()
+            stopping = asyncio.create_task(h.stop())
+            await stream.wait_end()
+            await session_stream.wait_end()
+            code = await stopping
+            return (list(stream.events), list(session_stream.events), code, loop.time() - start,
+                    [stream.error, session_stream.error])
+
+    events, session_events, code, seconds, errors = run(scenario())
+    notices = [body for name, body in events if name == "notice"]
+    assert notices == [{"kind": "lifecycle", "command_id": None, "text": "Claude server stops."}]
+    assert [name for name, _ in session_events] == ["state"]     # a server-level notice is not in a session stream
+    assert code == 0
+    assert errors == [None, None]                        # each stream has a normal end; the connection did not break
+    assert seconds < 1.5                                 # the stop does not wait for the time limit of the runner
+
+
+def test_stream_request_during_the_stop_gives_503(tmp_path: Path) -> None:
+    async def scenario() -> tuple[int, int, Reply]:
+        async with Harness(tmp_path) as h:
+            sid = await h.create()
+            h.server.api.close_streams()
+            agent = await h.stream("/events")
+            session_stream = await h.stream(f"/sessions/{sid}/events")
+            return agent.status, session_stream.status, await h.call("GET", "/events")
+
+    agent, session_stream, reply = run(scenario())
+    assert agent == 503 and session_stream == 503
+    assert reply[1]["error"] == "agent_unavailable"
+    messages.validate("ErrorResponse", reply[1])
+
+
+def test_sigterm_and_sigint_stop_the_server_with_exit_code_0(tmp_path: Path) -> None:
+    async def scenario(number: signal.Signals) -> tuple[int, int]:
+        h = Harness(tmp_path)
+        task = asyncio.create_task(serve(h.server))
+        for _ in range(500):
+            if h.server.port:
+                break
+            await asyncio.sleep(0.01)
+        async with aiohttp.ClientSession() as http:
+            async with http.get(h.url + "/status") as resp:
+                status = resp.status
+        os.kill(os.getpid(), number)
+        return status, await asyncio.wait_for(task, 10)
+
+    assert run(scenario(signal.SIGTERM)) == (200, 0)
+    assert run(scenario(signal.SIGINT)) == (200, 0)
+
+
+def test_agent_stream_has_no_session_events(tmp_path: Path) -> None:
+    async def scenario() -> list[Event]:
+        async with Harness(tmp_path) as h:
+            stream = await h.stream("/events")
+            sid = await h.create()
+            await h.command(sid, "work")
+            await asyncio.sleep(0.2)
+            return list(stream.events)
+
+    assert all(name in ("log", "notice") for name, _ in run(scenario()))
+
+
+class RecordingAgentEvents:
+    """A double of ``hub.AgentEvents``: it keeps the log lines."""
+
+    def __init__(self) -> None:
+        self.lines: list[tuple[str, str, str, str]] = []
+        self.threads: list[int] = []
+
+    def log(self, component: str, level: str, time: str, message: str) -> None:
+        self.lines.append((component, level, time, message))
+        self.threads.append(threading.get_ident())
+
+    def agent_notice(self, kind: str, text: str) -> None:
+        raise AssertionError("the log handler sends no notice")
+
+    def close_agent_streams(self) -> None:
+        raise AssertionError("the log handler closes no stream")
+
+
+def log_record(msg: str, level: int = logging.ERROR) -> logging.LogRecord:
+    return logging.LogRecord("voice_code.api", level, __file__, 1, msg, None, None)
+
+
+def test_log_forwarding_limit() -> None:
+    hub = RecordingAgentEvents()
+    now = [100.0]
+    loop = asyncio.new_event_loop()
+    try:
+        handler = LogForwardHandler(hub, loop, limit=2, clock=lambda: now[0])
+        handler.setFormatter(logs.formatter())
+        for i in range(5):
+            handler.emit(log_record(f"line {i}"))
+        loop.run_until_complete(asyncio.sleep(0))
+        now[0] = 101.0
+        handler.emit(log_record("next second", logging.CRITICAL))
+        loop.run_until_complete(asyncio.sleep(0))
+    finally:
+        loop.close()
+    handler.emit(log_record("after the loop closed"))    # no error and no line
+    assert [line[3] for line in hub.lines] == ["line 0", "line 1", "3 log lines were not sent to the clients (limit)",
+                                               "next second"]
+    assert [line[1] for line in hub.lines] == ["ERROR", "ERROR", "WARNING", "ERROR"]
+    assert all(line[2] for line in hub.lines)            # each line has its time
+
+
+def test_log_line_of_another_thread_goes_through_the_loop() -> None:
+    hub = RecordingAgentEvents()
+
+    async def scenario() -> int:
+        handler = LogForwardHandler(hub, asyncio.get_running_loop())
+        handler.setFormatter(logs.formatter())
+        await asyncio.to_thread(handler.handle, log_record("from a thread", logging.WARNING))
+        for _ in range(200):
+            if hub.lines:
+                break
+            await asyncio.sleep(0.01)
+        return threading.get_ident()
+
+    loop_thread = run(scenario())
+    assert [(line[1], line[3]) for line in hub.lines] == [("WARNING", "from a thread")]
+    assert hub.threads == [loop_thread]                  # the hub has no lock: only the loop thread calls it
+
+
+# --- the workspace root (decision B4) ----------------------------------------------------------
+
+def test_invalid_root_gives_404_and_an_error_log(tmp_path: Path) -> None:
+    missing = tmp_path / "no-such-root"
+
+    async def scenario() -> tuple[Reply, Reply, Reply, Reply, list[Event]]:
+        async with Harness(tmp_path, root=missing) as h:
+            late = await h.stream("/events")             # as the Agent Broker: it opens the stream after the start
+            created = await h.call("POST", "/sessions", {"client": "c", "workspace": "x", "force": True})
+            refused = await late.wait_for(lambda e: e[0] == "log" and e[1]["level"] == "ERROR")
+            assert str(missing) in field(refused[1], "message")
+            status = check("AgentStatus", await h.call("GET", "/status"))
+            conf = check("ConfigValues", await h.call("GET", "/config"))
+            listed = check("SessionList", await h.call("GET", "/sessions"))
+            lines: list[Event] = []
+            while not h.start_log.queue.empty():
+                item = h.start_log.queue.get_nowait()
+                if item is not None:
+                    lines.append(item)
+            return created, status, conf, listed, lines
+
+    created, status, conf, listed, lines = run(scenario())
+    assert created[0] == 404 and created[1]["error"] == "workspace_not_found"
+    assert str(missing) in field(created[1], "message")
+    messages.validate("ErrorResponse", created[1])
+    assert status[0] == 200 and conf[0] == 200 and listed == (200, {"sessions": []})
+    assert not missing.exists()                          # nothing is made
+    errors = [body for name, body in lines if name == "log" and body["level"] == "ERROR"]
+    assert any(str(missing) in field(body, "message") for body in errors)
+
+
+def test_root_in_the_clone_of_the_system_gives_404(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clone = tmp_path / "clone"
+    (clone / "inside").mkdir(parents=True)
+    monkeypatch.setattr(workspace_module, "OWN_CLONE", clone)
+
+    async def scenario() -> Reply:
+        async with Harness(tmp_path, root=clone / "inside") as h:
+            return await h.call("POST", "/sessions", {"client": "c", "workspace": "x", "force": True})
+
+    status, body = run(scenario())
+    assert status == 404 and body["error"] == "workspace_not_found"
+    assert "clone of the system" in field(body, "message")
+
+
+# --- configuration ------------------------------------------------------------------------------
 
 def test_configuration_api(tmp_path: Path) -> None:
     async def scenario() -> tuple[dict[str, Reply], int, str]:
         async with Harness(tmp_path) as h:
-            out = {}
-            out["all"] = await h.call("GET", "/config")
-            out["one"] = await h.call("GET", "/config/language.threshold")
-            out["level"] = await h.call("PUT", "/config/logging.levels.api", {"value": "DEBUG"})
-            out["port"] = await h.call("PUT", "/config/listen.port", {"value": 9443})
+            out: dict[str, Reply] = {}
+            out["all"] = check("ConfigValues", await h.call("GET", "/config"))
+            out["one"] = check("ConfigValue", await h.call("GET", "/config/language.threshold"))
+            out["level"] = check("ConfigSetResult", await h.call("PUT", "/config/logging.levels.api",
+                                                                 {"value": "DEBUG"}))
+            out["port"] = check("ConfigSetResult", await h.call("PUT", "/config/listen.port", {"value": 9443}))
+            out["root"] = check("ConfigSetResult", await h.call("PUT", "/config/server.workspace_root",
+                                                                {"value": "/other"}))
+            out["grace"] = check("ConfigSetResult", await h.call("PUT", "/config/server.session_close_grace_s",
+                                                                 {"value": 5}))
             out["type"] = await h.call("PUT", "/config/listen.port", {"value": "x"})
             out["range"] = await h.call("PUT", "/config/language.threshold", {"value": 2})
             out["missing"] = await h.call("PUT", "/config/nothing.here", {"value": 1})
-            out["languages"] = await h.call("PUT", "/config/language.supported", {"value": ["en"]})
+            out["get_missing"] = await h.call("GET", "/config/nothing.here")
+            out["no_value"] = await h.call("PUT", "/config/listen.port", {})
+            out["not_json"] = await h.call("PUT", "/config/listen.port", raw="x")
+            out["languages"] = check("ConfigSetResult", await h.call("PUT", "/config/language.supported",
+                                                                     {"value": ["en"]}))
+            out["after"] = await h.call("GET", "/config/listen.port")
             return out, logging.getLogger("voice_code.api").level, h.config.path.read_text(encoding="utf-8")
 
     out, level, text_now = run(scenario())
     values = out["all"][1]["values"]
     assert isinstance(values, list)
     keys = [v["key"] for v in values if isinstance(v, dict)]
-    assert "claude.repo_path" in keys and "credentials.secrets.api_user.entry" in keys
+    assert "server.workspace_root" in keys and "server.session_close_grace_s" in keys
+    assert "credentials.secrets.claude_code_token.entry" in keys
+    for removed in ("claude.repo_path", "listen.cert_file", "credentials.secrets.api_user.entry",
+                    "credentials.secrets.api_password.entry", "credentials.secrets.tls_private_key.entry"):
+        assert removed not in keys
     assert out["one"] == (200, {"key": "language.threshold", "value": 0.7})
-    assert out["level"] == (200, {"key": "logging.levels.api", "value": "DEBUG", "applied": "now"})
+    assert out["level"][1] == {"key": "logging.levels.api", "value": "DEBUG", "applied": "now"}
     assert level == logging.DEBUG
-    assert out["port"] == (200, {"key": "listen.port", "value": 9443, "applied": "at_restart"})
-    assert out["type"][0] == 400 and out["range"][0] == 400
-    assert out["missing"][0] == 404
+    assert out["port"][1] == {"key": "listen.port", "value": 9443, "applied": "at_restart"}
+    assert out["root"][1]["applied"] == "at_restart" and out["grace"][1]["applied"] == "now"
+    assert all(out[name][0] == 400 for name in ("type", "range", "no_value", "not_json"))
+    assert out["missing"][0] == 404 and out["get_missing"][0] == 404
     assert out["languages"][1]["applied"] == "now"
+    assert out["after"][1]["value"] == 9443              # the API shows the saved value
     assert "port: 9443" in text_now and "api: DEBUG" in text_now
+    for name in ("type", "range", "missing", "get_missing", "no_value", "not_json"):
+        messages.validate("ErrorResponse", out[name][1])
 
 
-def test_server_restart_exit_code(tmp_path: Path) -> None:
-    async def scenario() -> tuple[Reply, int]:
-        h = Harness(tmp_path)
-        task = asyncio.create_task(h.server.run())
-        for _ in range(300):
-            if h.server.port and h.server.session.state == "idle":
-                break
-            await asyncio.sleep(0.01)
-        import aiohttp
-        h.http = aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=h.ssl_client))
-        answer_ = await h.call("POST", "/server/restart")
-        code = await asyncio.wait_for(task, 10)
-        await h.http.close()
-        return answer_, code
-
-    answer_, code = run(scenario())
-    assert answer_ == (200, {"status": "restarting"})
-    assert code == 3
-
-
-def test_approval_is_logged(tmp_path: Path) -> None:
-    async def scenario() -> PermissionResultAllow:
+def test_workspace_root_keeps_the_start_value_until_restart(tmp_path: Path) -> None:
+    async def scenario() -> tuple[Reply, str]:
         async with Harness(tmp_path) as h:
-            allow = await h.server.session._approve("Bash", {"command": "git push --force"}, ToolPermissionContext())
-            return allow
+            await h.call("PUT", "/config/server.workspace_root", {"value": (h.tmp / "other").as_posix()})
+            return await h.call("POST", "/sessions", {"client": "c", "workspace": "x", "force": True}), str(h.root)
 
-    allow = run(scenario())
-    assert allow.behavior == "allow"
-    lines = (tmp_path / "server.log").read_text(encoding="utf-8")
-    assert "INFO claude_session Approved: Bash git push --force" in lines
+    (status, body), root = run(scenario())
+    assert status == 201 and field(body, "workspace_path").startswith(str(Path(root).resolve()))
 
 
-# --- small parts ---------------------------------------------------------------------
+def test_model_and_effort_apply_to_each_open_session(tmp_path: Path) -> None:
+    behaviour = Behaviour()
+
+    def respond(client: FakeClient, prompt: str) -> list[Message]:
+        sid = client.session_id
+        if prompt.startswith("/effort"):
+            return [init(sid), result(sid, f"Set effort level to {prompt.split()[1]} (this session only)")]
+        return [init(sid), result(sid, "ok")]
+
+    behaviour.answer = respond
+
+    async def scenario() -> tuple[list[FakeClient], dict[str, str], list[Event]]:
+        async with Harness(tmp_path, behaviour) as h:
+            first, second = await h.create("x"), await h.create("y")
+            one = await h.session_stream(first)
+            await h.session_stream(second)
+            applied: dict[str, str] = {}
+            for key, value in (("claude.model", "sonnet"), ("claude.effort", "high")):
+                status, body = await h.call("PUT", f"/config/{key}", {"value": value})
+                assert status == 200, body
+                applied[key] = field(body, "applied")
+            await h.idle(first)
+            await h.idle(second)
+            await asyncio.sleep(0.1)
+            return list(behaviour.clients), applied, [e for e in one.events if e[0] in ("reply", "state")]
+
+    clients, applied, events = run(scenario())
+    assert applied == {"claude.model": "now", "claude.effort": "now"}
+    assert len(clients) == 2
+    for client in clients:
+        assert client.models == ["sonnet"] and client.prompts == ["/effort high"]
+    assert events == [events[0]]                          # no reply and no state change for a setting
+
+
+def test_slash_commands_have_no_prefix_done_and_unknown(tmp_path: Path) -> None:
+    behaviour = Behaviour()
+
+    def respond(client: FakeClient, prompt: str) -> list[Message]:
+        sid = client.session_id
+        if prompt == "/compact":
+            return [init(sid), result(sid, "")]
+        if prompt.startswith("/effort"):
+            return [init(sid), result(sid, "Set effort level to high (this session only): more work")]
+        return [init(sid), result(sid, "Set model to `Sonnet` for this session only")]
+
+    behaviour.answer = respond
+
+    async def scenario() -> tuple[FakeClient, list[JsonObject], JsonValue, JsonValue]:
+        async with Harness(tmp_path, behaviour) as h:
+            sid = await h.create()
+            stream = await h.session_stream(sid)
+            replies: list[JsonObject] = []
+            for text_ in ("/compact", "/claude model sonnet", "/status", "/effort high"):
+                start = len(stream.events)
+                cid, status, _ = await h.command(sid, text_)
+                assert status == 202
+                reply = await stream.wait_for(lambda e: e[0] == "reply" and e[1]["command_id"] == cid, start=start)
+                await h.idle(sid)
+                replies.append(reply[1])
+            await asyncio.sleep(0.1)
+            return behaviour.clients[-1], replies, h.config.get("claude.model"), h.config.get("claude.effort")
+
+    client, replies, model, effort = run(scenario())
+    assert client.prompts[:3] == ["/compact", "/model sonnet", "/effort high"]      # no voice-mode prefix
+    assert client.options.model == "opus" and client.options.effort == "medium"
+    assert [r["message"] for r in replies[:3]] == ["Done.", "Set model to `Sonnet` for this session only",
+                                                  "Unknown command /status"]
+    assert all(r["language"] == "en" for r in replies)
+    assert model == "sonnet" and effort == "high"          # a slash command keeps the value in the configuration
+
+
+# --- small parts ----------------------------------------------------------------------------------
 
 def test_status_tracker() -> None:
     tracker = StatusTracker()
@@ -440,28 +956,6 @@ def test_claude_env() -> None:
     assert claude_env("tok", Path("/h.py"), "py", Path("/vault"))["VOICE_CODE_VAULT_HOME"] == str(Path("/vault"))
 
 
-def test_repo_path_check(tmp_path: Path) -> None:
-    with pytest.raises(ValueError):
-        check_repo_path(str(tmp_path / "missing"))
-    clone = tmp_path / "server-clone"
-    (clone / ".git").mkdir(parents=True)
-    nested = clone / "projects" / "nested"
-    (nested / ".git").mkdir(parents=True)
-    submodule = tmp_path / "parent" / "work-sub"
-    submodule.mkdir(parents=True)
-    (submodule / ".git").write_text("gitdir: ../.git/modules/work-sub\n", encoding="utf-8")
-    for refused in (clone, nested, submodule):      # SRS.md, REQ-113
-        with pytest.raises(ValueError):
-            check_repo_path(str(refused))
-    other = tmp_path / "other"
-    (other / ".git").mkdir(parents=True)
-    assert check_repo_path(str(other)) == other.resolve()
-    worktree = tmp_path / "worktree"
-    worktree.mkdir()
-    (worktree / ".git").write_text("gitdir: /repos/main/.git/worktrees/x\n", encoding="utf-8")
-    assert check_repo_path(str(worktree)) == worktree.resolve()
-
-
 def test_git_credential_helper(tmp_path: Path) -> None:
     conf = settings.load(local_path=None)
     out = io.StringIO()
@@ -476,77 +970,17 @@ def test_git_credential_helper(tmp_path: Path) -> None:
 
 def test_committed_configuration_loads() -> None:
     conf = settings.load(local_path=None)
-    assert conf.get("claude.repo_path") == "/repo"
+    keys = [key for key, _ in conf.items()]
     assert "recognition errors" in conf.get_str("claude.voice_mode_prefix")
-    assert conf.get("listen.port") == 38443
-    assert settings.applies_at_restart("listen.port")
+    assert conf.get("listen.host") == "127.0.0.1" and conf.get("listen.port") == 38444
+    assert conf.get("server.workspace_root") == "/workspaces" and conf.get("server.session_close_grace_s") == 60
+    assert [key for key in keys if key.startswith("credentials.secrets.")] == [
+        "credentials.secrets.claude_code_token.entry", "credentials.secrets.claude_code_token.key"]
+    assert "listen.cert_file" not in keys and "claude.repo_path" not in keys
+    assert settings.applies_at_restart("listen.port") and settings.applies_at_restart("server.workspace_root")
     assert not settings.applies_at_restart("server.reply_replay_s")
+    assert not settings.applies_at_restart("server.session_close_grace_s")
 
-
-def test_settings_apply_now_or_at_restart(tmp_path: Path) -> None:
-    """claude.model and claude.effort apply to the open session at once; restart keys keep the start value."""
-    behaviour = Behaviour()
-
-    def answer(client: FakeClient, prompt: str) -> list[Message]:
-        sid = client.session_id
-        if prompt.startswith("/effort"):
-            return [init(sid), result(sid, f"Set effort level to {prompt.split()[1]} (this session only)")]
-        if "slow" in prompt:
-            return [init(sid)]          # the command stays open; the test ends it
-        return [init(sid), result(sid, "ok")]
-
-    behaviour.answer = answer
-
-    async def put(h: Harness, key: str, value: JsonValue) -> str:
-        status, body = await h.call("PUT", f"/config/{key}", {"value": value})
-        assert status == 200, body
-        return field(body, "applied")
-
-    async def idle(h: Harness) -> None:
-        for _ in range(300):
-            if h.server.session.current is None and h.server.session.state == "idle":
-                return
-            await asyncio.sleep(0.01)
-        raise AssertionError("the session did not become idle")
-
-    async def scenario() -> tuple[FakeClient, dict[str, str], list[Event], list[str], str, str | Path | None, str]:
-        async with Harness(tmp_path, behaviour) as h:
-            await h.connect_events()
-            client = behaviour.clients[-1]
-            applied = {"claude.model": await put(h, "claude.model", "sonnet")}
-            start = len(h.events)
-            applied["claude.effort"] = await put(h, "claude.effort", "high")
-            await idle(h)
-            internal_events = [e for e in h.events[start:] if e[0] in ("reply", "state")]
-            # A command waits while the server applies a setting, then goes to Claude.
-            cid, status, _ = await h.command("slow work", "text")
-            assert status == 202
-            await put(h, "claude.effort", "max")            # a command is open: after the command
-            prompts_while_open = list(client.prompts)
-            client.queue.put_nowait(result(client.session_id, "slow done"))
-            await h.wait_for(lambda e: e[0] == "reply" and e[1]["command_id"] == cid)
-            await idle(h)
-            old_repo = h.config.get_str("claude.repo_path")
-            new_repo = tmp_path / "other-repo"
-            (new_repo / ".git").mkdir(parents=True)
-            applied["claude.repo_path"] = await put(h, "claude.repo_path", new_repo.as_posix())
-            applied["claude.git_credentials"] = await put(h, "claude.git_credentials.entry", "GitHub other 01")
-            await h.call("POST", "/session/restart")
-            return (client, applied, internal_events, prompts_while_open, old_repo,
-                    behaviour.clients[-1].options.cwd, h.config.get_str("claude.repo_path"))
-
-    client, applied, internal_events, prompts_while_open, old_repo, cwd, saved = run(scenario())
-    assert applied == {"claude.model": "now", "claude.effort": "now",
-                       "claude.repo_path": "at_restart", "claude.git_credentials": "now"}
-    assert client.models == ["sonnet"]
-    assert internal_events == []                        # no reply and no state change for the clients
-    assert "/effort max" not in prompts_while_open
-    assert client.prompts == ["/effort high", "slow work", "/effort max"]
-    assert cwd == str(Path(old_repo).resolve())         # Restart Claude keeps the start value
-    assert saved.endswith("other-repo")
-
-
-# --- slash commands (SRS.md, section 5.4) ------------------------------------------------------
 
 def test_slash_parse() -> None:
     from claude_code_server.slash import Slash, names, parse
@@ -563,86 +997,10 @@ def test_slash_parse() -> None:
     assert names([{"name": "clear", "aliases": ["reset"]}, "model", {"x": 1}]) == {"clear", "reset", "model"}
 
 
-def test_slash_commands_have_no_prefix_done_and_unknown(tmp_path: Path) -> None:
-    behaviour = Behaviour()
+def test_no_tls_or_authentication_left_in_the_component() -> None:
+    root = Path(__file__).resolve().parent.parent
+    words = ("certtool", "tls_private_key", "api_user", "api_password", "CLAUDE_REPO", "ssl_context", "WWW-Authenticate")
+    found = [f"{path.name}: {word}" for path in sorted((root / "src").rglob("*.py"))
+             for word in words if word in path.read_text(encoding="utf-8")]
+    assert found == []
 
-    def answer(client: FakeClient, prompt: str) -> list[Message]:
-        sid = client.session_id
-        if prompt == "/compact":
-            return [init(sid), result(sid, "")]
-        if prompt.startswith("/effort"):
-            return [init(sid), result(sid, "Set effort level to high (this session only): more work")]
-        return [init(sid), result(sid, "Set model to `Sonnet` for this session only")]
-
-    behaviour.answer = answer
-
-    async def scenario() -> tuple[FakeClient, list[JsonObject], JsonValue, JsonValue]:
-        async with Harness(tmp_path, behaviour) as h:
-            await h.connect_events()
-            replies = []
-            for text_ in ("/compact", "/claude model sonnet", "/status", "/claude reset", "/effort high"):
-                start = len(h.events)
-                cid, status, _ = await h.command(text_)
-                assert status == 202
-                reply = await h.wait_for(lambda e: e[0] == "reply" and e[1]["command_id"] == cid, start=start)
-                await h.wait_for(lambda e: True, start=start)
-                for _ in range(200):
-                    if h.server.session.state == "idle":
-                        break
-                    await asyncio.sleep(0.01)
-                replies.append(reply[1])
-            return behaviour.clients[-1], replies, h.config.get("claude.model"), h.config.get("claude.effort")
-
-    client, replies, model, effort = run(scenario())
-    assert client.prompts == ["/compact", "/model sonnet", "/reset", "/effort high"]   # no voice-mode prefix
-    assert client.options.model == "opus" and client.options.effort == "medium"
-    assert effort == "high"
-    assert [r["message"] for r in replies[:3]] == ["Done.", "Set model to `Sonnet` for this session only",
-                                                  "Unknown command /status"]
-    assert all(r["language"] == "en" for r in replies)
-    assert model == "sonnet"                                              # /model is kept in the configuration
-
-
-# --- log forwarding (SRS.md, REQ-091) ------------------------------------------------------
-
-def test_log_lines_at_the_level_go_to_the_clients(tmp_path: Path) -> None:
-    async def scenario() -> tuple[Event, list[Event]]:
-        async with Harness(tmp_path) as h:
-            await h.connect_events()
-            logs.set_level("watchdog", "WARNING")
-            logs.get("watchdog").info("not sent")
-            logs.get("watchdog").warning("sent %d", 1)
-            event = await h.wait_for(lambda e: e[0] == "log" and e[1]["message"] == "sent 1")
-            await asyncio.sleep(0.1)
-            return event, [e for e in h.events if e[0] == "log"]
-
-    event, log_events = run(scenario())
-    assert event[1]["component"] == "watchdog" and event[1]["level"] == "WARNING" and event[1]["time"]
-    assert not any(e[1]["message"] == "not sent" for e in log_events)
-    messages.validate_event(*event)
-
-
-def test_log_forwarding_limit() -> None:
-    from claude_code_server.app import LogForwardHandler
-
-    published = []
-    now = [100.0]
-    hub = type("Hub", (), {"log": lambda self, *a: published.append(a)})()
-    loop = asyncio.new_event_loop()
-    try:
-        handler = LogForwardHandler(hub, loop, limit=2, clock=lambda: now[0])
-        handler.setFormatter(logs.formatter())
-
-        def record(msg: str) -> logging.LogRecord:
-            return logging.LogRecord("voice_code.api", logging.ERROR, __file__, 1, msg, None, None)
-
-        for i in range(5):
-            handler.emit(record(f"line {i}"))
-        loop.run_until_complete(asyncio.sleep(0))
-        now[0] = 101.0
-        handler.emit(record("next second"))
-        loop.run_until_complete(asyncio.sleep(0))
-    finally:
-        loop.close()
-    texts = [p[3] for p in published]
-    assert texts == ["line 0", "line 1", "3 log lines were not sent to the clients (limit)", "next second"]

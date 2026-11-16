@@ -1,19 +1,22 @@
-"""A test server. The fake Claude Agent SDK client is in fake_sdk."""
+"""A test server: the real aiohttp app on 127.0.0.1 with a fake Claude SDK client and a fake session store."""
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 import uuid
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from collections.abc import AsyncIterator, Callable, Iterable
 
 import aiohttp
-from fake_sdk import Behaviour, FakeClient, init, result, text, tool  # noqa: F401 - names of the tests
+from claude_agent_sdk import Message
+
 from claude_code_server import settings
 from claude_code_server.app import Server
+from claude_code_server.hub import Subscriber
 from claude_code_server.language import Detect
-from voice_code_common import certtool, config as cfg, sse, tls
+from fake_sdk import Behaviour, FakeClient, init, result, text, tool  # noqa: F401 - names of the tests
+from fake_store import FakeChatStore
+from voice_code_common import messages, sse
 from voice_code_common.jsontypes import JsonObject, JsonValue
 from voice_code_common.vault import FakeSecrets
 
@@ -21,11 +24,11 @@ CONFIG = """\
 listen:
   host: 127.0.0.1
   port: 0
-  cert_file: {cert}
 server:
   reply_replay_s: 600
+  workspace_root: "{root}"
+  session_close_grace_s: 60
 claude:
-  repo_path: "{repo}"
   git_credentials: {{entry: "GitHub test 01", key: token}}
   permission_mode: auto
   model: opus
@@ -38,7 +41,7 @@ language:
   threshold: 0.70
 watchdog:
   heartbeat_s: 60
-  claude_restart_backoff_s: [1, 5, 30]
+  claude_restart_backoff_s: [0.01, 0.01, 0.01]
   claude_max_restarts: 3
 logging:
   levels:
@@ -48,23 +51,19 @@ logging:
 credentials:
   vault: vault-voice_code
   secrets:
-    api_user: {{entry: "Voice Code server API 01", key: username}}
-    api_password: {{entry: "Voice Code server API 01", key: password}}
     claude_code_token: {{entry: "Claude Code voice_code 01", key: token}}
-    tls_private_key: {{entry: "Voice Code server TLS 01", key: private_key}}
 """
+
+Event = tuple[str, JsonObject]        # an event of a stream: (type, body)
+Reply = tuple[int, JsonObject]        # an answer of the API: (status, body); {} for an empty body
+
 
 def field(body: JsonObject, key: str) -> str:
     """A text field of a message body."""
     value = body[key]
-    assert isinstance(value, str), f"{key} is no string"
+    if not isinstance(value, str):
+        raise AssertionError(f"{key} is no string")
     return value
-
-
-Event = tuple[str, JsonObject]        # an event of the stream: (type, body)
-Reply = tuple[int, JsonObject]        # an answer of the API: (status, body)
-
-USER, PASSWORD = "voice", "secret password"
 
 
 def fake_detector(languages: Iterable[str]) -> Detect:
@@ -77,88 +76,56 @@ def fake_detector(languages: Iterable[str]) -> Detect:
     return detect
 
 
-class Harness:
-    """A running server with a fake Claude, a TLS context and a client session."""
+class Stream:
+    """A client of a stream (SSE). Each event is checked against the schema of the Agent Broker."""
 
-    def __init__(self, tmp_path: Path, behaviour: Behaviour | None = None, **config_changes: JsonValue):
-        self.tmp = tmp_path
-        self.behaviour = behaviour or Behaviour()
-        repo = tmp_path / "work-repo"
-        (repo / ".git").mkdir(parents=True, exist_ok=True)
-        cert_pem, key_pem = certtool.make_key_pair(days=2)
-        self.cert = tmp_path / "server.crt"
-        self.cert.write_bytes(cert_pem)
-        conf_file = tmp_path / "config.yaml"
-        conf_file.write_text(CONFIG.format(cert=self.cert.as_posix(), repo=repo.as_posix()), encoding="utf-8")
-        self.config = settings.load(conf_file, None)
-        for key, value in config_changes.items():
-            self.config.set(key.replace("__", "."), value)
-        self.secrets = FakeSecrets({"api_user": USER, "api_password": PASSWORD,
-                                    "claude_code_token": "oauth-token", "tls_private_key": key_pem})
-        self.ssl_server = tls.server_context(self.cert, key_pem, tmp_path / "tls")
-        self.ssl_client = tls.client_context(self.cert)
-        self.server = Server(self.config, self.secrets, self.ssl_server, state_dir=tmp_path / "state",
-                             client_factory=lambda options: FakeClient(options, self.behaviour),
-                             detector_factory=fake_detector,
-                             sleep=lambda d: asyncio.sleep(min(d, 0.01)),
-                             vault_home=lambda: tmp_path / "vault-home")
+    def __init__(self, harness: Harness, path: str):
+        self.harness = harness
+        self.path = path
         self.events: list[Event] = []
-        self._task: asyncio.Task[int] | None = None
-        self._sse_task: asyncio.Task[None] | None = None
-        self.http: aiohttp.ClientSession | None = None
+        self.status = 0
+        self.ended = asyncio.Event()
+        self.error: Exception | None = None     # set when the stream broke; None after a normal end
+        self._task: asyncio.Task[None] | None = None
 
-    @property
-    def url(self) -> str:
-        return f"https://127.0.0.1:{self.server.port}"
-
-    def auth(self, user: str = USER, password: str = PASSWORD) -> dict[str, str]:
-        token = base64.b64encode(f"{user}:{password}".encode()).decode()
-        return {"Authorization": f"Basic {token}"}
-
-    async def __aenter__(self) -> "Harness":
-        self._task = asyncio.create_task(self.server.run())
-        for _ in range(500):
-            if self.server.port and self.server.session.state != "stopped":
-                break
-            await asyncio.sleep(0.01)
-        self.http = aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=self.ssl_client))
-        return self
-
-    async def __aexit__(self, *exc: object) -> None:
-        await self.disconnect_events()
-        if self.http:
-            await self.http.close()
-        self.server.request_exit(0)
-        if self._task:
-            await asyncio.wait_for(self._task, 10)
-
-    async def connect_events(self) -> None:
+    async def open(self) -> Stream:
         ready = asyncio.Event()
 
         async def reader() -> None:
-            assert self.http is not None
-            async with self.http.get(self.url + "/events", headers=self.auth(),
-                                     timeout=aiohttp.ClientTimeout(total=None)) as resp:
-                ready.set()
-                async for name, body in sse.read_events(resp.content):
-                    assert isinstance(body, dict)
-                    self.events.append((name, body))
-
-        self._sse_task = asyncio.create_task(reader())
-        await asyncio.wait_for(ready.wait(), 5)
-        await self.wait_for(lambda e: e[0] == "state")
-
-    async def disconnect_events(self) -> None:
-        if self._sse_task:
-            self._sse_task.cancel()
+            http = self.harness.http
+            if http is None:
+                raise AssertionError("the harness is not started")
             try:
-                await self._sse_task
+                async with http.get(self.harness.url + self.path, timeout=aiohttp.ClientTimeout(total=None)) as resp:
+                    self.status = resp.status
+                    ready.set()
+                    if resp.status != 200:
+                        return
+                    async for name, body in sse.read_events(resp.content):
+                        if not isinstance(body, dict):
+                            raise AssertionError(f"the event {name} has no object")
+                        messages.validate_event(name, body)
+                        self.events.append((name, body))
+            except (aiohttp.ClientError, OSError) as exc:
+                self.error = exc
+            finally:
+                ready.set()
+                self.ended.set()
+
+        self._task = asyncio.create_task(reader())
+        await asyncio.wait_for(ready.wait(), 5)
+        return self
+
+    async def close(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            try:
+                await self._task
             except (asyncio.CancelledError, Exception):
                 pass
-            self._sse_task = None
+            self._task = None
 
-    async def wait_for(self, check: Callable[[Event], bool], timeout: float = 5.0,
-                       start: int = 0) -> Event:
+    async def wait_for(self, check: Callable[[Event], bool], timeout: float = 5.0, start: int = 0) -> Event:
         for _ in range(int(timeout / 0.01)):
             for event in self.events[start:]:
                 if check(event):
@@ -166,17 +133,136 @@ class Harness:
             await asyncio.sleep(0.01)
         raise AssertionError(f"no matching event; events: {self.events}")
 
-    async def call(self, method: str, path: str, body: JsonValue = None,
-                   headers: dict[str, str] | None = None) -> Reply:
-        assert self.http is not None
-        async with self.http.request(method, self.url + path, headers=headers if headers is not None else self.auth(),
-                                     data=None if body is None else json.dumps(body)) as resp:
-            data = await resp.json()
-            assert isinstance(data, dict)
-            return resp.status, data
+    async def wait_end(self, timeout: float = 5.0) -> None:
+        await asyncio.wait_for(self.ended.wait(), timeout)
 
-    async def command(self, text_value: str, mode: str = "voice",
+    def kinds(self) -> list[str]:
+        return [name for name, _ in self.events]
+
+
+class Harness:
+    """A running server with a fake Claude, a fake session store, a temporary workspace root and an HTTP client.
+
+    ``root`` is the workspace root. A test that gives ``None`` gets a folder in ``tmp_path``.
+    ``config_changes`` use ``__`` for ``.`` in a key.
+    """
+
+    def __init__(self, tmp_path: Path, behaviour: Behaviour | None = None, root: Path | None = None,
+                 store: FakeChatStore | None = None, **config_changes: JsonValue):
+        messages.set_start(settings.PROJECT)
+        self.tmp = tmp_path
+        (tmp_path / ".git").mkdir(exist_ok=True)     # the pytest folders are in a submodule: a git folder ends the search
+        self.root = root if root is not None else tmp_path / "workspaces"
+        if root is None:
+            self.root.mkdir(exist_ok=True)
+        self.behaviour = behaviour or Behaviour()
+        self.store = store if store is not None else FakeChatStore()
+        self.behaviour.on_connect = self._chat_file
+        conf_file = tmp_path / "config.yaml"
+        conf_file.write_text(CONFIG.format(root=self.root.as_posix()), encoding="utf-8")
+        self.config = settings.load(conf_file, None)
+        for key, value in config_changes.items():
+            self.config.set(key.replace("__", "."), value)
+        self.server = Server(self.config, FakeSecrets({"claude_code_token": "oauth-token"}), self.store,
+                             client_factory=lambda options: FakeClient(options, self.behaviour),
+                             detector_factory=fake_detector, vault_home=lambda: tmp_path / "vault-home")
+        # An agent stream from before the start: it gets the log lines of the start.
+        self.start_log: Subscriber = self.server.hub.subscribe_agent()
+        self._task: asyncio.Task[int] | None = None
+        self._streams: list[Stream] = []
+        self.http: aiohttp.ClientSession | None = None
+        self.exit_code: int | None = None
+
+    def _chat_file(self, client: FakeClient) -> None:
+        """Claude Code writes the chat file of its session."""
+        if client.session_id not in self.store.chats:
+            self.store.add(str(client.options.cwd), chat_id=client.session_id, tag=None)
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.server.port}"
+
+    async def __aenter__(self) -> Harness:
+        self._task = asyncio.create_task(self.server.run())
+        for _ in range(500):
+            if self.server.port:
+                break
+            await asyncio.sleep(0.01)
+        self.http = aiohttp.ClientSession()
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        for stream in self._streams:
+            await stream.close()
+        if self.http:
+            await self.http.close()
+        if self._task is not None:
+            self.server.request_exit(0)
+            self.exit_code = await asyncio.wait_for(self._task, 10)
+
+    async def stop(self) -> int:
+        """Stop the server. Give its exit code."""
+        if self._task is None:
+            raise AssertionError("the server is not started")
+        self.server.request_exit(0)
+        self.exit_code = await asyncio.wait_for(self._task, 10)
+        return self.exit_code
+
+    async def stream(self, path: str) -> Stream:
+        stream = await Stream(self, path).open()
+        self._streams.append(stream)
+        return stream
+
+    async def session_stream(self, session_id: str) -> Stream:
+        stream = await self.stream(f"/sessions/{session_id}/events")
+        if stream.status == 200:
+            await stream.wait_for(lambda e: e[0] == "state")
+        return stream
+
+    async def call(self, method: str, path: str, body: JsonValue = None, raw: str | None = None) -> Reply:
+        if self.http is None:
+            raise AssertionError("the harness is not started")
+        data = raw if raw is not None else (None if body is None else json.dumps(body))
+        async with self.http.request(method, self.url + path, data=data) as resp:
+            content = await resp.read()
+            if not content:
+                return resp.status, {}
+            answer = json.loads(content)
+            if not isinstance(answer, dict):
+                raise AssertionError(f"the answer is no object: {answer!r}")
+            return resp.status, answer
+
+    async def create(self, workspace: str = "x", client: str = "voice_code", force: bool = True) -> str:
+        status, body = await self.call("POST", "/sessions", {"client": client, "workspace": workspace,
+                                                             "force": force})
+        if status != 201:
+            raise AssertionError(f"create gave {status}: {body}")
+        return field(body, "id")
+
+    async def command(self, session_id: str, text_value: str, mode: str = "voice",
                       command_id: str | None = None) -> tuple[str, int, JsonObject]:
         command_id = command_id or str(uuid.uuid4())
-        status, body = await self.call("POST", "/commands", {"id": command_id, "text": text_value, "mode": mode})
+        status, body = await self.call("POST", f"/sessions/{session_id}/commands",
+                                       {"id": command_id, "text": text_value, "mode": mode})
         return command_id, status, body
+
+    async def idle(self, session_id: str) -> None:
+        for _ in range(500):
+            if self.server.sessions.state(session_id) == "idle":
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError("the session did not become idle")
+
+
+def answer_with(*texts: str) -> Callable[[FakeClient, str], list[Message]]:
+    """A behaviour that answers each prompt with the next text (the last text repeats)."""
+    remaining = list(texts)
+
+    def answer(client: FakeClient, prompt: str) -> list[Message]:
+        value = remaining.pop(0) if len(remaining) > 1 else remaining[0]
+        return [init(client.session_id), result(client.session_id, value)]
+    return answer
+
+
+__all__ = ["Behaviour", "FakeClient", "Harness", "Stream", "Event", "Reply", "field", "init", "result",
+           "text", "tool", "answer_with", "fake_detector"]

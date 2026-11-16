@@ -1,10 +1,12 @@
-"""The HTTPS API of the server (DESIGN.md, section 6.1)."""
+"""The agent API of the server (DESIGN.md, section 6.1).
+
+HTTP with no TLS and no authentication. The Agent Broker calls it on the local machine.
+Each answer body is checked against the schema of the Agent Broker.
+The streams send no heartbeat: the connection is local (DESIGN of the Agent Broker, section 6.2).
+"""
 from __future__ import annotations
 
 import asyncio
-import base64
-import binascii
-import hmac
 import json
 from collections.abc import Awaitable, Callable
 from typing import Protocol
@@ -15,51 +17,13 @@ from voice_code_common import config as cfg
 from voice_code_common import logs, messages, sse
 from voice_code_common.jsontypes import JsonObject, JsonValue
 
-from .hub import EventHub
-from .session import Busy
+from .catalogue import ChatStoreError, SessionCatalogue, SessionNotFoundError
+from .hub import StreamSource, Subscriber
+from .session import Busy, SessionManager
+from .workspace import InvalidWorkspaceError, WorkspaceNotFoundError
 
 log = logs.get("api")
-KEEP_ALIVE_S = 15.0
-
-
-def _json(name: str, body: JsonObject, status: int = 200) -> web.Response:
-    messages.validate(name, body)
-    return web.json_response(body, status=status, dumps=lambda o: json.dumps(o, ensure_ascii=False))
-
-
-def _error(status: int, error: str, message: str) -> web.Response:
-    response = _json("ErrorResponse", {"error": error, "message": message}, status)
-    if status == 401:
-        response.headers["WWW-Authenticate"] = 'Basic realm="voice-code"'
-    return response
-
-
-def _credentials_match(header: str | None, user: str, password: str) -> bool:
-    if not header or not header.startswith("Basic "):
-        return False
-    try:
-        given = base64.b64decode(header[6:].strip(), validate=True).decode("utf-8")
-    except (binascii.Error, UnicodeDecodeError):
-        return False
-    given_user, sep, given_password = given.partition(":")
-    ok_user = hmac.compare_digest(given_user.encode(), user.encode())
-    ok_password = hmac.compare_digest(given_password.encode(), password.encode())
-    return bool(sep) and ok_user and ok_password
-
-
-class SessionPort(Protocol):
-    """What the routes use of the Claude session."""
-
-    @property
-    def state(self) -> str: ...
-
-    async def start(self) -> str: ...
-
-    async def stop(self) -> str: ...
-
-    async def restart(self) -> str: ...
-
-    async def run_command(self, command_id: str, text: str, mode: str = "text") -> str: ...
+DISCONNECT_CHECK_S = 0.5    # the interval to look for a client that left; the server writes no heartbeat
 
 
 class ConfigPort(Protocol):
@@ -69,24 +33,37 @@ class ConfigPort(Protocol):
 
 
 class ServerPort(Protocol):
-    """What the routes use of the server. The class Server implements it."""
+    """What the routes use of the server. The class Server of ``app`` implements it."""
 
     @property
-    def hub(self) -> EventHub: ...
+    def hub(self) -> StreamSource: ...
 
     @property
-    def session(self) -> SessionPort: ...
+    def sessions(self) -> SessionManager: ...
+
+    @property
+    def catalogue(self) -> SessionCatalogue: ...
 
     @property
     def config(self) -> ConfigPort: ...
 
-    def status(self) -> JsonObject: ...
+    @property
+    def version(self) -> str: ...
+
+    def uptime_s(self) -> int: ...
 
     def applies_at_restart(self, key: str) -> bool: ...
 
     async def set_config(self, key: str, value: JsonValue) -> JsonValue: ...
 
-    def request_exit(self, code: int) -> None: ...
+
+def _json(name: str, body: JsonObject, status: int = 200) -> web.Response:
+    messages.validate(name, body)
+    return web.json_response(body, status=status, dumps=lambda o: json.dumps(o, ensure_ascii=False))
+
+
+def _error(status: int, error: str, message: str) -> web.Response:
+    return _json("ErrorResponse", {"error": error, "message": message}, status)
 
 
 def _text(body: JsonObject, key: str, default: str | None = None) -> str:
@@ -96,24 +73,43 @@ def _text(body: JsonObject, key: str, default: str | None = None) -> str:
     return value
 
 
-class Api:
-    """The routes. ``server`` gives the session, the hub, the configuration and the facts."""
+def _unknown_session(session_id: str) -> web.Response:
+    return _error(404, "not_found", f"no session {session_id}")
 
-    def __init__(self, server: ServerPort, user: str, password: str):
+
+def _stops() -> web.Response:
+    return _error(503, "agent_unavailable", "the server stops")
+
+
+class Api:
+    """The routes. ``server`` gives the sessions, the catalogue, the hub, the configuration and the facts."""
+
+    def __init__(self, server: ServerPort):
         self.server = server
-        self.user = user
-        self.password = password
+        self._streams: set[Subscriber] = set()
+        self._closing = False
+
+    def close_streams(self) -> None:
+        """End each open stream for the stop of the server. Refuse each new stream.
+
+        A stream writes the events that wait in its queue. Then it ends.
+        """
+        self._closing = True
+        for sub in list(self._streams):
+            self.server.hub.unsubscribe(sub)
 
     def app(self) -> web.Application:
-        app = web.Application(middlewares=[self._auth])
+        app = web.Application(middlewares=[self._errors])
         app.add_routes([
-            web.post("/commands", self.post_command),
-            web.get("/events", self.events),
             web.get("/status", self.status),
-            web.post("/session/start", self.session_start),
-            web.post("/session/stop", self.session_stop),
-            web.post("/session/restart", self.session_restart),
-            web.post("/server/restart", self.server_restart),
+            web.get("/events", self.agent_events),
+            web.post("/sessions", self.session_create),
+            web.get("/sessions", self.session_list),
+            web.get("/sessions/{id}", self.session_get),
+            web.delete("/sessions/{id}", self.session_delete),
+            web.get("/sessions/{id}/events", self.session_events),
+            web.post("/sessions/{id}/commands", self.session_command),
+            web.post("/sessions/{id}/interrupt", self.session_interrupt),
             web.get("/config", self.config_all),
             web.get("/config/{key}", self.config_get),
             web.put("/config/{key}", self.config_put),
@@ -121,10 +117,8 @@ class Api:
         return app
 
     @web.middleware
-    async def _auth(self, request: web.Request, handler: Callable[[web.Request], Awaitable[web.StreamResponse]]) -> web.StreamResponse:
-        if not _credentials_match(request.headers.get("Authorization"), self.user, self.password):
-            log.warning("Authentication failed: %s %s from %s", request.method, request.path, request.remote)
-            return _error(401, "unauthorized", "authentication failed")
+    async def _errors(self, request: web.Request,
+                      handler: Callable[[web.Request], Awaitable[web.StreamResponse]]) -> web.StreamResponse:
         log.debug("%s %s from %s", request.method, request.path, request.remote)
         try:
             return await handler(request)
@@ -132,6 +126,21 @@ class Api:
             return _error(404, "not_found", f"no such path: {request.path}")
         except web.HTTPMethodNotAllowed:
             return _error(404, "not_found", f"no such operation: {request.method} {request.path}")
+        except SessionNotFoundError as exc:
+            return _unknown_session(str(exc.args[0]) if exc.args else request.path)
+        except ChatStoreError as exc:
+            # The error values have no internal error. The Agent Broker passes only 400, 404 and 409.
+            # It treats each other status as an agent that is not available.
+            log.error("The session store failed: %s %s: %s", request.method, request.path, exc)
+            return _error(503, "agent_unavailable", str(exc))
+        except web.HTTPException as exc:
+            if 400 <= exc.status < 500:
+                # For example a body that is too large. The answer stays an ErrorResponse.
+                return _error(400, "bad_request", f"{exc.status} {exc.reason}")
+            raise
+        except Exception as exc:  # noqa: BLE001 - the answer must stay an ErrorResponse
+            log.exception("Request failed: %s %s", request.method, request.path)
+            return _error(500, "agent_unavailable", f"{type(exc).__name__}: {exc}")
 
     async def _body(self, request: web.Request, name: str) -> JsonObject:
         try:
@@ -141,78 +150,133 @@ class Api:
         messages.validate(name, body)
         return body
 
-    # --- commands ---------------------------------------------------------------
+    # --- status ---------------------------------------------------------------------
 
-    async def post_command(self, request: web.Request) -> web.Response:
+    async def status(self, request: web.Request) -> web.Response:
+        return _json("AgentStatus", {
+            "uptime_s": self.server.uptime_s(),
+            "version": self.server.version,
+            "open_sessions": self.server.sessions.open_sessions(),
+        })
+
+    # --- sessions -------------------------------------------------------------------
+
+    async def session_create(self, request: web.Request) -> web.Response:
+        try:
+            body = await self._body(request, "SessionCreateRequest")
+            force = body.get("force", False)
+            record = await self.server.catalogue.create(_text(body, "client"), _text(body, "workspace"),
+                                                        force is True)
+        except WorkspaceNotFoundError as exc:
+            if self.server.catalogue.root_error is not None:
+                # The ERROR line of the start came before the Agent Broker opened the agent stream.
+                # This line goes to the agent stream now (decision B4).
+                log.error("POST /sessions is refused: the workspace root is not usable: %s", exc)
+            return _error(404, "workspace_not_found", str(exc))
+        except (InvalidWorkspaceError, ValueError, messages.MessageError) as exc:
+            return _error(400, "bad_request", str(exc))
+        return _json("Session", self.server.catalogue.body(record), 201)
+
+    async def session_list(self, request: web.Request) -> web.Response:
+        records = await self.server.catalogue.list()
+        return _json("SessionList", self.server.catalogue.list_body(records))
+
+    async def session_get(self, request: web.Request) -> web.Response:
+        session_id = request.match_info["id"]
+        record = await self.server.catalogue.get(session_id)
+        if record is None:
+            return _unknown_session(session_id)
+        return _json("Session", self.server.catalogue.body(record))
+
+    async def session_delete(self, request: web.Request) -> web.Response:
+        session_id = request.match_info["id"]
+        if not await self.server.sessions.delete(session_id):
+            return _unknown_session(session_id)
+        return web.Response(status=204)
+
+    async def session_command(self, request: web.Request) -> web.Response:
+        session_id = request.match_info["id"]
         try:
             body = await self._body(request, "CommandRequest")
-        except (ValueError, messages.MessageError) as exc:
-            return _error(400, "bad_request", str(exc))
-        try:
-            result = await self.server.session.run_command(_text(body, "id"), _text(body, "text"), _text(body, "mode", "text"))
+            command_id = _text(body, "id")
+            status = await self.server.sessions.run_command(session_id, command_id, _text(body, "text"),
+                                                            _text(body, "mode", "text"))
         except Busy as exc:
             return _error(409, "busy", str(exc))
-        return _json("CommandAccepted", {"id": _text(body, "id"), "status": result}, 202)
+        except (ValueError, messages.MessageError) as exc:
+            return _error(400, "bad_request", str(exc))
+        return _json("CommandAccepted", {"id": command_id, "status": status}, 202)
 
-    # --- events -----------------------------------------------------------------
+    async def session_interrupt(self, request: web.Request) -> web.Response:
+        state = await self.server.sessions.interrupt(request.match_info["id"])
+        return _json("SessionResult", {"session_state": state})
 
-    async def events(self, request: web.Request) -> web.StreamResponse:
+    # --- streams --------------------------------------------------------------------
+
+    async def session_events(self, request: web.Request) -> web.StreamResponse:
+        session_id = request.match_info["id"]
+        if await self.server.catalogue.get(session_id) is None:
+            return _unknown_session(session_id)
+        if self._closing:
+            return _stops()
+        hub = self.server.hub
+        sub = hub.subscribe(session_id)
+        log.info("Stream of session %s opened by %s", session_id, request.remote)
+        try:
+            return await self._stream(request, sub, session_id)
+        finally:
+            hub.unsubscribe(sub)
+            log.info("Stream of session %s closed: %s", session_id, request.remote)
+
+    async def agent_events(self, request: web.Request) -> web.StreamResponse:
+        if self._closing:
+            return _stops()
+        hub = self.server.hub
+        sub = hub.subscribe_agent()
+        log.info("Agent stream opened by %s", request.remote)
+        try:
+            return await self._stream(request, sub, None)
+        finally:
+            hub.unsubscribe(sub)
+            log.info("Agent stream closed: %s", request.remote)
+
+    async def _stream(self, request: web.Request, sub: Subscriber, session_id: str | None) -> web.StreamResponse:
+        """Write the events of a stream until the hub ends it or the client leaves.
+
+        The server sends no heartbeat. Thus it looks at the connection when no event comes.
+        A stream of a client that left must end: it keeps the Claude Code process of the session open.
+        """
         response = web.StreamResponse(headers={
             "Content-Type": "text/event-stream",
             "Cache-Control": "no-cache",
             "X-Accel-Buffering": "no",
         })
-        await response.prepare(request)
-        hub = self.server.hub
-        sub = hub.subscribe()
-        log.info("Client connected to the event stream: %s (%d clients)", request.remote, hub.client_count)
+        self._streams.add(sub)
         try:
+            await response.prepare(request)
             while True:
                 try:
-                    event, body = await asyncio.wait_for(sub.queue.get(), KEEP_ALIVE_S)
-                except asyncio.TimeoutError:
-                    await response.write(sse.COMMENT)
+                    # A timeout cancels only the wait. The queue keeps each event.
+                    item = await asyncio.wait_for(sub.get(), DISCONNECT_CHECK_S)
+                except TimeoutError:
+                    # aiohttp does not cancel a handler when the client leaves. Without a write, look at the transport.
+                    transport = request.transport
+                    if transport is None or transport.is_closing():
+                        break
                     continue
+                if item is None:
+                    break
+                event, body = item
                 await response.write(sse.encode(event, body))
-                if event == "reply":
-                    hub.mark_sent(body)
-        except (ConnectionResetError, asyncio.CancelledError):
-            pass
+                if event == "reply" and session_id is not None:
+                    self.server.hub.mark_sent(session_id, body)
+        except ConnectionError:
+            pass    # the client left
         finally:
-            hub.unsubscribe(sub)
-            log.info("Client left the event stream: %s", request.remote)
+            self._streams.discard(sub)
         return response
 
-    # --- status and lifecycle -------------------------------------------------------
-
-    async def status(self, request: web.Request) -> web.Response:
-        return _json("ServerStatus", self.server.status())
-
-    async def session_start(self, request: web.Request) -> web.Response:
-        try:
-            state = await self.server.session.start()
-        except Exception as exc:  # noqa: BLE001
-            log.error("Start Claude failed: %s", exc)
-            state = self.server.session.state
-        return _json("SessionResult", {"session_state": state})
-
-    async def session_stop(self, request: web.Request) -> web.Response:
-        return _json("SessionResult", {"session_state": await self.server.session.stop()})
-
-    async def session_restart(self, request: web.Request) -> web.Response:
-        try:
-            state = await self.server.session.restart()
-        except Exception as exc:  # noqa: BLE001
-            log.error("Restart Claude failed: %s", exc)
-            state = self.server.session.state
-        return _json("SessionResult", {"session_state": state})
-
-    async def server_restart(self, request: web.Request) -> web.Response:
-        log.info("Restart server requested by %s", request.remote)
-        asyncio.get_running_loop().call_later(0.5, self.server.request_exit, 3)
-        return _json("RestartResult", {"status": "restarting"})
-
-    # --- configuration -------------------------------------------------------------
+    # --- configuration --------------------------------------------------------------
 
     async def config_all(self, request: web.Request) -> web.Response:
         values: list[JsonValue] = [{"key": k, "value": v} for k, v in self.server.config.items()]
