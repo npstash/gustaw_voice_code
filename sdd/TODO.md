@@ -39,6 +39,12 @@ Each item is open. When an item is done, remove it and record the decisions in [
 
 - Question A1 of 2026-10-07: add a `--voice` option to the command-line mode, so that it sends commands with the mode `voice`. Not answered.
 
+## Open question: paths in the images
+
+- The images use the layout of the workspace (`/workspace/...`), so that `dependencies.txt` stays valid (DESIGN 9.5).
+- Proposal (2026-11-16, not decided): move all paths in the images to a generic folder, e.g. `/opt`. Replace some dependencies with Python packages, e.g. the client library and the schema of the Agent Broker.
+- The rule submodule-dependencies of maya-agent-kit permits no absolute path in `dependencies.txt`. The proposal needs a different lookup in the images.
+
 ## Implementation of ADR-20261115-service_split
 
 Each item is one work package in voice_code. The steps are the "Order of the implementation" of [ADR-20261115-service_split](adr/ADR-20261115-service_split.md). Step 1 and the work in the other projects are not in this list. Each package names the sections of [DESIGN.md](DESIGN.md) that it implements.
