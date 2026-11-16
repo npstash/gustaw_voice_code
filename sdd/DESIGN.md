@@ -143,7 +143,6 @@ flowchart TD
             CFG["config"]
             VLT["vault"]
             LOG["logs"]
-            TLS["tls"]
             MSG["messages"]
             SSE["sse"]
         end
@@ -170,13 +169,13 @@ flowchart TD
 | --- | --- |
 | `api` | The agent API (section 6.1) and the streams. No TLS and no authentication. Checks each message against the schema of the Agent Broker. Sends no heartbeat. |
 | `session` | The Claude sessions: create, list, read, delete. One Claude Code process for each open session: start, resume, end after SESSION_CLOSE_GRACE (60 s). Commands, interrupt, slash commands, permissions. One command at a time in each session. The watchdog of each process: resume after a crash, silence restart (QAS-005, QAS-006). The session store of Claude Code holds the sessions, their workspaces and their tags (section 8.1). The server keeps no file of its own. |
-| `hub` | Sends the events of a session to each stream of that session. Keeps the last reply of each session for REPLY_REPLAY (600 s) ([DESIGN of the Agent Broker][broker], section 12). Sends the lifecycle notices and the server log lines on the agent stream, a maximum of LOG_EVENT_RATE (20 events/s) log events in each second. |
+| `hub` | Sends the events of a session to each stream of that session. Keeps the last reply of each session for REPLY_REPLAY (600 s) ([DESIGN of the Agent Broker][broker], section 12). Sends the notices and the log events on the agent stream. |
 | `status` | Makes the short status texts from tool use and text blocks. Makes the approval log lines. |
 | `language` | Detects the language of each reply with `lingua-language-detector` (REQ-002 to REQ-004). |
 | `slash` | Finds a slash command in a command text (REQ-132). |
 | `settings` | The configuration of the server: validators, keys that apply at restart (section 8.5). |
 | `git_credential` | The git credential helper of the workspaces. Git starts it as a separate process. |
-| `app` | Starts the server: configuration, vault, logs, API. Gives the log lines at or above the level of each component to `hub`. Ends with the exit code. |
+| `app` | Starts the server: configuration, vault, logs, API. The log handler of `app` gives the log lines at or above the level of each component to `hub`. It gives a maximum of LOG_EVENT_RATE (20 events/s) log events in each second. Ends with the exit code. |
 
 Components of `common`:
 
@@ -189,6 +188,23 @@ Components of `common`:
 | `messages` | Checks each message against `messages.schema.json` of the Agent Broker (section 8.3). Keeps no copy of the schema. |
 | `sse` | Encodes and decodes Server-Sent Events. |
 | `gitinfo` | Uptime, git commit and free memory for the status. The version for the start line. |
+
+Session rules of the Claude server:
+
+- The tag of a Claude chat is JSON: `client` (the client ID or `null`), `session` (the session ID of the agent API) and `created_at` (UTC, ISO 8601). A tag in another format counts as no tag.
+- A new session is only in memory until its first command gives a Claude session ID. Then the server writes the tag. A restart before the first command loses the session. The clients get `404`.
+- A Claude chat with no valid tag has its Claude session ID as its session ID. Its client is `null`. At its first command through the API, the server writes the tag with this ID and `client: null`.
+- After `/clear` or a failed resume, the new Claude chat gets the tag. The server deletes the old chat.
+- The `title` of a session is the custom title of the Claude chat. If the chat has none, it is the summary of the SDK. A session that is only in memory has the `title` `null`.
+- `created_at` comes from the tag. For a session that is only in memory, it is the creation time. `last_modified` is the time of the current Claude chat.
+- The server does not list a Claude chat with a `cwd` outside WORKSPACE_ROOT (`/workspaces`). Its ID gives `404`.
+- A workspace is one folder directly under WORKSPACE_ROOT (`/workspaces`). `x`, `/x` and `./x` mean `<root>/x`. `/` and `.` mean the root. A nested path, a symbolic link and a path outside the root give `400`. `force` makes the one missing folder.
+- WORKSPACE_ROOT (`/workspaces`) can be invalid at the start. It is invalid if it is missing, inside the clone of the system, or a submodule. Then the server starts and logs an ERROR, which also goes to the agent stream. Each `POST /sessions` gives `404` `workspace_not_found` with the reason. `GET /status` and the configuration routes work.
+- A session with no process has the state `idle`. The state `stopped` occurs only after the watchdog gives up (more than CLAUDE_MAX_RESTARTS (3) failures in CLAUDE_RESTART_WINDOW (10 min)). In `stopped`, only a new command starts the process, with a fresh failure count. A stream gets `stopped` and starts nothing.
+- A crash of a process that no stream and no command uses causes no restart and no notice. The session becomes `idle` with no process. The next stream or command resumes it.
+- The number of open processes has no limit.
+- `POST /sessions/{id}/interrupt` with no running command or no process does nothing. It gives `200` `SessionResult` with the current state and starts no process.
+- The agent stream carries `log` events and server `lifecycle` notices only. At shutdown, it gets "Claude server stops.".
 
 ### 5.2 Voice client
 
@@ -349,7 +365,7 @@ Speech output:
 | `GET /config`, `GET /config/{key}`, `PUT /config/{key}` | The configuration of the server (section 8.5, REQ-106, REQ-107). |
 
 - The Claude server has no operation that restarts it. The Agent Broker restarts its container `claude_code_server` through Docker.
-- The Claude server makes the session ID of the agent API itself at the creation of a session. It is not a Claude session ID. It does not change during the life of the session. `/clear` or a failed resume gives a new Claude session ID (REQ-111, REQ-137). The server then writes the session ID of the agent API and the client ID into the tag of the new Claude session.
+- The Claude server makes the session ID of the agent API itself at the creation of a session. It is not a Claude session ID. The exception is a Claude chat with no valid tag (section 5.1). The session ID does not change during the life of the session. `/clear` or a failed resume gives a new Claude session ID (REQ-111, REQ-137). The server then writes the session ID of the agent API and the client ID into the tag of the new Claude session.
 
 **Voice client: Agent Broker.** The voice client uses the client library of the Agent Broker ([DESIGN of the Agent Broker][broker], sections 6.1 and 6.4). HTTPS to BROKER_URL (`https://localhost:38443`), with the login of the vault entry `Agent Broker API 01` (section 8.6). The voice client trusts the certificate of the Agent Broker (section 9.2). It uses:
 
@@ -567,6 +583,7 @@ sequenceDiagram
 
 - The end of a process after SESSION_CLOSE_GRACE (60 s) is not a crash.
 - CLAUDE_MAX_RESTARTS (3) counts the failures of each session separately.
+- These steps apply to a process that a stream or a command uses. For the other cases and for the state `stopped`, see the session rules in section 5.1.
 
 ### 7.5 Silence restart
 
@@ -656,7 +673,7 @@ sequenceDiagram
 
 | Item | Where | Content |
 | --- | --- | --- |
-| Sessions | home folder of Claude Code (`.local_assets/home/`) | Each Claude session with its workspace folder and its tag (the client ID and the session ID of the agent API) |
+| Sessions | home folder of Claude Code (`.local_assets/home/`) | Each Claude session with its workspace folder and its tag (the client ID, the session ID of the agent API and the creation time) |
 | Open session | memory, one for each open session | The `ClaudeSDKClient` and its process, the state (`idle`, `working`, `stopped`), the current language, the slash command names, the open streams |
 | Last command ID | memory, one for each session | Detects a duplicate command |
 | Last reply | memory, one for each session | The reply, the time when it was ready, the flag "sent" |
@@ -732,8 +749,8 @@ At start, the local values replace the defaults of the same keys. A local key th
 
 | Section | Container | Content |
 | --- | --- | --- |
-| `listen` | server | SERVER_PORT (38444) on `127.0.0.1` |
-| `server` | server | REPLY_REPLAY (600 s) |
+| `listen` | server | SERVER_PORT (38444) on `listen.host` (`127.0.0.1`) |
+| `server` | server | REPLY_REPLAY (600 s), WORKSPACE_ROOT (`/workspaces`, `server.workspace_root`), SESSION_CLOSE_GRACE (60 s, `server.session_close_grace_s`) |
 | `claude` | server | CLAUDE_GIT_CREDENTIALS, PERMISSION_MODE (`auto`), CLAUDE_MODEL (`opus`), CLAUDE_EFFORT (`medium`), VOICE_MODE_PREFIX, SILENCE_RESTART (3600 s) |
 | `discord` | client | Guild ID; IDs of the voice, text, log and command channels; ALLOWED_USERS (the owner), TYPED_MODE (`text`) |
 | `segmenter` | client | VAD_THRESHOLD (0.5), SILENCE_TIMEOUT (2500 ms), POST_SPEECH_AUDIO (150 ms), MIN_UTTERANCE (500 ms), MAX_UTTERANCE (90000 ms) |
@@ -747,7 +764,6 @@ At start, the local values replace the defaults of the same keys. A local key th
 | `models` | client | Each model: a Hugging Face repository with a fixed revision and an optional list of its files, or a list of file URLs with SHA-256 |
 | `credentials` | both | VAULT and the vault entry of each secret |
 | The implementation selects it | client | SEGMENTER_PROVIDER (`silero`), DENOISER_PROVIDER (`none`), AUDIO_SERVICE_URL (`http://127.0.0.1:38445`), OWNER_IDENTITY (empty), OWNER_FILTER_ENABLED (false), AGENT (`claude`), CLIENT_ID (`voice_code`), WORKSPACE (`voice_code_workspace`), BROKER_URL (`https://localhost:38443`) |
-| The implementation selects it | server | WORKSPACE_ROOT (`/workspaces`), SESSION_CLOSE_GRACE (60 s) |
 
 When a change applies:
 
@@ -757,10 +773,11 @@ When a change applies:
 
 | Container | Keys that apply only after a restart |
 | --- | --- |
-| Claude server | `listen.*`, `credentials.*`, `claude.permission_mode` |
+| Claude server | `listen.*`, `credentials.*`, `claude.permission_mode`, `server.workspace_root` |
 | Voice client | All keys, except: `discord.text_channel_id`, `discord.command_channel_id`, `discord.allowed_user_ids`, `discord.typed_mode`, `guard.*`, `feedback.narration_interval_s`, `feedback.status_cooldown_s`, `watchdog.*`, `logging.levels.*` |
 
-- **MISSING:** when a change of each new key applies.
+- `server.workspace_root` applies after a restart. `server.session_close_grace_s` applies at once.
+- **MISSING:** when a change of each new key of the voice client applies.
 - `claude.model` goes to the open session through the SDK. `claude.effort` has no SDK call: the server sends `/effort` to the session when it is idle. Clients see no reply and no state change for it. A change of `claude.model` or `claude.effort` applies to each open session.
 - `claude.git_credentials` applies at the next git operation: the helper reads the configuration file each time. It gets the vault home from the start of the server.
 - `language.default` (server) applies at the next session start (REQ-004).
@@ -895,7 +912,7 @@ flowchart TD
 
 - `update.sh` builds the image of each container from the clone of the host (`docker compose build`). The build context is `.local_assets/build/` of the component. It holds `git archive` of the current commit of voice_code and of `maya/tools/auth`. It also holds the client library, the schema and the certificate of the Agent Broker. Thus the image holds only committed code.
 - The image has the layout of the workspace: `/workspace/projects/voice_code/`, `/workspace/maya/tools/auth/`, `/workspace/vaults/vault-voice_code/` (mounted). The parts find `maya-agent-kit`, the vault and the Agent Broker with `dependencies.txt` of voice_code, in the clone and in the image (rule submodule-dependencies of maya-agent-kit).
-- The implementation selects the path of the Agent Broker files in the image ([TODO.md](TODO.md)).
+- The Agent Broker files are in the image at `/workspace/projects/gustaw/gustaw_agent_broker/` (workspace layout). The build context holds only the needed files, from `git archive HEAD` of the broker clone.
 - The session workspaces are mounted at WORKSPACE_ROOT (`/workspaces`), beside the image layout under `/workspace`.
 - Base image: `ubuntu:26.04`. Python 3.14 of Ubuntu; a venv with the pinned requirements.
 - The Compose file is `compose.yaml` in the voice_code folder. It names the images, the containers, the restart policy, the mounts and the network.
@@ -926,8 +943,8 @@ The open issues are in [TODO.md](TODO.md).
 | Name | Default | Unit | Configuration key | Meaning |
 | --- | --- | --- | --- | --- |
 | SERVER_PORT | 38444 | — | server `listen.port` | Port of the agent API on `127.0.0.1` |
-| WORKSPACE_ROOT | `/workspaces` | — | server; the implementation selects it | Root of the session workspaces in the Claude server |
-| SESSION_CLOSE_GRACE | 60 | s | server; the implementation selects it | Time before the process of an unused session ends |
+| WORKSPACE_ROOT | `/workspaces` | — | server `server.workspace_root` | Root of the session workspaces in the Claude server |
+| SESSION_CLOSE_GRACE | 60 | s | server `server.session_close_grace_s` | Time before the process of an unused session ends |
 | SEGMENTER_PROVIDER | `silero` | — | client; the implementation selects it | Segmenter provider |
 | DENOISER_PROVIDER | `none` | — | client; the implementation selects it | Denoiser provider |
 | AUDIO_SERVICE_URL | `http://127.0.0.1:38445` | — | client; the implementation selects it | Address of the audio service |

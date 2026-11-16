@@ -45,20 +45,19 @@ Each item is open. When an item is done, remove it and record the decisions in [
 - Proposal (2026-11-16, not decided): move all paths in the images to a generic folder, e.g. `/opt`. Replace some dependencies with Python packages, e.g. the client library and the schema of the Agent Broker.
 - The rule submodule-dependencies of maya-agent-kit permits no absolute path in `dependencies.txt`. The proposal needs a different lookup in the images.
 
+## Open points of step 2 (Claude server)
+
+Open questions of step 2 (2026-11-17), not answered:
+
+- G1: the tag can be lost after a restart. The SDK reads the tag only in the last 64 KB of the chat file. An entry larger than 64 KB just after a tag write moves the tag out. After a restart in this time, the clients get `404` for the session.
+- G2: after `/clear` or a failed resume, the server deletes the old chat (C4). It also deletes a chat that another tool uses.
+- G3: the server writes its tag over a tag in another format, e.g. the tag of another tool.
+- G4: the reply language of a session goes back to the default after a close by SESSION_CLOSE_GRACE (60 s).
+- G5: a missing broker schema at start: the server starts, and each request fails with `500`. Proposal: exit with code 1 and an ERROR that names `setup.sh`.
+
 ## Implementation of ADR-20261115-service_split
 
 Each item is one work package in voice_code. The steps are the "Order of the implementation" of [ADR-20261115-service_split](adr/ADR-20261115-service_split.md). Step 1 and the work in the other projects are not in this list. Each package names the sections of [DESIGN.md](DESIGN.md) that it implements.
-
-### Step 2: Claude server, agent API with several sessions
-
-- Agent Broker files: `dependencies.txt` gives the folder of the Agent Broker; `messages` reads the schema from it; the build context holds the client library, the schema and the certificate; remove the copy of the schema. DESIGN 5.1, 8.3, 9.3, 9.5.
-- `api`: the routes of the agent API on `127.0.0.1`, SERVER_PORT, with no TLS and no authentication; `GET /status` and the configuration operations. DESIGN 5.1, 6.1.
-- `session`: create, list, read and delete sessions; the workspace under WORKSPACE_ROOT with `force`; the client ID as the tag. DESIGN 5.1, 6.1, 8.1.
-- `session`: one Claude Code process for each open session; start on a stream or at the first command; end after SESSION_CLOSE_GRACE; one command at a time in each session. DESIGN 5.1, 6.1, 8.1.
-- `hub`: the streams of each session, the last reply of each session, the agent stream with the lifecycle and log events. DESIGN 5.1, 6.1, 7.3.
-- Watchdog and silence restart for the process of each session. DESIGN 7.4, 7.5.
-- Remove the old API, TLS, authentication, `certtool` and the certificate file from `common` and the Claude server. DESIGN 5.1, 6.1, 6.2.
-- Select by the conventions of the code: the configuration keys of WORKSPACE_ROOT and SESSION_CLOSE_GRACE; the path of the Agent Broker files in the image. DESIGN 8.5, 9.5, 12.
 
 ### Step 3: voice client, agent client
 

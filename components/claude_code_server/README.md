@@ -16,7 +16,7 @@ For the design, see [DESIGN.md](../../sdd/DESIGN.md), sections 5.1 and 6.1. For 
 
 The default values are in `config/config.yaml`. Put the values of the machine into `.local_assets/config/local.yaml` ([DESIGN.md](../../sdd/DESIGN.md), section 8.5). A change by hand applies after a restart of the container.
 
-The workspace of a session is the folder `server.workspace_root` or a folder directly below it. The default is `/workspaces`. The container mounts the host folder `claude-code` there ([compose.yaml](../../compose.yaml)). If the root is not usable at the start, the server writes an ERROR. Then each `POST /sessions` gives `404` `workspace_not_found`.
+The workspace of a session is the folder `server.workspace_root` or a folder directly below it. The default is `/workspaces`. The container mounts the host folder `claude-code` there ([compose.yaml](../../compose.yaml)). This folder is next to the workspace repository (`../../../claude-code` from the project folder). The launcher makes it before the server starts. If the root is not usable at the start, the server writes an ERROR. Then each `POST /sessions` gives `404` `workspace_not_found`.
 
 The server needs these entries of `vaults/vault-voice_code`: `Claude Code voice_code 01` and the entry that `claude.git_credentials` names.
 

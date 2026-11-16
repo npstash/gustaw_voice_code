@@ -324,3 +324,16 @@
 - 20261115-45 Nestor 9c7533a8698a The Agent Broker repository is private; CI of voice_code skips the tests that need its files
 - 20261115-46 Nestor 26e00c210948 After a 404 for a command the voice client drops the command and says so; it does not send it to the new session
 - 20261115-47 Nestor 26e00c210948 The Claude server makes the session ID of the agent API itself; it is not a Claude session ID
+- 20261116-01 Nestor 49f22e827234 The tag of a Claude chat is JSON with the client ID or null, the session ID of the agent API and the creation time in UTC; a tag in another format counts as no tag
+- 20261116-02 Nestor 49f22e827234 A new session lives only in memory until its first command gives a Claude session ID; then the server writes the tag; a restart before the first command loses the session
+- 20261116-03 Nestor 49f22e827234 A Claude chat with no valid tag has its Claude session ID as session ID and the client null; the server writes the tag at its first command through the API
+- 20261116-04 Nestor 49f22e827234 After /clear or a failed resume, the new Claude chat gets the tag and the server deletes the old chat
+- 20261116-05 Nestor 49f22e827234 The Claude server does not list Claude chats with a working folder outside WORKSPACE_ROOT; their IDs give 404
+- 20261116-06 Nestor 49f22e827234 A workspace is exactly one folder below WORKSPACE_ROOT; a nested path, a symbolic link and a path outside the root give 400; force makes the one missing folder
+- 20261116-07 Nestor 49f22e827234 A session with no process has the state idle; the state stopped occurs only after the watchdog gives up
+- 20261116-08 Nestor 49f22e827234 A stopped session starts its process again only with a new command, with a fresh failure count; a stream starts nothing
+- 20261116-09 Nestor 49f22e827234 A crash of a process that no stream and no command uses causes no restart and no notice; the session becomes idle and the next stream or command resumes it
+- 20261116-10 Nestor 49f22e827234 The number of open Claude Code processes has no limit
+- 20261116-11 Nestor 49f22e827234 The agent stream carries log events and only server lifecycle notices
+- 20261116-12 Nestor 49f22e827234 An invalid WORKSPACE_ROOT at the start does not stop the server; it logs an ERROR and each session creation answers 404 workspace_not_found
+- 20261116-13 Nestor 49f22e827234 An interrupt with no running command or no process does nothing and answers the current state
