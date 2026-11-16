@@ -39,6 +39,8 @@ if [[ -f "$project/.env" ]]; then
     set +a
 fi
 export VOICE_CODE_VAULT="$vault"
+# Make the host folder of the workspaces as this user. Else Docker makes it as root (compose.yaml).
+[[ "$service" == server ]] && mkdir -p "$project/../../../claude-code"
 export HOST_UID="$(id -u)" HOST_GID="$(id -g)"
 export RENDER_GID="${RENDER_GID:-$(getent group render | cut -d: -f3)}"
 
