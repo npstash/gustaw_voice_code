@@ -4,21 +4,21 @@
 # Relative paths start at the folder of the Claude server.
 # A change by hand applies after a restart of the server.
 listen:
-  host: 0.0.0.0              # all network interfaces
-  port: 38443
-  cert_file: ../common/tls/server.crt
+  host: 127.0.0.1            # the agent API listens only on the local machine; the Agent Broker calls it
+  port: 38444                # SERVER_PORT
 
 server:
   reply_replay_s: 600        # how long a client that connects again gets the last reply
+  workspace_root: /workspaces  # WORKSPACE_ROOT: the root of the session workspaces; the Compose file mounts the host folder here
+  session_close_grace_s: 60  # SESSION_CLOSE_GRACE: the process of a session with no stream and no command ends after this time
 
 claude:
-  repo_path: /repo             # CLAUDE_REPO in the container: the launcher mounts the host folder here
   git_credentials: {entry: "GitHub npstash/all 01", key: token}
   permission_mode: auto
   model: opus                # an alias or a full model ID; /model <name> changes it
   effort: medium             # low, medium, high, xhigh or max; /effort <level> changes it
   voice_mode_prefix: "[Voice mode] This command was spoken and transcribed by speech recognition. It can contain recognition errors. The reply will be spoken."
-  silence_restart_s: 3600    # an open command with no SDK event for this time restarts the server
+  silence_restart_s: 3600    # an open command with no SDK event for this time restarts the process of that session
 
 language:
   supported: [en, pl]
@@ -31,7 +31,7 @@ watchdog:
   claude_max_restarts: 3     # in 10 minutes
 
 logging:
-  levels:                    # the lines sent to the clients (the bot log channel); the log file gets all
+  levels:                    # the lines sent on the agent stream; the log file gets all
     api: ERROR
     claude_session: ERROR
     watchdog: ERROR
@@ -39,7 +39,4 @@ logging:
 credentials:
   vault: vault-voice_code            # the name of the vault; dependencies.txt finds it
   secrets:
-    api_user: {entry: "Voice Code server API 01", key: username}
-    api_password: {entry: "Voice Code server API 01", key: password}
     claude_code_token: {entry: "Claude Code voice_code 01", key: token}
-    tls_private_key: {entry: "Voice Code server TLS 01", key: private_key}
