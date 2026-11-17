@@ -1,6 +1,6 @@
 """The Discord bot: the audio layer and the maintenance channels (DESIGN.md, section 5.2).
 
-The bot has three states: Listening, Working and Speaking (DESIGN.md, section 8.2).
+The bot has three states: Listening, Working and Speaking (DESIGN.md, section 8.1).
 It records speech only in the Listening state.
 """
 from __future__ import annotations
@@ -63,7 +63,7 @@ class VoiceBot:
         self.discord = discord
         self.Downmixer = Downmixer
         self.conf = conf
-        # The keys that apply only after Restart bot keep their start values (DESIGN.md, section 8.5).
+        # The keys that apply only after Restart bot keep their start values (DESIGN.md, section 8.4).
         self.values = cfg.StartValues(conf, settings.applies_at_restart)
         self.get = self.values.get
         self.secrets = secrets

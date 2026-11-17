@@ -11,5 +11,5 @@ venv/
 # Atomic-write leftovers
 *.tmp
 
-# Host settings of the launcher (DESIGN.md, section 8.5)
+# Host settings of the launcher (DESIGN.md, section 8.4)
 .env

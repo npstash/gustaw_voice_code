@@ -63,7 +63,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Stimulus:** The session stream breaks.
 - **Environment:** Normal operation. A reply can be ready while the client is not connected.
 - **Artifact:** Voice client: server layer and watchdog; the Agent Broker
-- **Response:** The client speaks "unreachable" one time and connects again every RECONNECT_INTERVAL (5 s). At each connection, the agent sends the state of the session. Then it sends the last reply one time, if it is not older than REPLY_REPLAY (600 s) and no stream got it. RECONNECT_INTERVAL is a value of the client library. The [DESIGN of the Agent Broker](https://github.com/npstash/gustaw_agent_broker/blob/main/sdd/DESIGN.md), section 12, defines RECONNECT_INTERVAL and REPLY_REPLAY.
+- **Response:** The client speaks "unreachable" one time and connects again every RECONNECT_INTERVAL (5 s). At each connection, the Agent Broker gives the state of the session. Then it gives the last reply one time, if it is not older than REPLY_REPLAY (600 s) and no stream got it. RECONNECT_INTERVAL is a value of the client library. The [DESIGN of the Agent Broker](https://github.com/npstash/gustaw_agent_broker/blob/main/sdd/DESIGN.md), section 12, defines RECONNECT_INTERVAL and REPLY_REPLAY.
 - **Response measure:** Interval between tries = RECONNECT_INTERVAL (5 s). A reply not older than REPLY_REPLAY (600 s) reaches the client 1 time.
 - **Related ADR:** [ADR-20261003-server_client_split](adr/ADR-20261003-server_client_split.md)
 - **Verification (test):** `test_reconnect_after_the_stream_breaks`, `test_server_not_reachable`, `test_server_not_reachable_is_spoken_once`

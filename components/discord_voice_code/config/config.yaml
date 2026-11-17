@@ -1,4 +1,4 @@
-# Default configuration of the voice client (DESIGN.md, section 8.5).
+# Default configuration of the voice client (DESIGN.md, section 8.4).
 # Do not change this file for one machine. Put the values of the machine into
 # .local_assets/config/local.yaml: only the keys that differ. The menus write that file.
 # Relative paths start at the folder of the voice client.

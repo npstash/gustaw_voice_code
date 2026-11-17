@@ -18,7 +18,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-005 — Change of language
 
-- **Basic Flow:** The voice client shall not detect or change the language of a command. Claude changes the language of its replies. Example: the language is English, and the user asks in English for Polish replies. The next reply is in Polish.
+- **Basic Flow:** The voice client shall not detect or change the language of a command. The agent changes the language of its replies. Example: the language is English, and the user asks in English for Polish replies. The next reply is in Polish.
 
 #### REQ-006 — Models in memory
 
@@ -52,7 +52,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-014 — Recording state
 
-- **Basic Flow:** The voice client shall record speech only in the Listening state. It shall not record speech while Claude works on a command.
+- **Basic Flow:** The voice client shall record speech only in the Listening state. It shall not record speech while the agent works on a command.
 
 #### REQ-015 — Utterances
 
@@ -162,7 +162,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-037 — Status cues
 
-- **Pre-condition:** Claude works.
+- **Pre-condition:** The agent works.
 - **Basic Flow:** The voice client shall speak the latest status every NARRATION_INTERVAL (15 s). It shall not speak older statuses. Each status cue starts the NARRATION_INTERVAL (15 s) again. A log event of level ERROR from an agent is a status for the cues. **MISSING:** log events of the current agent only, or of each agent. The voice client shall never speak log events of other levels.
 - **Alternative Flow:** The user speaks → the voice client speaks the latest status at once, without sound 1, a maximum of one time in STATUS_COOLDOWN (10 s).
 
@@ -171,11 +171,11 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 - **Basic Flow:** The voice client shall tell the user about each failure with a spoken message.
 - **Exception Flow:**
   - The Agent Broker or the session stream becomes not reachable → the voice client speaks the message "unreachable" one time. If a command is in delivery at that time, the voice client does not speak this message: the notices of REQ-027 give the reason.
-  - Claude gives an empty reply → the voice client speaks "empty reply".
+  - The agent gives an empty reply → the voice client speaks "empty reply".
 
 #### REQ-044 — Language of the messages
 
-- **Basic Flow:** The voice client shall speak its own messages in the current language. The texts are in [DESIGN.md](DESIGN.md), section 8.4.
+- **Basic Flow:** The voice client shall speak its own messages in the current language. The texts are in [DESIGN.md](DESIGN.md), section 8.3.
 
 ## 2. Text interaction
 
@@ -246,7 +246,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 #### REQ-065 — Edit the configuration
 
 - **Trigger:** The user sends a parameter number and a value in the configuration menu.
-- **Basic Flow:** The voice client shall check the type of the value and save it in its configuration file. The change applies at once, or after Restart bot, as [DESIGN.md](DESIGN.md), section 8.5 says. The menu shows for each entry when a change applies.
+- **Basic Flow:** The voice client shall check the type of the value and save it in its configuration file. The change applies at once, or after Restart bot, as [DESIGN.md](DESIGN.md), section 8.4 says. The menu shows for each entry when a change applies.
 - **Exception Flow:** The voice client cannot start with the value, for example a model name that is not in `models` → the voice client refuses the value and keeps the old value.
 
 #### REQ-066 — Server configuration
@@ -427,12 +427,12 @@ Principles:
 
 ### UI-01 — Conversation
 
-- **Purpose:** Give commands to Claude and get the replies, by voice or by text.
+- **Purpose:** Give commands to the agent and get the replies, by voice or by text.
 - **Shows:** The replies as text (REQ-050).
 - **Actions:**
   - Speak a command → sounds 2 and 3, status cues, spoken reply (REQ-025 to REQ-037).
   - Type a command → reaction, spoken and written reply (REQ-045).
-  - Speak while Claude works → the latest status (REQ-037).
+  - Speak while the agent works → the latest status (REQ-037).
 - **Feedback:** Sounds 1 to 3 (REQ-029 to REQ-031), the reactions 👍 and ⏳ (REQ-045), spoken messages (REQ-027, REQ-042 to REQ-044).
 - **Realization:** The Discord voice channel for speech, and a Discord text channel for typed commands and replies. The text chat of the voice channel is not used (REQ-139). In an app: a conversation screen with a microphone button and a reply list.
 

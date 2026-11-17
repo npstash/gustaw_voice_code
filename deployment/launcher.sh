@@ -31,7 +31,7 @@ mkdir -p "$(dirname "$log")" "$component/.local_assets/home"
 # Write each step to the console and to the launcher log (SRS.md, REQ-075).
 note() { printf '%s launcher %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "$log"; }
 
-# The settings of the host (DESIGN.md, section 8.5): RENDER_GID.
+# The settings of the host (DESIGN.md, section 8.4): RENDER_GID.
 if [[ -f "$project/.env" ]]; then
     set -a
     # shellcheck disable=SC1091

@@ -1,4 +1,4 @@
-"""The model downloader (SRS.md, REQ-077; DESIGN.md, section 8.5).
+"""The model downloader (SRS.md, REQ-077; DESIGN.md, section 8.4).
 
 A model is one of:
 

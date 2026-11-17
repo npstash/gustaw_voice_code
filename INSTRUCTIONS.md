@@ -1,6 +1,6 @@
 # Voice Code — install on Ubuntu Server
 
-Voice Code is the voice client (the Discord bot). It runs in a Docker container. It uses the agents through the Agent Broker. The Claude server is the project [gustaw_claude_server](https://github.com/npstash/gustaw_claude_server): install it with its own `update.sh`. The launcher of the voice client runs on the host: it gets the latest code, builds the image and runs the container. For the design, see [sdd/DESIGN.md](sdd/DESIGN.md), section 9.
+Voice Code is the voice client (the Discord bot). It runs in a Docker container. It uses the agents through the Agent Broker. The launcher of the voice client runs on the host: it gets the latest code, builds the image and runs the container. For the design, see [sdd/DESIGN.md](sdd/DESIGN.md), section 9.
 
 ## 1. Target machine
 
@@ -41,7 +41,7 @@ The folder of the `maya-agent-kit` clone can be `maya` or `maya-agent-kit`.
 
 ## 4. Vault
 
-The parts get all secrets from `vaults/vault-voice_code`. Its entries are in [sdd/DESIGN.md](sdd/DESIGN.md), section 8.6.
+The parts get all secrets from `vaults/vault-voice_code`. Its entries are in [sdd/DESIGN.md](sdd/DESIGN.md), section 8.5.
 
 1. Enrol the clone of the host. In the root folder:
 
@@ -63,8 +63,6 @@ Write the file `projects/voice_code/.env`. It is not committed.
 # RENDER_GID=991              # optional: else the launcher reads the group "render"
 ```
 
-The workspaces of the Claude sessions belong to the Claude server ([gustaw_claude_server](https://github.com/npstash/gustaw_claude_server)).
-
 ## 6. Configuration
 
 The default values are committed in `components/<part>/config/config.yaml`. Put the values of this machine into `components/<part>/.local_assets/config/local.yaml`, only the keys that differ. Example for the voice client:
@@ -74,7 +72,7 @@ discord:
   allowed_user_ids: ["245090435301638146"]
 ```
 
-The menus of the command channel write this file too ([sdd/DESIGN.md](sdd/DESIGN.md), section 8.5).
+The menus of the command channel write this file too ([sdd/DESIGN.md](sdd/DESIGN.md), section 8.4).
 
 ## 7. Start by hand
 

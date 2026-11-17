@@ -1,4 +1,4 @@
-"""The configuration of the voice client (DESIGN.md, section 8.5)."""
+"""The configuration of the voice client (DESIGN.md, section 8.4)."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -19,7 +19,7 @@ COMPONENTS = ("watchdog", "voice_capture", "segmenter", "transcription",
               "server_client", "feedback", "downloader")
 LANGUAGES = ("en", "pl")
 
-# A change of these keys from the configuration menu applies at once (DESIGN.md, section 8.5).
+# A change of these keys from the configuration menu applies at once (DESIGN.md, section 8.4).
 # The bot reads all other keys from StartValues: a change applies only after Restart bot.
 LIVE_PREFIXES = (
     "discord.text_channel_id",

@@ -210,7 +210,7 @@ def test_empty_transcription_sends_nothing(tmp_path: Path) -> None:
 
 
 def test_restart_keys_keep_the_start_value(tmp_path: Path) -> None:
-    """DESIGN.md, section 8.5: a menu change of a restart key does not change the running bot."""
+    """DESIGN.md, section 8.4: a menu change of a restart key does not change the running bot."""
     async def scenario() -> tuple[JsonValue, JsonValue, JsonValue]:
         bot, server, spoken = await make(tmp_path)
         try:

@@ -1,6 +1,6 @@
 """Secrets for the two parts. The only real source is the vault (maya/tools/auth).
 
-The configuration of each part has this section (DESIGN.md, section 8.6)::
+The configuration of each part has this section (DESIGN.md, section 8.5)::
 
     credentials:
       vault: vault-voice_code

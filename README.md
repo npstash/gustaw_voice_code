@@ -1,6 +1,6 @@
 # Voice Code
 
-Speak to Claude Code while you drive, and hear the result.
+Speak to a coding agent while you drive, and hear the result.
 
 Status: implemented. The move to nuc15 (Ubuntu Server, Docker) is in progress ([sdd/TODO.md](sdd/TODO.md)).
 

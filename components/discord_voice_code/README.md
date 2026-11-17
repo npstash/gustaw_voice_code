@@ -12,7 +12,7 @@ The voice client: the Discord bot, a component of the project [Voice Code](../..
 
 ## Configuration
 
-The default values are in `config/config.yaml`. Put the values of the machine into `.local_assets/config/local.yaml` ([DESIGN.md](../../sdd/DESIGN.md), section 8.5). The bot reads the files only at start.
+The default values are in `config/config.yaml`. Put the values of the machine into `.local_assets/config/local.yaml` ([DESIGN.md](../../sdd/DESIGN.md), section 8.4). The bot reads the files only at start.
 
 The bot needs these entries of `vaults/vault-voice_code`: `Discord bot voice_code 01`, `Voice Code server API 01` and `Hugging Face nespambox@gmail.com`.
 
