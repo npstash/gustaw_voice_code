@@ -48,11 +48,10 @@ Write the required behaviour of the system as requirements in [SRS.md](SRS.md).
 Write measurable quality attributes as scenarios in [QAS.md](QAS.md). Each line links to its QAS.
 
 - **Performance:** QAS-001, QAS-002, QAS-003, QAS-014, QAS-015
-- **Security:** QAS-010, QAS-011; QAS-016 of [gustaw_claude_server](https://github.com/npstash/gustaw_claude_server/blob/main/sdd/QAS.md)
+- **Security:** QAS-010, QAS-011
 - **Scalability:** Not applicable. The system has one user.
-- **Availability:** QAS-007, QAS-008; QAS-005 and QAS-006 of [gustaw_claude_server](https://github.com/npstash/gustaw_claude_server/blob/main/sdd/QAS.md)
+- **Availability:** QAS-007, QAS-008
 - **Reliability:** QAS-004
-- **Modifiability:** QAS-012 of [gustaw_claude_server](https://github.com/npstash/gustaw_claude_server/blob/main/sdd/QAS.md)
 - **Testability:** QAS-013
 
 ## 7. User stories (living layer — GitHub Issues)
@@ -61,5 +60,5 @@ Add them progressively. Each entry links to its issue.
 
 | # | Story | Requirements | Milestone | Status | Link |
 | :-: | :-: | :-: | :-: | :-: | :-: |
-| 1 | As the owner, I talk hands-free with Claude Code by voice, so that I can develop software while I drive. | REQ-001 to REQ-053, REQ-138 to REQ-145; the agent: the SRS of gustaw_claude_server | **MISSING** | Implemented; move to nuc15 and Docker in progress | **MISSING** |
+| 1 | As the owner, I talk hands-free with Claude Code by voice, so that I can develop software while I drive. | REQ-001 to REQ-053, REQ-138 to REQ-145 | **MISSING** | Implemented; move to nuc15 and Docker in progress | **MISSING** |
 | 2 | As the owner, I do maintenance actions and troubleshooting remotely, so that the system stays usable without access to the machine. | REQ-054 to REQ-105, REQ-152 | **MISSING** | Implemented; move to nuc15 and Docker in progress | **MISSING** |

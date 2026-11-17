@@ -39,7 +39,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Stimulus:** Reports a new activity, or ends a command.
 - **Environment:** Normal operation. One client is connected to the session stream through the Agent Broker.
 - **Artifact:** The Agent Broker; voice client: server layer
-- **Response:** The Agent Broker passes the status or the reply of the agent to each connected client, without a request of the client. The agent sends it at once (QAS-003 of [gustaw_claude_server](https://github.com/npstash/gustaw_claude_server/blob/main/sdd/QAS.md)).
+- **Response:** The Agent Broker passes the status or the reply of the agent to each connected client, without a request of the client.
 - **Response measure:** Time from the event of the agent to the receipt by the client ≤ EVENT_PUSH_MAX (0.5 s)
 - **Related ADR:** —
 - **Verification (test):** **MISSING:** a test that measures the time. `test_voice_command_gives_status_and_reply` checks only the events.
@@ -51,7 +51,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Stimulus:** Gets no answer and sends the same command again with the same ID.
 - **Environment:** The network fails after the agent received the command.
 - **Artifact:** Voice client: agent client
-- **Response:** The voice client sends the command again with the same ID. The agent runs it one time and answers the second request with the status `duplicate` (QAS-004 of [gustaw_claude_server](https://github.com/npstash/gustaw_claude_server/blob/main/sdd/QAS.md)).
+- **Response:** The voice client sends the command again with the same ID. The agent runs it one time and answers the second request with the status `duplicate`.
 - **Response measure:** Number of runs of the command = 1
 - **Related ADR:** [ADR-20261003-server_client_split](adr/ADR-20261003-server_client_split.md)
 - **Verification (test):** `test_command_sent_again_with_the_same_id`

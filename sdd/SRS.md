@@ -1,6 +1,6 @@
 # Software Requirements Specification (SRS) — Voice Code
 
-The required behaviour of Voice Code. The container is the **voice client** (the Discord bot). See [DESIGN.md](DESIGN.md), section 4. The agents are behind the Agent Broker. Their own SRS gives their behaviour, e.g. the SRS of gustaw_claude_server for the agent `claude`. The voice client uses the agents through the Agent Broker and the speech to text of the audio service ([DESIGN.md](DESIGN.md), section 3). The current agent is the agent that the voice client uses (REQ-140).
+The required behaviour of Voice Code. The container is the **voice client** (the Discord bot). See [DESIGN.md](DESIGN.md), section 4. The agents are behind the Agent Broker. Their own designs give their behaviour. The voice client uses the agents through the Agent Broker and the speech to text of the audio service ([DESIGN.md](DESIGN.md), section 3). The current agent is the agent that the voice client uses (REQ-140).
 
 **Requirement format:** Structured
 
