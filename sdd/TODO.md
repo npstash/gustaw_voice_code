@@ -28,7 +28,7 @@ Each item is open. When an item is done, remove it and record the decisions in [
 
 ## Open question: paths in the images
 
-- The images use the layout of the workspace (`/workspace/...`), so that `dependencies.txt` stays valid (DESIGN 9.5).
+- The images use the layout of the workspace (`/workspace/...`), so that `dependencies.txt` stays valid (DESIGN 9.4).
 - Proposal (2026-11-16, not decided): move all paths in the images to a generic folder, e.g. `/opt`. Replace some dependencies with Python packages, e.g. the client library and the schema of the Agent Broker.
 - The rule submodule-dependencies of maya-agent-kit permits no absolute path in `dependencies.txt`. The proposal needs a different lookup in the images.
 
@@ -59,18 +59,18 @@ Each item is one work package in voice_code. The steps are the "Order of the imp
 
 - Transcriber provider: the request to the audio service with the fields and the preferences of section 6.1. DESIGN 5.2, 6.1.
 - Remove the Whisper code, the Whisper models, their download, OpenVINO and its cache from the voice client. DESIGN 5.2, 8.4, 8.6, 9.3.
-- Target test of QAS-001 with the audio service: the marks `target_audio` and `target_machine` in place of `target_models`. DESIGN 9.4.
+- Target test of QAS-001 with the audio service: the marks `target_audio` and `target_machine` in place of `target_models`. README, "Tests".
 - Remove the GPU device files, the group setting `RENDER_GID` of `.env` and the Intel GPU runtime from the voice client. Verify that no other part of the voice client uses the GPU. DESIGN 9.2, 9.3.
 - Select by the conventions of the code: the configuration key of AUDIO_SERVICE_URL; the module name of the transcriber. DESIGN 5.2, 8.4, 12.
 
 ### Step 6: Compose, `update.sh`, removal of the launcher
 
-- `compose.yaml`: the voice client, the restart policy `unless-stopped`. DESIGN 9.2, 9.5.
+- `compose.yaml`: the voice client, the restart policy `unless-stopped`. DESIGN 9.2, 9.4.
 - `update.sh`: pull, build, `docker compose up -d`. DESIGN 6.1, 7.4.
 - Remove the launcher loop from `run.sh` of the voice client; update [INSTRUCTIONS.md](../INSTRUCTIONS.md). DESIGN 6.1, 8.6, 9.
 - Remove the systemd start units: `deployment/install_units.sh`, `deployment/remove_units.sh` and their references. DESIGN 9.2.
-- `compose.yaml` with fixed paths, relative to the voice_code folder. DESIGN 9.5.
-- CI skips the tests that need the files of the Agent Broker. DESIGN 9.4.
+- `compose.yaml` with fixed paths, relative to the voice_code folder. DESIGN 9.4.
+- CI skips the tests that need the files of the Agent Broker. README, "Tests".
 
 ### Step 7: agent selection
 

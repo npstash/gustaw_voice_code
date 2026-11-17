@@ -30,3 +30,23 @@ The project follows the [SDD workflow](../../maya/tools/sdd-templates/workflow.m
 - Each component has `run.sh`. See the README of the component.
 
 Voice Code is a submodule of the repository `personal_workspace`. It needs the repositories `maya-agent-kit` and `vault-voice_code` in the layout of [INSTRUCTIONS.md](INSTRUCTIONS.md), section 3.
+
+## Tests
+
+- CI (GitHub Actions of the repository voice_code) tests `common` and the server layer of the voice client. It checks out the public repository `maya-agent-kit` in the layout of section 9.4. It uses a fake server and fake secrets (QAS-013).
+- The repository of the Agent Broker is private. CI skips the tests that need the files of the Agent Broker: the client library and the schema.
+- Tests of the voice logic have the pytest mark `voice`. CI does not run them.
+- A test that needs an element of the target environment has the pytest mark `target`. `run.sh test` and CI do not run these tests.
+- Each such test also has a mark `target_<element>` for each element that it needs. A test can need more than one element.
+
+| Mark | Element | Tests |
+| --- | --- | --- |
+| `target_machine` | The hardware of the target machine (section 9.1). The time limits of QAS.md apply only there. | QAS-001, QAS-002, QAS-015 |
+| `target_models` | The model files of the voice client. | QAS-002, QAS-014, QAS-015 |
+| `target_audio` | The audio service. | QAS-001 |
+| `target_agent` | A real agent behind the Agent Broker. | The tests of the agent client with a real agent |
+
+- `run.sh qas` runs the tests with the mark `target` of the voice client in its container.
+- `-m target_<element>` selects the tests of one element.
+- The samples of the QAS tests are in `components/discord_voice_code/tests/fixtures/audio/`.
+- The audio of Discord is tested by hand, with the bot in Discord.

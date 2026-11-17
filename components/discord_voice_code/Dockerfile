@@ -1,4 +1,4 @@
-# Image of the voice client (DESIGN.md, section 9.5).
+# Image of the voice client (DESIGN.md, section 9.4).
 # The build context is .local_assets/build/ of this component: the launcher fills it with
 # git archive of voice_code and of maya/tools/auth, in the layout of the workspace.
 FROM ubuntu:26.04

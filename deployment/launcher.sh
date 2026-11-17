@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The launcher on the host (DESIGN.md, sections 7.4 and 9.5; SRS.md, REQ-071 to REQ-075).
+# The launcher on the host (DESIGN.md, sections 7.4 and 9.4; SRS.md, REQ-071 to REQ-075).
 #   launcher.sh <part>               the loop: git pull, image build, container run, exit code
 #   launcher.sh <part> cli           one run of the command-line mode in the container (voice client)
 #   launcher.sh <part> qas [args]    one run of the tests on the target machine in the container (voice client)
@@ -58,7 +58,7 @@ pull() {
     [[ $ok -eq 3 ]]
 }
 
-# Build the image from the committed code only (DESIGN.md, section 9.5).
+# Build the image from the committed code only (DESIGN.md, section 9.4).
 build() {
     local context="$component/.local_assets/build" commit
     commit="$(git -C "$project" rev-parse --short=12 HEAD)"

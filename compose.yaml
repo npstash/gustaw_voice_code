@@ -1,4 +1,4 @@
-# Docker Compose of Voice Code (DESIGN.md, section 9.5).
+# Docker Compose of Voice Code (DESIGN.md, section 9.4).
 # The launcher (deployment/launcher.sh) builds the image and runs the container; it sets
 # VOICE_CODE_VAULT (the vault folder on the host), HOST_UID, HOST_GID, RENDER_GID and VOICE_CODE_COMMIT*.
 # The Claude server is the project gustaw_claude_server, with its own Compose file.

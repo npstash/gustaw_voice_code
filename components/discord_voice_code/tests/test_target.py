@@ -1,4 +1,4 @@
-"""Tests with the real models (QAS.md: QAS-001, QAS-002, QAS-014, QAS-015). Marks: DESIGN.md, section 9.4.
+"""Tests with the real models (QAS.md: QAS-001, QAS-002, QAS-014, QAS-015). Marks: README.md, "Tests".
 
 Run them in the container of the voice client: run.sh qas. They need the model files
 (the first start of the bot downloads them). The time tests also need the target machine. They use no Discord and no server.
@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 pytestmark = [pytest.mark.target, pytest.mark.target_models]
-pytest.importorskip("numpy")           # CI has no audio libraries (DESIGN.md, section 9.4)
+pytest.importorskip("numpy")           # CI has no audio libraries (README.md, "Tests")
 
 import numpy as np  # noqa: E402
 from voice_code_common.config import ConfigFile  # noqa: E402

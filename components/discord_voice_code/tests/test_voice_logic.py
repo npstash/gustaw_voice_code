@@ -1,6 +1,6 @@
 """Tests of the voice processing logic, with fakes for the models and the VAD.
 
-CI does not run them (DESIGN.md, section 9.4). Run them with: run.sh test -m voice
+CI does not run them (README.md, "Tests"). Run them with: run.sh test -m voice
 """
 import asyncio
 

@@ -1,4 +1,4 @@
-"""CI tests of the server layer through the command-line mode (DESIGN.md, section 9.4)."""
+"""CI tests of the server layer through the command-line mode (README.md, "Tests")."""
 import asyncio
 import json
 import ssl

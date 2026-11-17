@@ -1,6 +1,6 @@
 """The flow of the bot without Discord and without models: fakes for the models, the fake server.
 
-CI does not run these tests (DESIGN.md, section 9.4). They need the audio requirements.
+CI does not run these tests (README.md, "Tests"). They need the audio requirements.
 Run them with: run.sh test -m voice
 """
 import asyncio

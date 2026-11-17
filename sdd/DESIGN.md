@@ -202,9 +202,49 @@ Denoiser:
 - The denoiser works on a finished clip, before the clip goes to the audio service.
 - The interface is: clip in, clip out. The provider `none` returns the clip with no change.
 
-Speech to text:
+Speech output:
 
-- The audio service does the speech to text ([API of the audio service][audio], section 6.1). The voice client loads no speech recognition model.
+- Engine: Piper (ONNX, onnxruntime, CPU). One medium voice for each language, both in memory.
+- `feedback` cuts a text into sentences. It makes the speech of the first sentence, starts to play it, and makes the speech of the next sentence while one plays (REQ-034). The output lock stays with one text until its last sentence ends.
+
+## 6. Interfaces
+
+### 6.1 Container interfaces
+
+**Voice client: Agent Broker.** The voice client uses the client library of the Agent Broker ([API of the Agent Broker][broker], sections 6.1.1 and 6.1.3). HTTPS to BROKER_URL (`https://localhost:38443`), with the login of the vault entry `Agent Broker API 01` (section 8.5). The voice client trusts the certificate of the Agent Broker (section 9.2). It uses:
+
+| Part | Use |
+| --- | --- |
+| Broker client | Made with BROKER_URL and CLIENT_ID (`voice_code`). Reads the broker stream. Lists the agents (menus 1 and 6). Starts, stops and restarts the current agent (menus 2 to 4). Reads and sets the configuration of the current agent (menus 7 and 9). Creates a session, or returns a session client for a stored session ID. |
+| Session client | Sends the commands with the mode (`voice` or `text`). Gives the events of the session stream. Closes after a change of agent. |
+
+Use of the Agent Broker:
+
+- The voice client uses the client library of the Agent Broker ([API of the Agent Broker][broker], section 6.1.3).
+- One broker client with CLIENT_ID (`voice_code`). It reads the broker stream: the lifecycle and log events of the agents.
+- AGENT (`claude`) gives the default agent. A numbered command in the command channel changes the current agent (REQ-141, UI-02). The state folder holds the current agent.
+- The state folder holds one session ID for each agent.
+- For the current agent, the voice client takes the stored session ID. If it has none, or the session is gone, it creates a session and stores the new ID (REQ-142).
+- The session is gone when the Agent Broker answers `404` for the session stream or for a command. After a `404` for a command, the voice client drops that command and says so (REQ-142).
+- The command-line mode selects the agent and the session with the same rules.
+- The workspace of a new session is WORKSPACE (`voice_code_workspace`), one value for each agent. For this default value only, the voice client sends `force`.
+- One session client is open at a time. After a change of agent, the old session client stays until it expects no more events. Then it closes (section 7.6).
+- A change to another session of the same agent is out of scope.
+
+**Voice client: audio service.** HTTP, `POST /v1/audio/transcriptions` at AUDIO_SERVICE_URL (`http://127.0.0.1:38445`) ([API of the audio service][audio], section 6.1.1). Form fields:
+
+| Field | Value |
+| --- | --- |
+| `file` | The clip after the denoiser, WAV with 16 kHz mono PCM |
+| `model` | `auto` |
+| `prompt` | VOCABULARY_PROMPT |
+| `preferences` | `quality,performance` up to TRANSCRIPTION_SWITCH (10 s); `performance,quality` for a longer clip |
+| `speakers` | `identify` only when the owner check is on (section 5.2); no field when it is off |
+| `response_format` | `verbose_json`, always |
+
+Use of the audio service:
+
+- The audio service does the speech to text ([API of the audio service][audio], section 6.1.1). The voice client loads no speech recognition model.
 - The transcriber sends `POST /v1/audio/transcriptions` to AUDIO_SERVICE_URL (`http://127.0.0.1:38445`). Section 6.1 gives the fields.
 - The preferences select the model in the audio service. A clip of up to TRANSCRIPTION_SWITCH (10 s) gets `quality,performance`: the accurate model. A longer clip gets `performance,quality`: the fast model. Both are performance requests (REQ-023).
 - The voice client sends no language. The audio service detects the language of each clip (REQ-007).
@@ -223,46 +263,6 @@ Owner check:
 - The check works only when the audio service gives speaker identities.
 - The owner check comes before the guard (REQ-021). The guard does not get a command that the owner check drops or rejects.
 
-Agent client:
-
-- The voice client uses the client library of the Agent Broker ([API of the Agent Broker][broker], section 6.4).
-- One broker client with CLIENT_ID (`voice_code`). It reads the broker stream: the lifecycle and log events of the agents.
-- AGENT (`claude`) gives the default agent. A numbered command in the command channel changes the current agent (REQ-141, UI-02). The state folder holds the current agent.
-- The state folder holds one session ID for each agent.
-- For the current agent, the voice client takes the stored session ID. If it has none, or the session is gone, it creates a session and stores the new ID (REQ-142).
-- The session is gone when the Agent Broker answers `404` for the session stream or for a command. After a `404` for a command, the voice client drops that command and says so (REQ-142).
-- The command-line mode selects the agent and the session with the same rules.
-- The workspace of a new session is WORKSPACE (`voice_code_workspace`), one value for each agent. For this default value only, the voice client sends `force`.
-- One session client is open at a time. After a change of agent, the old session client stays until it expects no more events. Then it closes (section 7.6).
-- A change to another session of the same agent is out of scope.
-
-Speech output:
-
-- Engine: Piper (ONNX, onnxruntime, CPU). One medium voice for each language, both in memory.
-- `feedback` cuts a text into sentences. It makes the speech of the first sentence, starts to play it, and makes the speech of the next sentence while one plays (REQ-034). The output lock stays with one text until its last sentence ends.
-
-## 6. Interfaces
-
-### 6.1 Container interfaces
-
-**Voice client: Agent Broker.** The voice client uses the client library of the Agent Broker ([API of the Agent Broker][broker], sections 6.1 and 6.4). HTTPS to BROKER_URL (`https://localhost:38443`), with the login of the vault entry `Agent Broker API 01` (section 8.5). The voice client trusts the certificate of the Agent Broker (section 9.2). It uses:
-
-| Part | Use |
-| --- | --- |
-| Broker client | Made with BROKER_URL and CLIENT_ID (`voice_code`). Reads the broker stream. Lists the agents (menus 1 and 6). Starts, stops and restarts the current agent (menus 2 to 4). Reads and sets the configuration of the current agent (menus 7 and 9). Creates a session, or returns a session client for a stored session ID. |
-| Session client | Sends the commands with the mode (`voice` or `text`). Gives the events of the session stream. Closes after a change of agent. |
-
-**Voice client: audio service.** HTTP, `POST /v1/audio/transcriptions` at AUDIO_SERVICE_URL (`http://127.0.0.1:38445`) ([API of the audio service][audio], section 6.1). Form fields:
-
-| Field | Value |
-| --- | --- |
-| `file` | The clip after the denoiser, WAV with 16 kHz mono PCM |
-| `model` | `auto` |
-| `prompt` | VOCABULARY_PROMPT |
-| `preferences` | `quality,performance` up to TRANSCRIPTION_SWITCH (10 s); `performance,quality` for a longer clip |
-| `speakers` | `identify` only when the owner check is on (section 5.2); no field when it is off |
-| `response_format` | `verbose_json`, always |
-
 **Voice client: Discord.**
 
 | Interface | Description |
@@ -273,6 +273,21 @@ Speech output:
 | Text chat of the voice channel | Not used (REQ-139). |
 | Command channel | Numbered commands in; answers and menus out (UI-02). |
 | Log channel | Log lines out (UI-03). |
+
+**Command channel: configuration.** The menus change the files of section 8.4 (REQ-101 to REQ-105).
+
+When a change applies:
+
+- A change by hand applies after a restart of the container.
+- A change from a menu applies at once, except for the keys in the table below.
+- The process keeps the start values of these keys until it restarts. The menus show when each change applies.
+
+| Container | Keys that apply only after a restart |
+| --- | --- |
+| Voice client | All keys, except: `discord.text_channel_id`, `discord.command_channel_id`, `discord.allowed_user_ids`, `discord.typed_mode`, `guard.*`, `feedback.narration_interval_s`, `feedback.status_cooldown_s`, `watchdog.*`, `logging.levels.*` |
+
+- **MISSING:** when a change of each new key of the voice client applies.
+- The voice client refuses a value that stops its next start, e.g. a model name that is not in `models`.
 
 **Voice client: command line.**
 
@@ -414,7 +429,7 @@ flowchart TD
 ```
 
 - Only `update.sh` changes the code of a container. A restart of a container does not update the code.
-- The Compose file defines the container of the voice client (section 9.5). Each other project has its own Compose file.
+- The Compose file defines the container of the voice client (section 9.4). Each other project has its own Compose file.
 
 ### 7.5 Server configuration change
 
@@ -534,19 +549,6 @@ At start, the local values replace the defaults of the same keys. A local key th
 | `credentials` | client | VAULT and the vault entry of each secret |
 | The implementation selects it | client | SEGMENTER_PROVIDER (`silero`), DENOISER_PROVIDER (`none`), AUDIO_SERVICE_URL (`http://127.0.0.1:38445`), OWNER_IDENTITY (empty), OWNER_FILTER_ENABLED (false), AGENT (`claude`), CLIENT_ID (`voice_code`), WORKSPACE (`voice_code_workspace`), BROKER_URL (`https://localhost:38443`) |
 
-When a change applies:
-
-- A change by hand applies after a restart of the container.
-- A change from a menu applies at once, except for the keys in the table below.
-- The process keeps the start values of these keys until it restarts. The menus show when each change applies.
-
-| Container | Keys that apply only after a restart |
-| --- | --- |
-| Voice client | All keys, except: `discord.text_channel_id`, `discord.command_channel_id`, `discord.allowed_user_ids`, `discord.typed_mode`, `guard.*`, `feedback.narration_interval_s`, `feedback.status_cooldown_s`, `watchdog.*`, `logging.levels.*` |
-
-- **MISSING:** when a change of each new key of the voice client applies.
-- The voice client refuses a value that stops its next start, e.g. a model name that is not in `models`.
-
 ### 8.5 Vault entries
 
 The vault is the repository `vault-voice_code` (VAULT). It holds only the secrets of the voice client.
@@ -571,7 +573,7 @@ All local files are in the gitignored `.local_assets/` of each component. This f
 | `logs/` | client | Log files with all levels (LOG_FILE_SIZE (5 MB), LOG_FILE_COUNT (5 files)) |
 | `models/` | client | The model files of the downloader, one folder for each model |
 | The state file; the implementation selects the name | client | JSON: the current agent and the session ID of each agent (section 8.1) |
-| `build/` | client | The build context of the last image (section 9.5) |
+| `build/` | client | The build context of the last image (section 9.4) |
 
 ## 9. Deployment
 
@@ -645,27 +647,7 @@ flowchart TD
 - The voice client has two requirement files. `requirements.txt` holds the server layer and the command-line mode. `requirements-audio.txt` holds Discord and the model libraries. The test path installs only `requirements.txt` and `requirements-dev.txt`.
 - voice_code finds the Agent Broker through `dependencies.txt` (rule submodule-dependencies of maya-agent-kit).
 
-### 9.4 Tests
-
-- CI (GitHub Actions of the repository voice_code) tests `common` and the server layer of the voice client. It checks out the public repository `maya-agent-kit` in the layout of section 9.5. It uses a fake server and fake secrets (QAS-013).
-- The repository of the Agent Broker is private. CI skips the tests that need the files of the Agent Broker: the client library and the schema.
-- Tests of the voice logic have the pytest mark `voice`. CI does not run them.
-- A test that needs an element of the target environment has the pytest mark `target`. `run.sh test` and CI do not run these tests.
-- Each such test also has a mark `target_<element>` for each element that it needs. A test can need more than one element.
-
-| Mark | Element | Tests |
-| --- | --- | --- |
-| `target_machine` | The hardware of the target machine (section 9.1). The time limits of QAS.md apply only there. | QAS-001, QAS-002, QAS-015 |
-| `target_models` | The model files of the voice client. | QAS-002, QAS-014, QAS-015 |
-| `target_audio` | The audio service. | QAS-001 |
-| `target_agent` | A real agent behind the Agent Broker. | The tests of the agent client with a real agent |
-
-- `run.sh qas` runs the tests with the mark `target` of the voice client in its container.
-- `-m target_<element>` selects the tests of one element.
-- The samples of the QAS tests are in `components/discord_voice_code/tests/fixtures/audio/`.
-- The audio of Discord is tested by hand, with the bot in Discord.
-
-### 9.5 Images
+### 9.4 Images
 
 - `update.sh` builds the image from the clone of the host (`docker compose build`). The build context is `.local_assets/build/` of the component. It holds `git archive` of the current commit of voice_code and of `maya/tools/auth`. It also holds the client library, the schema and the certificate of the Agent Broker. Thus the image holds only committed code.
 - The image has the layout of the workspace: `/workspace/projects/voice_code/`, `/workspace/maya/tools/auth/`, `/workspace/vaults/vault-voice_code/` (mounted). The voice client finds `maya-agent-kit`, the vault and the Agent Broker with `dependencies.txt` of voice_code, in the clone and in the image (rule submodule-dependencies of maya-agent-kit).
