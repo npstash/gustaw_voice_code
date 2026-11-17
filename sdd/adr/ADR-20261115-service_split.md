@@ -1,10 +1,10 @@
 # ADR-20261115-service_split: Use an agent broker and an audio service; move the Claude server to its own project
 
-- ADL entry: `20261115-01` to `20261115-27`, `20261117-09` to `20261117-14` in [ADL.md](../ADL.md)
+- ADL entry: `20261115-01` to `20261115-27`, `20261117-09` to `20261117-13` in [ADL.md](../ADL.md)
 - Name: Nestor
 - Commit: 40d86ef1d4e4
 - Status: Accepted
-- Changed: 2026-11-17. The Claude server moves to its own project `gustaw_claude_server` (ADL `20261117-09` to `20261117-14`).
+- Changed: 2026-11-17. The Claude server moves to its own project `gustaw_claude_server` (ADL `20261117-09` to `20261117-13`).
 
 ## Context
 
