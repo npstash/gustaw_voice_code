@@ -1,9 +1,10 @@
-# ADR-20261115-service_split: Use an agent broker and an audio service; keep the voice client and the Claude server
+# ADR-20261115-service_split: Use an agent broker and an audio service; move the Claude server to its own project
 
-- ADL entry: `20261115-01` to `20261115-27` in [ADL.md](../ADL.md)
+- ADL entry: `20261115-01` to `20261115-27`, `20261117-09` to `20261117-13` in [ADL.md](../ADL.md)
 - Name: Nestor
 - Commit: 40d86ef1d4e4
 - Status: Accepted
+- Changed: 2026-11-17. The Claude server moves to its own project `gustaw_claude_server` (ADL `20261117-09` to `20261117-13`).
 
 ## Context
 
@@ -24,11 +25,12 @@ The current design cannot give this:
 - Speech to text is inside the voice client. No other program can use it.
 - The models are loaded in the voice client. A second user of the models would load them a second time.
 
-Three new projects hold the reusable parts. Each one has its own design:
+Four new projects hold the reusable parts. Each one has its own design:
 
 - [Agent Broker](https://github.com/npstash/gustaw_agent_broker/blob/main/sdd/DESIGN.md): one API for several agents.
 - [Audio service](https://github.com/npstash/gustaw_audio_service/blob/main/sdd/DESIGN.md): speech to text for several clients.
 - [Persona DB](https://github.com/npstash/gustaw_persona_db/blob/main/sdd/DESIGN.md): voice fingerprints and identities.
+- [Claude server](https://github.com/npstash/gustaw_claude_server/blob/main/sdd/DESIGN.md): the agent for Claude Code behind the Agent Broker. It comes from voice_code (step 3).
 
 Out of scope of this ADR: RAG and its parts, the inside of OpenCode and its model providers, the real speaker provider of the audio service, the inside of Persona DB.
 
@@ -42,6 +44,8 @@ flowchart TD
     D --> VC
     subgraph VCS[voice_code]
         VC[Voice client]
+    end
+    subgraph CSS[gustaw_claude_server]
         CS[Claude server]
     end
     VC -->|clips, HTTP on 127.0.0.1| AS[Audio service]
@@ -93,6 +97,11 @@ The voice client keeps: Discord, the segmenter, text to speech, the command hand
 
 The Claude server becomes an agent behind the broker.
 
+- It leaves voice_code. It is the project `gustaw_claude_server`, in the private repository `npstash/gustaw_claude_server`.
+- Only the Agent Broker calls it. voice_code knows it only as the agent `claude` of the broker.
+- Its component `common` holds copies of the modules of `common` of voice_code that it uses.
+- It finds the Agent Broker through its own `dependencies.txt`. The broker gives it only the schema file.
+
 - It implements the agent API of the Agent Broker (DESIGN of the Agent Broker, section 6.2). The schema file comes from the submodule. The copy in `common` is removed.
 - It holds several sessions. Each session is bound to one workspace folder under WORKSPACE_ROOT (`/workspace`).
 - It stores the client ID of a session as the tag of the Claude session.
@@ -107,17 +116,19 @@ The Claude server becomes an agent behind the broker.
 
 ### Deployment
 
-- The launcher loop is removed. Docker Compose defines the voice client and the Claude server, with the restart policy `unless-stopped`.
+- The launcher loop is removed. Each project has its own Docker Compose file and `update.sh`. voice_code defines the voice client. gustaw_claude_server defines the Claude server. Both use the restart policy `unless-stopped`.
 - The images hold the code. `update.sh` on the host pulls, builds and runs `docker compose up -d`. A restart of a container does not update the code.
 - The containers keep the host network.
-- The host folder `~/repos/claude-code` is mounted as `/workspace` in the Claude server. The current clone becomes the workspace `personal_workspace-01`.
+- The host folder `~/repos/claude-code` is mounted as `/workspace` in the Claude server. The Compose file of gustaw_claude_server gives its path relative to the project folder. The current clone becomes the workspace `personal_workspace-01`.
 - voice_code finds the Agent Broker through `dependencies.txt`. The image build takes the client library, the schema and the certificate from that folder.
+- gustaw_claude_server finds the Agent Broker through its own `dependencies.txt`. Its image build takes only the schema from that folder.
 - The broker restarts the container of the Claude server. The container name is `claude_code_server`.
 
 ### Secrets
 
 | Entry in `vault-voice_code` | Change |
 | --- | --- |
+| `Claude Code voice_code 01` | Moved to the new vault `vault-claude_server` of gustaw_claude_server. Only the Claude server uses it. |
 | `Voice Code server API 01` | Renamed to `Agent Broker API 01`. It is a copy of the login of the broker. Only the voice client uses it. |
 | `Voice Code server TLS 01` | Deleted. The broker has a new key in its own vault. |
 | Other entries | No change. |
@@ -153,6 +164,8 @@ The Claude server becomes an agent behind the broker.
 | `20261003-61` | Clients authenticate to the server with basic authentication over HTTPS | Clients authenticate to the broker; the Claude server has no authentication and no TLS |
 | `20261027-02`, `20261027-03` | The launcher loop on the host builds and runs the containers | Docker Compose with a restart policy; a host script for the update |
 | `20261027-23` | The build context comes from git archive | The build context also holds files of the Agent Broker |
+| `20261003-54` | Split the system into a Claude server and a voice client | The Claude server is a separate project behind the Agent Broker |
+| `20261115-23` | Docker Compose runs the voice client and the Claude server | Each project has its own Compose file |
 
 The proposed ADR [ADR-20261029-images_from_registry](ADR-20261029-images_from_registry.md) is rejected. This ADR removes the launcher in another way.
 
@@ -161,18 +174,20 @@ The proposed ADR [ADR-20261029-images_from_registry](ADR-20261029-images_from_re
 - DESIGN: sections 3 to 9 and 12. The API of section 6.1 and the schema of section 8.3 move to the Agent Broker.
 - SRS: the requirements for the launcher (REQ-071 to REQ-075), the model download, the session control and the server restart. New requirements for the agent selection, the owner check, the denoiser.
 - QAS: QAS-001 now includes the call to the audio service. QAS-012 (new client) is met by the broker.
+- The parts of DESIGN, SRS and QAS about the Claude server move to the SDD of gustaw_claude_server.
 - TODO: Whisper large-v3 gave a wrong language for one short Polish clip.
 
 ### Gains
 
 - A second agent and a second client need no change in the Claude server.
+- voice_code holds only the voice client. Its tests cover only its direct dependencies.
 - One copy of the speech models serves all clients.
 - A voice command has priority on the GPU over each other request.
 - The update of one service does not restart the others.
 
 ### Costs and risks
 
-- More parts: five services in place of two. A voice command passes the audio service, the broker and an agent.
+- More parts: five services in place of two, and one more repository and vault. A voice command passes the audio service, the broker and an agent.
 - The Claude server needs the largest change: several sessions in parallel, each with its own process.
 - QAS-001 has a small margin. Measured on nuc15: Whisper turbo needs 1.0 to 1.2 s for 30 s of speech alone, and 1.3 s while the NPU works.
 - A voice command can wait for one chunk of another request: up to 4.4 s behind Whisper large-v3. This occurs only when no voice command came in the 60 s before.
@@ -187,9 +202,10 @@ The proposed ADR [ADR-20261029-images_from_registry](ADR-20261029-images_from_re
 
 1. Agent Broker: the schema, the provider `agent_api`, the client library, the new certificate.
 2. Claude server: the agent API with several sessions.
-3. Voice client: the agent client. The system works again with one agent.
-4. Audio service with Whisper; then the transcriber provider of the voice client.
-5. Deployment with Compose; removal of the launcher.
-6. The provider `opencode` of the broker; the agent selection in the voice client.
-7. Parakeet in the audio service; the denoiser provider.
-8. Persona DB, a real speaker provider, the owner check.
+3. Claude server: the move to the project `gustaw_claude_server`, with its vault, its deployment and its SDD.
+4. Voice client: the agent client. The system works again with one agent.
+5. Audio service with Whisper; then the transcriber provider of the voice client.
+6. Deployment with Compose; removal of the launcher.
+7. The provider `opencode` of the broker; the agent selection in the voice client.
+8. Parakeet in the audio service; the denoiser provider.
+9. Persona DB, a real speaker provider, the owner check.

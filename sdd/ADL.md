@@ -345,3 +345,8 @@
 - 20261117-06 Opus-5.5 ae55c941ec86 The Claude server writes its tag over a tag in another format
 - 20261117-07 Opus-5.5 ae55c941ec86 The reply language of each session stays in memory for the life of the server and resets only for a new session or at /clear
 - 20261117-08 Opus-5.5 ae55c941ec86 If the schema of the Agent Broker is missing at start, the Claude server logs an ERROR that names setup.sh and ends with exit code 1
+- 20261117-09 Nestor 4c2ed2b33bf5 The Claude server moves out of voice_code into its own project gustaw_claude_server, a private repository; only the Agent Broker calls it
+- 20261117-10 Nestor 4c2ed2b33bf5 The Claude server has its own vault vault-claude_server; the Claude Code token moves there from vault-voice_code
+- 20261117-11 Nestor 4c2ed2b33bf5 gustaw_claude_server holds copies of the modules of common of voice_code that the Claude server uses
+- 20261117-12 Nestor 4c2ed2b33bf5 gustaw_claude_server has its own Compose file and update.sh; the voice_code Compose file holds only the voice client
+- 20261117-13 Nestor 4c2ed2b33bf5 The move of the Claude server is step 3 of the implementation, before the agent client of the voice client
