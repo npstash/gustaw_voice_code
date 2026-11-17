@@ -32,10 +32,6 @@ Each item is open. When an item is done, remove it and record the decisions in [
 - Proposal (2026-11-16, not decided): move all paths in the images to a generic folder, e.g. `/opt`. Replace some dependencies with Python packages, e.g. the client library and the schema of the Agent Broker.
 - The rule submodule-dependencies of maya-agent-kit permits no absolute path in `dependencies.txt`. The proposal needs a different lookup in the images.
 
-## Tests of dependencies that are not direct
-
-- Find each test of voice_code that tests a dependency that is not direct, e.g. an agent behind the Agent Broker. Remove it. A project tests only its own code and its direct dependencies.
-
 ## Implementation of ADR-20261115-service_split
 
 Each item is one work package in voice_code. The steps are the "Order of the implementation" of [ADR-20261115-service_split](adr/ADR-20261115-service_split.md). Step 1 and the work in the other projects are not in this list. Each package names the sections of [DESIGN.md](DESIGN.md) that it implements.
