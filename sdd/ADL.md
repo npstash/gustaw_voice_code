@@ -337,3 +337,11 @@
 - 20261116-11 Nestor 49f22e827234 The agent stream carries log events and only server lifecycle notices
 - 20261116-12 Nestor 49f22e827234 An invalid WORKSPACE_ROOT at the start does not stop the server; it logs an ERROR and each session creation answers 404 workspace_not_found
 - 20261116-13 Nestor 49f22e827234 An interrupt with no running command or no process does nothing and answers the current state
+- 20261117-01 Nestor ae55c941ec86 If a session ID is not found in the catalogue, the Claude server reads the whole file of each Claude chat with no tag under WORKSPACE_ROOT for a tag line with that ID and binds the session again; GET /sessions does not do this
+- 20261117-02 Nestor ae55c941ec86 After /clear or a failed resume, the new Claude chat gets the tag and the server clears the tag of the old chat instead of deleting it; the old chat becomes a session of its own with no tag
+- 20261117-03 Nestor ae55c941ec86 Each session keeps its own model and effort in its tag; a process start uses them, else the configuration; a tag without them stays valid
+- 20261117-04 Nestor ae55c941ec86 PUT /config/claude.model and PUT /config/claude.effort change only the default for new sessions, not the open sessions
+- 20261117-05 Nestor ae55c941ec86 /model and /effort in a session change that session and the default of the configuration; no other session changes
+- 20261117-06 Opus-5.5 ae55c941ec86 The Claude server writes its tag over a tag in another format
+- 20261117-07 Opus-5.5 ae55c941ec86 The reply language of each session stays in memory for the life of the server and resets only for a new session or at /clear
+- 20261117-08 Opus-5.5 ae55c941ec86 If the schema of the Agent Broker is missing at start, the Claude server logs an ERROR that names setup.sh and ends with exit code 1

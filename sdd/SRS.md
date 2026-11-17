@@ -24,8 +24,8 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-004 — Language at session start
 
-- **Trigger:** A Claude session starts.
-- **Basic Flow:** The Claude server shall set the current language to DEFAULT_LANGUAGE (`en`).
+- **Trigger:** The first Claude Code process of a session starts after the start of the Claude server, or `/clear` starts a new Claude chat.
+- **Basic Flow:** The Claude server shall set the current language of the session to DEFAULT_LANGUAGE (`en`). The language of a session stays in memory for the life of the server. A later process start and a failed resume do not reset it.
 
 #### REQ-005 — Change of language
 
@@ -413,7 +413,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 - **Basic Flow:** The Claude server shall apply the value at once and save it to its configuration file.
 - **Alternative Flow:**
   - The value applies only at restart ([DESIGN.md](DESIGN.md), section 8.5) → the Claude server saves it and answers "applies at restart".
-  - The value is `claude.model` or `claude.effort` → the Claude server applies it to each open Claude session at once. A new effort applies after the open command of the session.
+  - The value is `claude.model` or `claude.effort` → the Claude server saves it as the default for new sessions. It does not change the process of an open session.
 
 ## 5. AI agent
 
@@ -443,7 +443,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-150 — Client of a session
 
-- **Basic Flow:** The Claude server shall store the client ID and the session ID of the agent API in the tag of the Claude session. It shall list all Claude sessions of all workspaces. A session with no tag has the client `null`. The Claude server shall keep no file of its own for the sessions.
+- **Basic Flow:** The Claude server shall store these values in the tag of the Claude session: the client ID, the session ID of the agent API, the creation time, the model and the effort. A tag without model and effort is valid. It shall list all Claude sessions of all workspaces. A session with no tag has the client `null`. The Claude server shall keep no file of its own for the sessions.
 
 #### REQ-154 — Stable session ID
 
@@ -452,17 +452,17 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 #### REQ-155 — Delete a session
 
 - **Trigger:** A client deletes a session.
-- **Basic Flow:** The Claude server shall end the open process of the session and remove the stored Claude chat.
+- **Basic Flow:** The Claude server shall end the open process of the session and remove each stored Claude chat with the tag of the session.
 
 #### REQ-111 — Resume at the start of a process
 
 - **Trigger:** The Claude Code process of a session starts.
 - **Basic Flow:** The Claude server shall resume the Claude session.
-- **Exception Flow:** The resume fails → the Claude server starts a new Claude session, sends a notice and logs a WARNING. If a command was open, the Claude server sends the command to the new Claude session. The client continues to use the same session ID (REQ-154).
+- **Exception Flow:** The resume fails → the Claude server starts a new Claude session, sends a notice and logs a WARNING. If a command was open, the Claude server sends the command to the new Claude session. The Claude server clears the tag of the old Claude session. The client continues to use the same session ID (REQ-154).
 
 #### REQ-114 — Model and effort
 
-- **Basic Flow:** The Claude server shall start the session with the model CLAUDE_MODEL (`opus`) and the effort CLAUDE_EFFORT (`medium`).
+- **Basic Flow:** The Claude server shall start the process of a session with the model and the effort of the tag of the session. If the tag has no value, it shall use CLAUDE_MODEL (`opus`) and CLAUDE_EFFORT (`medium`).
 
 #### REQ-115 — Mode of a command
 
@@ -541,12 +541,12 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 #### REQ-136 — Keep the model and the effort
 
 - **Trigger:** Claude Code confirms a change by `/model` or `/effort`.
-- **Basic Flow:** The Claude server shall save the value as CLAUDE_MODEL (`opus`) or CLAUDE_EFFORT (`medium`).
+- **Basic Flow:** The Claude server shall save the value in the tag of that session and as CLAUDE_MODEL (`opus`) or CLAUDE_EFFORT (`medium`). No other session changes.
 
 #### REQ-137 — New session after /clear
 
 - **Trigger:** `/clear` starts a new Claude session.
-- **Basic Flow:** The Claude server shall write the session ID of the agent API and the client ID into the tag of the new Claude session. The session ID of the agent API does not change (REQ-154).
+- **Basic Flow:** The Claude server shall write the tag of the session into the new Claude session (REQ-150). It shall clear the tag of the old Claude session. It shall not delete the old Claude session. The session ID of the agent API does not change (REQ-154).
 
 #### REQ-138 — Slash commands are typed
 
@@ -646,7 +646,7 @@ Principles:
 | Name | Default | Unit | Configuration key | Meaning |
 | --- | --- | --- | --- | --- |
 | SUPPORTED_LANGUAGES | `en`, `pl` | — | server `language.supported` | Languages of the system |
-| DEFAULT_LANGUAGE | `en` | — | client and server `language.default` | Language at start and at session start |
+| DEFAULT_LANGUAGE | `en` | — | client and server `language.default` | Language at start, at the first process of a session, and after `/clear` |
 | LANGUAGE_THRESHOLD | 0.70 | — | server `language.threshold` | Minimum confidence of the reply language detection |
 | ALLOWED_USERS | the owner | Discord user IDs | client `discord.allowed_user_ids` | Users that the voice client accepts; `*` for all |
 | SILENCE_TIMEOUT | 2500 | ms | client `segmenter.silence_timeout_ms` | Time without speech, or without audio packets, that ends an utterance |
@@ -676,8 +676,8 @@ Principles:
 | LOG_FILE_COUNT | 5 | files | — | Old log files kept |
 | HEARTBEAT | 60 | s | client and server `watchdog.heartbeat_s` | Interval of the health line |
 | VAULT | `vault-voice_code` | — | client and server `credentials.vault` | The name of the vault of the project. `dependencies.txt` gives its folder (rule submodule-dependencies of maya-agent-kit) |
-| CLAUDE_MODEL | `opus` | — | server `claude.model` | Model of the Claude session |
-| CLAUDE_EFFORT | `medium` | — | server `claude.effort` | Effort of the Claude session |
+| CLAUDE_MODEL | `opus` | — | server `claude.model` | Model of a session with no model in its tag |
+| CLAUDE_EFFORT | `medium` | — | server `claude.effort` | Effort of a session with no effort in its tag |
 | VOICE_MODE_PREFIX | `[Voice mode] This command was spoken and transcribed by speech recognition. It can contain recognition errors. The reply will be spoken.` | — | server `claude.voice_mode_prefix` | Line before the text of a voice command |
 | STATUS_WORDS | 6 | words | — | Words of a text block in a status |
 | CLAUDE_GIT_CREDENTIALS | — | vault entry | server `claude.git_credentials` | Vault entry of the GitHub token |

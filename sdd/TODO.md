@@ -47,13 +47,14 @@ Each item is open. When an item is done, remove it and record the decisions in [
 
 ## Open points of step 2 (Claude server)
 
-Open questions of step 2 (2026-11-17), not answered:
+The owner reviews the actions G3a, G4b and G5a (ADL entries 20261117-06 to 20261117-08).
 
-- G1: the tag can be lost after a restart. The SDK reads the tag only in the last 64 KB of the chat file. An entry larger than 64 KB just after a tag write moves the tag out. After a restart in this time, the clients get `404` for the session.
-- G2: after `/clear` or a failed resume, the server deletes the old chat (C4). It also deletes a chat that another tool uses.
-- G3: the server writes its tag over a tag in another format, e.g. the tag of another tool.
-- G4: the reply language of a session goes back to the default after a close by SESSION_CLOSE_GRACE (60 s).
-- G5: a missing broker schema at start: the server starts, and each request fails with `500`. Proposal: exit with code 1 and an ERROR that names `setup.sh`.
+Remaining risks:
+
+- A session lookup without a binding (a session ID that the catalogue does not find) reads whole chat files. The cost can be high with large, active CLI chats.
+- An old chat whose tag clear failed, and whose tag left the tail of the file, can bring a deleted session back after a restart.
+- `/model` or `/effort` may also change the user settings of Claude Code. Not verified.
+- A tag with `model` or `effort` `null` uses the configuration at each process start. A `PUT /config/claude.model` thus reaches such a session at its next process start. Decision M2a does not state this case.
 
 ## Implementation of ADR-20261115-service_split
 
