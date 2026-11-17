@@ -224,6 +224,11 @@ def main() -> int:
     messages.set_start(settings.PROJECT)
     log.info("Claude server starts, version %s", gitinfo.version(settings.PROJECT))
     try:
+        messages.schema()       # each message check needs it (decision G5a)
+    except (ValueError, OSError) as exc:    # also SchemaNotFoundError and a JSON error
+        log.error("The schema of the Agent Broker does not load: %s. Run setup.sh to check out the Agent Broker.", exc)
+        return 1
+    try:
         secrets = vault.from_config(settings.PROJECT, conf.section("credentials")).open()
         # HOME is the home folder of Claude Code (compose.yaml: .local_assets/home/ of this component).
         store = SdkChatStore(Path.home())

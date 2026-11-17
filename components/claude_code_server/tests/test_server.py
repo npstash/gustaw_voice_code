@@ -16,6 +16,7 @@ import pytest
 from claude_agent_sdk import Message
 
 from claude_code_server import api as api_module
+from claude_code_server import app as app_module
 from claude_code_server import settings
 from claude_code_server import workspace as workspace_module
 from claude_code_server.app import LogForwardHandler, serve
@@ -1036,3 +1037,20 @@ def test_no_tls_or_authentication_left_in_the_component() -> None:
              for word in words if word in path.read_text(encoding="utf-8")]
     assert found == []
 
+
+# --- start without the broker schema (decision G5a) ---------------------------------------------
+
+def test_missing_broker_schema_ends_the_start_with_exit_code_1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing() -> JsonObject:
+        raise messages.SchemaNotFoundError("the schema file is missing")
+
+    log_file = tmp_path / "start.log"
+    monkeypatch.setattr(settings, "LOG_FILE", log_file)
+    monkeypatch.setattr(messages, "set_start", lambda folder: None)
+    monkeypatch.setattr(messages, "schema", missing)
+    try:
+        assert app_module.main() == 1
+        text = log_file.read_text(encoding="utf-8")
+    finally:
+        logs.setup({}, None)
+    assert "ERROR" in text and "setup.sh" in text and "the schema file is missing" in text
