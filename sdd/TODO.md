@@ -53,7 +53,7 @@ Remaining risks:
 
 - A session lookup without a binding (a session ID that the catalogue does not find) reads whole chat files. The cost can be high with large, active CLI chats.
 - An old chat whose tag clear failed, and whose tag left the tail of the file, can bring a deleted session back after a restart.
-- `/model` or `/effort` may also change the user settings of Claude Code. Not verified.
+- `/model` or `/effort` may also change the user settings of Claude Code. Not reproduced with Claude Code 2.1.281 (2026-11-17): the `target` test in `tests/test_risks.py` passes. Run it again after an update of Claude Code. The test does not check the project settings of a workspace.
 - A tag with `model` or `effort` `null` uses the configuration at each process start. A `PUT /config/claude.model` thus reaches such a session at its next process start. Decision M2a does not state this case.
 
 ## Implementation of ADR-20261115-service_split
