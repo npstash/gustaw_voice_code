@@ -1,6 +1,6 @@
 # Voice Code — install on Ubuntu Server
 
-The system has two parts: the Claude server and the voice client (the Discord bot). Each part runs in a Docker container. The launcher of each part runs on the host: it gets the latest code, builds the image and runs the container. For the design, see [sdd/DESIGN.md](sdd/DESIGN.md), section 9.
+Voice Code is the voice client (the Discord bot). It runs in a Docker container. It uses the agents through the Agent Broker. The Claude server is the project [gustaw_claude_server](https://github.com/npstash/gustaw_claude_server): install it with its own `update.sh`. The launcher of the voice client runs on the host: it gets the latest code, builds the image and runs the container. For the design, see [sdd/DESIGN.md](sdd/DESIGN.md), section 9.
 
 ## 1. Target machine
 
@@ -61,10 +61,9 @@ Write the file `projects/voice_code/.env`. It is not committed.
 
 ```bash
 # RENDER_GID=991              # optional: else the launcher reads the group "render"
-# EXTRA_APT_PACKAGES="pkg1 pkg2"   # optional: more Ubuntu packages for the server image
 ```
 
-The workspaces of Claude sessions are in the folder `claude-code` next to the workspace repository (`../../../claude-code` from the project folder). The launcher makes the folder. The container mounts it at `/workspaces`. Each workspace is a folder directly in it. The folder must not be in the clone of Voice Code, and it must not be a submodule.
+The workspaces of the Claude sessions belong to the Claude server ([gustaw_claude_server](https://github.com/npstash/gustaw_claude_server)).
 
 ## 6. Configuration
 
@@ -79,28 +78,26 @@ The menus of the command channel write this file too ([sdd/DESIGN.md](sdd/DESIGN
 
 ## 7. Start by hand
 
-Build both images and download the models one time first. This does not connect to Discord:
+Build the image and download the models one time first. This does not connect to Discord:
 
 ```bash
-projects/voice_code/components/claude_code_server/run.sh build
 projects/voice_code/components/discord_voice_code/run.sh build
 projects/voice_code/components/discord_voice_code/run.sh download
 ```
 
-Then start each launcher in its own terminal, for example in `tmux`:
+Then start the launcher, for example in `tmux`:
 
 ```bash
-projects/voice_code/components/claude_code_server/run.sh
 projects/voice_code/components/discord_voice_code/run.sh
 ```
 
-- The first build of each image takes some minutes.
+- The first build of the image takes some minutes.
 - At the first start, the voice client downloads the models (about 4 GB) and compiles them for the GPU. Later starts use the files and the compile cache in `.local_assets/`.
-- Exit code 0 stops a launcher. Restart bot and Restart server in the command channel restart a part with the latest code.
+- Exit code 0 stops the launcher. Restart bot in the command channel restarts the voice client with the latest code.
 
 ## 8. Start at boot
 
-The start units of systemd start both launchers at boot, also when nobody logs in ([sdd/DESIGN.md](sdd/DESIGN.md), section 9.2).
+The start unit of systemd starts the launcher of the voice client at boot, also when nobody logs in ([sdd/DESIGN.md](sdd/DESIGN.md), section 9.2).
 
 - To install them, run `deployment/install_units.sh`. It shows the units and asks before it installs them. It needs sudo.
 - To remove them, run `deployment/remove_units.sh`.

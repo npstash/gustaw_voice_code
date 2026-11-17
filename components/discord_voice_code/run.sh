@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launcher of the voice client (DESIGN.md, sections 6.1, 7.6 and 9.4).
+# Launcher of the voice client (DESIGN.md, sections 6.1, 7.4 and 9.4).
 #   run.sh                      on the host: the launcher loop (git pull, image build, container run)
 #   run.sh cli                  on the host: the command-line mode in the container (UI-04)
 #   run.sh qas [pytest args]    on the host: the tests on the target machine in the container

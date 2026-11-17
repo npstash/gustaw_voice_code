@@ -19,9 +19,8 @@ The project follows the [SDD workflow](../../maya/tools/sdd-templates/workflow.m
 
 | Component | Contents |
 | --- | --- |
-| [components/claude_code_server](components/claude_code_server/README.md) | The Claude server. |
 | [components/discord_voice_code](components/discord_voice_code/README.md) | The voice client: the Discord bot and the command-line mode. |
-| [components/common](components/common/README.md) | The library that both use. The TLS certificate. |
+| [components/common](components/common/README.md) | The library of the voice client. |
 
 ## Run and deploy
 

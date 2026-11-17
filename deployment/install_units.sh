@@ -32,7 +32,6 @@ UNIT
 }
 
 declare -A units=(
-    [voice-code-server]="claude_code_server|Voice Code - Claude server (launcher)"
     [voice-code-client]="discord_voice_code|Voice Code - voice client (launcher)"
 )
 for name in "${!units[@]}"; do
@@ -51,6 +50,6 @@ for name in "${!units[@]}"; do
     unit "$part" "$description" | sudo tee "/etc/systemd/system/$name.service" >/dev/null
 done
 sudo systemctl daemon-reload
-sudo systemctl enable voice-code-server.service voice-code-client.service
+sudo systemctl enable voice-code-client.service
 echo "Enabled. They start at the next boot. Start them now with:"
-echo "  sudo systemctl start voice-code-server voice-code-client"
+echo "  sudo systemctl start voice-code-client"

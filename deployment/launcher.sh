@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# The launcher on the host (DESIGN.md, sections 7.6 and 9.5; SRS.md, REQ-071 to REQ-075).
+# The launcher on the host (DESIGN.md, sections 7.4 and 9.5; SRS.md, REQ-071 to REQ-075).
 #   launcher.sh <part>               the loop: git pull, image build, container run, exit code
 #   launcher.sh <part> cli           one run of the command-line mode in the container (voice client)
 #   launcher.sh <part> qas [args]    one run of the tests on the target machine in the container (voice client)
 #   launcher.sh <part> build         build the image one time, from the current commit
 #   launcher.sh <part> download      one run of the model download in the container (voice client)
-# <part> is claude_code_server or discord_voice_code.
+# <part> is discord_voice_code. The Claude server is the project gustaw_claude_server, with its own update.sh.
 # The loop: exit code 0 stops the launcher. Another code restarts the container after 10 seconds.
-# Only the voice client has the exit code 3: it restarts at once. The Claude server has no such exit code.
+# The exit code 3 restarts the container at once.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 project="$(dirname "$here")"                       # the voice_code folder
@@ -16,12 +16,11 @@ deps="$project/components/common/src/voice_code_common/dependencies.py"
 maya_agent_kit="$(python3 "$deps" maya-agent-kit "$project")" || exit 1
 vault="$(python3 "$deps" vault-voice_code "$project")" || exit 1
 broker="$(python3 "$deps" gustaw_agent_broker "$project")" || { echo "run setup.sh to check out the Agent Broker" >&2; exit 1; }
-part="${1:?give the part: claude_code_server or discord_voice_code}"
+part="${1:?give the part: discord_voice_code}"
 shift
 mode="${1:-loop}"
 [[ $# -gt 0 ]] && shift
 case "$part" in
-    claude_code_server) service=server ;;
     discord_voice_code) service=client ;;
     *) echo "unknown part: $part" >&2; exit 2 ;;
 esac
@@ -32,7 +31,7 @@ mkdir -p "$(dirname "$log")" "$component/.local_assets/home"
 # Write each step to the console and to the launcher log (SRS.md, REQ-075).
 note() { printf '%s launcher %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "$log"; }
 
-# The settings of the host (DESIGN.md, section 8.5): RENDER_GID, EXTRA_APT_PACKAGES.
+# The settings of the host (DESIGN.md, section 8.5): RENDER_GID.
 if [[ -f "$project/.env" ]]; then
     set -a
     # shellcheck disable=SC1091
@@ -40,8 +39,6 @@ if [[ -f "$project/.env" ]]; then
     set +a
 fi
 export VOICE_CODE_VAULT="$vault"
-# Make the host folder of the workspaces as this user. Else Docker makes it as root (compose.yaml).
-[[ "$service" == server ]] && mkdir -p "$project/../../../claude-code"
 export HOST_UID="$(id -u)" HOST_GID="$(id -g)"
 export RENDER_GID="${RENDER_GID:-$(getent group render | cut -d: -f3)}"
 
@@ -49,7 +46,7 @@ compose() { docker compose --project-directory "$project" -f "$project/compose.y
 
 # Get the latest commit of the current branch of each repository (REQ-071).
 # The Agent Broker clone is not pulled: the launcher only finds it (decision A5).
-# Both launchers use the same clones. When both restart together, one pull can fail: try again.
+# Another program can pull the same clones at the same time. Then one pull can fail: try again.
 pull() {
     local repo i ok=0
     for repo in "$project" "$maya_agent_kit" "$vault"; do
@@ -109,7 +106,7 @@ while true; do
     note "the $service ended with exit code $code"
     case $code in
         0) exit 0 ;;
-        3) [[ "$service" == client ]] || sleep 10 ;;
+        3) ;;
         *) sleep 10 ;;
     esac
 done

@@ -1,8 +1,8 @@
 # common
 
-Code that the Claude server and the voice client both use: a component of the project [Voice Code](../../README.md). For the design, see [DESIGN.md](../../sdd/DESIGN.md), section 5.1.
+The library of the voice client: a component of the project [Voice Code](../../README.md). For the design, see [DESIGN.md](../../sdd/DESIGN.md), section 5.1.
 
-Each part installs this project in its venv and in its image.
+The voice client installs this project in its venv and in its image.
 
 ## Contents
 

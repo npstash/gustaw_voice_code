@@ -4,7 +4,7 @@ The voice client: the Discord bot, a component of the project [Voice Code](../..
 
 ## Run
 
-- Bot: `run.sh`, on the host. The launcher gets the latest commit of the current branch, builds the Docker image and runs the container in a loop ([DESIGN.md](../../sdd/DESIGN.md), section 7.6). Exit code 0 stops the loop, 3 restarts at once, other codes restart after 10 seconds.
+- Bot: `run.sh`, on the host. The launcher gets the latest commit of the current branch, builds the Docker image and runs the container in a loop ([DESIGN.md](../../sdd/DESIGN.md), section 7.4). Exit code 0 stops the loop, 3 restarts at once, other codes restart after 10 seconds.
 - Command-line mode: `run.sh cli`, in the container. Type one command on each line. The tool prints each server event as the event type and its JSON body.
 - Tests on the target machine: `run.sh qas`, in the container (QAS-001, QAS-002, QAS-014, QAS-015).
 - Tests: `run.sh test`, in a venv. CI runs only the server layer, the menus and the downloader.

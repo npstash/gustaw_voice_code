@@ -1,6 +1,6 @@
 # Software Requirements Specification (SRS) — Voice Code
 
-The required behaviour of Voice Code. The containers are the **voice client** (the Discord bot) and the **Claude server**. See [DESIGN.md](DESIGN.md), section 4. A requirement for "the system" applies to both. The voice client uses the agents through the Agent Broker and the speech to text of the audio service ([DESIGN.md](DESIGN.md), section 3). The current agent is the agent that the voice client uses (REQ-140).
+The required behaviour of Voice Code. The container is the **voice client** (the Discord bot). See [DESIGN.md](DESIGN.md), section 4. The agents are behind the Agent Broker. Their own SRS gives their behaviour, e.g. the SRS of gustaw_claude_server for the agent `claude`. The voice client uses the agents through the Agent Broker and the speech to text of the audio service ([DESIGN.md](DESIGN.md), section 3). The current agent is the agent that the voice client uses (REQ-140).
 
 **Requirement format:** Structured
 
@@ -15,17 +15,6 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 #### REQ-001 — Supported languages
 
 - **Basic Flow:** The system shall support the languages in SUPPORTED_LANGUAGES (`en`, `pl`).
-
-#### REQ-002 — Language of a reply
-
-- **Trigger:** A reply is complete.
-- **Basic Flow:** The Claude server shall give the reply the language that it detects in the reply text.
-- **Alternative Flow:** The confidence of the detection is less than LANGUAGE_THRESHOLD (0.70) → the Claude server keeps the current language.
-
-#### REQ-004 — Language at session start
-
-- **Trigger:** The first Claude Code process of a session starts after the start of the Claude server, or `/clear` starts a new Claude chat.
-- **Basic Flow:** The Claude server shall set the current language of the session to DEFAULT_LANGUAGE (`en`). The language of a session stays in memory for the life of the server. A later process start and a failed resume do not reset it.
 
 #### REQ-005 — Change of language
 
@@ -274,7 +263,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 #### REQ-069 — Start at boot
 
 - **Trigger:** The machine starts.
-- **Basic Flow:** The system shall start the Claude server and the voice client, also when no user logs in. The restart policy `unless-stopped` of Docker Compose starts them, unless the owner stopped them.
+- **Basic Flow:** The system shall start the voice client, also when no user logs in. The restart policy `unless-stopped` of Docker Compose starts it, unless the owner stopped it.
 
 #### REQ-152 — Restart after an end
 
@@ -283,7 +272,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-074 — Manual update
 
-- **Basic Flow:** The system shall apply new code only when the owner runs `update.sh` on the host. `update.sh` pulls the repository, builds the images and runs `docker compose up -d`. A restart of a container does not update the code. A push to the branch does not restart a container.
+- **Basic Flow:** The system shall apply new code only when the owner runs `update.sh` on the host. `update.sh` pulls the repository, builds the image and runs `docker compose up -d`. A restart of the container does not update the code. A push to the branch does not restart the container.
 - **Alternative Flow:** A configuration file or a secret changes → the change applies at the next start of the container.
 
 #### REQ-076 — Dependency versions
@@ -314,7 +303,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-083 — Level of each component
 
-- **Basic Flow:** The system shall have one log level for each component. The default is LOG_LEVEL (INFO) for the voice client and SERVER_LOG_LEVEL (ERROR) for the Claude server. The system shall write all lines, at all levels, to the log files. The level of a component selects only the lines that go out of the container.
+- **Basic Flow:** The system shall have one log level for each component. The default is LOG_LEVEL (INFO). The system shall write all lines, at all levels, to the log file. The level of a component selects only the lines that go out of the container.
 
 #### REQ-084 — Content of INFO
 
@@ -337,15 +326,6 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
   - A log event of an agent comes from the broker stream → the voice client writes it only into the log channel. The levels of the voice client do not filter these lines. The component of these lines is the name of the agent.
 - **Exception Flow:** More than LOG_BUFFER_LINES (500) lines wait → the voice client drops the oldest line of the lowest level. The next message starts with a summary: the number of dropped lines for each component and level.
 
-#### REQ-090 — Server log
-
-- **Basic Flow:** The Claude server shall write all its lines to its log file.
-
-#### REQ-091 — Server log lines on the agent stream
-
-- **Basic Flow:** The Claude server shall send each line at or above the level of its component as a log event on its agent stream. It shall send a maximum of LOG_EVENT_RATE (20 events/s) log events in each second.
-- **Alternative Flow:** The rate limit drops lines → the next event that goes out gives the number of dropped lines.
-
 #### REQ-092 — Log file size
 
 - **Basic Flow:** The system shall start a new log file at LOG_FILE_SIZE (5 MB) and keep LOG_FILE_COUNT (5 files) old files.
@@ -353,10 +333,6 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 #### REQ-093 — Health line
 
 - **Basic Flow:** The system shall write a health line at DEBUG every HEARTBEAT (60 s). The voice client line shows the voice connection, the connection to the Agent Broker, the state and the free memory.
-
-#### REQ-094 — Approvals and slash commands
-
-- **Basic Flow:** The Claude server shall log at INFO each approved action and each slash command.
 
 ### 4.3 Command-line mode
 
@@ -381,7 +357,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-101 — Default and local values
 
-- **Basic Flow:** The system shall have two configuration files for each container: the default values, which come with the code, and the local values of the machine. A local value replaces the default value of the same key. The owner can edit the local file by hand.
+- **Basic Flow:** The system shall have two configuration files: the default values, which come with the code, and the local values of the machine. A local value replaces the default value of the same key. The owner can edit the local file by hand.
 
 #### REQ-102 — Read at start
 
@@ -389,7 +365,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-103 — Changes go to the local file
 
-- **Trigger:** A menu or the configuration API changes a value.
+- **Trigger:** A menu changes a value.
 - **Basic Flow:** The system shall write the value only into the local file and keep the comments of that file.
 
 #### REQ-105 — Local values after an update
@@ -402,151 +378,9 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 - **Basic Flow:** The system shall keep no secrets in the configuration files. The files give the names of vault entries. The system shall get each secret only from the vault of the project, VAULT, with no fallback.
 
-#### REQ-106 — Read the server configuration
-
-- **Trigger:** The Agent Broker asks for the server configuration for a client.
-- **Basic Flow:** The Claude server shall give all values, or one value.
-
-#### REQ-107 — Set a server configuration value
-
-- **Trigger:** The Agent Broker sets a server configuration value for a client.
-- **Basic Flow:** The Claude server shall apply the value at once and save it to its configuration file.
-- **Alternative Flow:**
-  - The value applies only at restart ([DESIGN.md](DESIGN.md), section 8.5) → the Claude server saves it and answers "applies at restart".
-  - The value is `claude.model` or `claude.effort` → the Claude server saves it as the default for new sessions. It does not change the process of an open session.
-
 ## 5. AI agent
 
-### 5.1 Claude sessions
-
-#### REQ-151 — Agent API
-
-- **Basic Flow:** The Claude server shall implement the agent API of the Agent Broker ([DESIGN.md](DESIGN.md), section 6.1). It shall listen only on `127.0.0.1`, port SERVER_PORT (38444), with no TLS and no authentication.
-
-#### REQ-147 — Several sessions
-
-- **Basic Flow:** The Claude server shall hold several Claude sessions. It shall run one command at a time in each session. It shall accept a new command for a session only in the state `idle` of that session. Several sessions shall work in parallel.
-
-#### REQ-148 — Process of a session
-
-- **Basic Flow:** The Claude server shall run one Claude Code process for each open session. It shall start the process when a stream names the session, or at the first command of the session.
-- **Alternative Flow:** No stream names the session and no command runs for SESSION_CLOSE_GRACE (60 s) → the Claude server ends the process of the session.
-
-#### REQ-149 — Workspace of a session
-
-- **Trigger:** A client creates a session with a workspace.
-- **Basic Flow:** The Claude server shall bind the session to the workspace folder under WORKSPACE_ROOT (`/workspaces`) for the whole life of the session. WORKSPACE_ROOT is a host folder that the container mounts. It must not be in the clone of the system, and it must not be a submodule.
-- **Alternative Flow:** The folder does not exist and the request has `force` → the Claude server creates the folder.
-- **Exception Flow:**
-  - The folder does not exist and the request has no `force` → the Claude server answers `404` `workspace_not_found`.
-  - The path resolves outside WORKSPACE_ROOT (`/workspaces`) → the Claude server answers `400`.
-
-#### REQ-150 — Client of a session
-
-- **Basic Flow:** The Claude server shall store these values in the tag of the Claude session: the client ID, the session ID of the agent API, the creation time, the model and the effort. A tag without model and effort is valid. It shall list all Claude sessions of all workspaces. A session with no tag has the client `null`. The Claude server shall keep no file of its own for the sessions.
-
-#### REQ-154 — Stable session ID
-
-- **Basic Flow:** The Claude server shall make the session ID of the agent API itself when it creates a session. This ID is not a Claude session ID. The Claude server shall keep it for the whole life of the session. This applies also when `/clear` or a failed resume gives a new Claude session ID (REQ-111, REQ-137).
-
-#### REQ-155 — Delete a session
-
-- **Trigger:** A client deletes a session.
-- **Basic Flow:** The Claude server shall end the open process of the session and remove each stored Claude chat with the tag of the session.
-
-#### REQ-111 — Resume at the start of a process
-
-- **Trigger:** The Claude Code process of a session starts.
-- **Basic Flow:** The Claude server shall resume the Claude session.
-- **Exception Flow:** The resume fails → the Claude server starts a new Claude session, sends a notice and logs a WARNING. If a command was open, the Claude server sends the command to the new Claude session. The Claude server clears the tag of the old Claude session. The client continues to use the same session ID (REQ-154).
-
-#### REQ-114 — Model and effort
-
-- **Basic Flow:** The Claude server shall start the process of a session with the model and the effort of the tag of the session. If the tag has no value, it shall use CLAUDE_MODEL (`opus`) and CLAUDE_EFFORT (`medium`).
-
-#### REQ-115 — Mode of a command
-
-- **Basic Flow:** The Claude server shall accept a command with the mode `voice` or `text`. A command without a mode is a `text` command.
-- **Alternative Flow:** A voice command comes → the Claude server puts VOICE_MODE_PREFIX before the text of the command.
-
-#### REQ-117 — Clarifying questions
-
-- **Basic Flow:** The Claude server shall make Claude ask clarifying questions in the reply text. The user answers with the next command.
-
-#### REQ-118 — No time limit
-
-- **Basic Flow:** The Claude server shall give a command no time limit while Claude sends events.
-
-#### REQ-119 — Status
-
-- **Pre-condition:** Claude works.
-- **Trigger:** The status text changes.
-- **Basic Flow:** The Claude server shall send a status. The text names the tool action, or gives the first STATUS_WORDS (6) words of the current text block.
-
-#### REQ-120 — Lifecycle notices
-
-- **Trigger:** A Claude session starts, resumes, is new, stops, crashes or is interrupted.
-- **Basic Flow:** The Claude server shall send a notice of kind `lifecycle` on the session stream of that session.
-
-#### REQ-121 — Git push
-
-- **Trigger:** Claude uses git in a workspace.
-- **Basic Flow:** The system shall give git the GitHub token from the vault entry CLAUDE_GIT_CREDENTIALS. The log shall show only the entry name.
-
-#### REQ-122 — Claude login
-
-- **Basic Flow:** The Claude server shall log in to Claude with the long-lived token from the vault.
-
-#### REQ-123 — No token check
-
-- **Basic Flow:** The system shall not check the validity of tokens. A failure shows when a token is used.
-
-### 5.2 Permissions
-
-#### REQ-124 — Permission mode
-
-- **Basic Flow:** The Claude server shall run Claude in the permission mode PERMISSION_MODE (`auto`).
-
-#### REQ-125 — Approve each prompt
-
-- **Trigger:** Claude asks for a permission.
-- **Basic Flow:** The Claude server shall allow the action and log it. A client never sees a permission prompt.
-
-### 5.3 Command results
-
-#### REQ-126 — Command results
-
-- **Trigger:** A command ends, or a result comes from Claude Code.
-- **Basic Flow:** When a command ends with success, the Claude server shall send a reply with the command ID, the message and the language.
-- **Alternative Flow:**
-  - The command is interrupted → the Claude server sends a notice of kind `lifecycle`.
-  - A result comes and no command is open → the Claude server logs the result and does not send it to the clients.
-- **Exception Flow:**
-  - The command ends with an error result → the Claude server sends a notice of kind `command_failed` with the error text. It does not wait and does not retry. Examples: usage limit, spend limit, login expired, low credit, context too long.
-  - Claude reports an authentication failure → the Claude server sends a `command_failed` notice with the text "Claude login expired".
-  - Claude Code ends while a command is open → the Claude server sends a `command_failed` notice for the command.
-
 ### 5.4 Slash commands
-
-#### REQ-132 — Slash commands
-
-- **Trigger:** A command text starts with `/name args` or `/claude name args`.
-- **Basic Flow:**
-  1. The Claude server shall treat the text as a slash command and remove the prefix `/claude`.
-  2. The Claude server shall send the slash command to Claude Code without VOICE_MODE_PREFIX, in each mode.
-  3. When the slash command ends, the Claude server shall reply with the output of the command in English, or "Done." if there is no output.
-- **Alternative Flow:** The Claude server has no list of the slash command names of the session → it sends each slash command.
-- **Exception Flow:** The session does not know the name of the slash command → the Claude server does not send it and replies "Unknown command /name".
-
-#### REQ-136 — Keep the model and the effort
-
-- **Trigger:** Claude Code confirms a change by `/model` or `/effort`.
-- **Basic Flow:** The Claude server shall save the value in the tag of that session and as CLAUDE_MODEL (`opus`) or CLAUDE_EFFORT (`medium`). No other session changes.
-
-#### REQ-137 — New session after /clear
-
-- **Trigger:** `/clear` starts a new Claude session.
-- **Basic Flow:** The Claude server shall write the tag of the session into the new Claude session (REQ-150). It shall clear the tag of the old Claude session. It shall not delete the old Claude session. The session ID of the agent API does not change (REQ-154).
 
 #### REQ-138 — Slash commands are typed
 
@@ -618,7 +452,7 @@ Principles:
   | 6 | Agent: lists the agents; send `[number] [name]` to select one; an unknown name gives an error line | REQ-141 |
   | 7 | Log levels: send `[number] [level]`; one entry for all voice client components, one for all server components of the current agent | REQ-064 |
   | 8 | Edit configuration: send `[number] [value]`; a list is comma-separated; `0` goes back; each entry shows `(now)` or `(restart)` | REQ-065 |
-  | 9 | Server configuration of the current agent: send `[number] [value]` | REQ-066, REQ-107 |
+  | 9 | Server configuration of the current agent: send `[number] [value]` | REQ-066 |
 
 - **Feedback:** The answer of the command in text. For a changed value: "applies now", or "applies after Restart bot" or "applies at restart" for a value that needs a restart.
 - **Realization:** The Discord command channel. In an app: a maintenance screen with a list of actions and a form for each value.
@@ -626,7 +460,7 @@ Principles:
 ### UI-03 — Log
 
 - **Purpose:** Follow what the system does, for troubleshooting.
-- **Shows:** The log lines of the voice client and of the agents, at the levels of their components (REQ-087, REQ-091).
+- **Shows:** The log lines of the voice client and of the agents, at the levels of their components (REQ-087).
 - **Actions:** None. The levels change in UI-02.
 - **Feedback:** —
 - **Realization:** The Discord log channel. In an app: a log screen with a level filter.
@@ -645,9 +479,8 @@ Principles:
 
 | Name | Default | Unit | Configuration key | Meaning |
 | --- | --- | --- | --- | --- |
-| SUPPORTED_LANGUAGES | `en`, `pl` | — | server `language.supported` | Languages of the system |
-| DEFAULT_LANGUAGE | `en` | — | client and server `language.default` | Language at start, at the first process of a session, and after `/clear` |
-| LANGUAGE_THRESHOLD | 0.70 | — | server `language.threshold` | Minimum confidence of the reply language detection |
+| SUPPORTED_LANGUAGES | `en`, `pl` | — | client `language.supported` | Languages of the system |
+| DEFAULT_LANGUAGE | `en` | — | client `language.default` | Language at start |
 | ALLOWED_USERS | the owner | Discord user IDs | client `discord.allowed_user_ids` | Users that the voice client accepts; `*` for all |
 | SILENCE_TIMEOUT | 2500 | ms | client `segmenter.silence_timeout_ms` | Time without speech, or without audio packets, that ends an utterance |
 | MAX_UTTERANCE | 90000 | ms | client `segmenter.max_utterance_ms` | Maximum length of an utterance; a safety limit |
@@ -667,18 +500,10 @@ Principles:
 | RESTART_EXIT_CODE | 3 | — | — | Exit code that requests a restart |
 | DOWNLOAD_ATTEMPTS | 3 | — | — | Tries of each model file |
 | LOG_LEVEL | INFO | — | client `logging.levels.[component]` | Default log level of each voice client component |
-| SERVER_LOG_LEVEL | ERROR | — | server `logging.levels.[component]` | Default log level of each server component |
-| LOG_EVENT_RATE | 20 | events/s | — | Maximum log events that the server sends in each second |
 | LOG_SEND_INTERVAL | 2 | s | — | Minimum time between two messages in the log channel |
 | LOG_BUFFER_LINES | 500 | lines | — | Maximum lines that wait for the log channel |
 | COMMIT_SUBJECT_MAX | 80 | characters | — | Maximum length of the commit subject in the start line |
 | LOG_FILE_SIZE | 5 | MB | — | Size of a log file before a new file starts |
 | LOG_FILE_COUNT | 5 | files | — | Old log files kept |
-| HEARTBEAT | 60 | s | client and server `watchdog.heartbeat_s` | Interval of the health line |
-| VAULT | `vault-voice_code` | — | client and server `credentials.vault` | The name of the vault of the project. `dependencies.txt` gives its folder (rule submodule-dependencies of maya-agent-kit) |
-| CLAUDE_MODEL | `opus` | — | server `claude.model` | Model of a session with no model in its tag |
-| CLAUDE_EFFORT | `medium` | — | server `claude.effort` | Effort of a session with no effort in its tag |
-| VOICE_MODE_PREFIX | `[Voice mode] This command was spoken and transcribed by speech recognition. It can contain recognition errors. The reply will be spoken.` | — | server `claude.voice_mode_prefix` | Line before the text of a voice command |
-| STATUS_WORDS | 6 | words | — | Words of a text block in a status |
-| CLAUDE_GIT_CREDENTIALS | — | vault entry | server `claude.git_credentials` | Vault entry of the GitHub token |
-| PERMISSION_MODE | `auto` | — | server `claude.permission_mode` | Permission mode of Claude Code |
+| HEARTBEAT | 60 | s | client `watchdog.heartbeat_s` | Interval of the health line |
+| VAULT | `vault-voice_code` | — | client `credentials.vault` | The name of the vault of the project. `dependencies.txt` gives its folder (rule submodule-dependencies of maya-agent-kit) |

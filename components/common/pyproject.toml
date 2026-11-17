@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "voice-code-common"
 version = "0.1.0"
-description = "Code that the Claude server and the voice client of Voice Code both use."
+description = "The library of the voice client of Voice Code."
 requires-python = ">=3.12"
 dependencies = [
     "aiohttp==3.14.3",
