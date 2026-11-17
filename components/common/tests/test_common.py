@@ -8,11 +8,10 @@ from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 
 import pytest
-from aiohttp import web, ClientSession, TCPConnector
 
 from voice_code_common import config as cfg
 from voice_code_common.jsontypes import JsonValue
-from voice_code_common import certtool, logs, messages, sse, tls, vault, gitinfo
+from voice_code_common import logs, messages, sse, tls, vault, gitinfo
 
 
 # --- configuration -----------------------------------------------------------
@@ -255,23 +254,110 @@ def test_messages_validate() -> None:
         messages.validate("CommandRequest", {"id": cid, "text": ""})
     with pytest.raises(messages.MessageError):
         messages.validate("CommandRequest", {"id": cid, "text": "x", "extra": 1})
-    messages.validate_event("reply", {"command_id": cid, "message": "ok", "language": "pl"})
-    messages.validate_event("notice", {"kind": "lifecycle", "command_id": None, "text": "New session"})
-    with pytest.raises(messages.MessageError):
-        messages.validate_event("status", {"kind": "other", "text": "x"})
-    with pytest.raises(messages.MessageError):
-        messages.validate_event("bogus", {})
     assert messages.error_body("busy", "working") == {"error": "busy", "message": "working"}
 
 
-def test_schema_is_the_schema_of_the_design() -> None:
-    design = Path(__file__).resolve().parents[3] / "sdd" / "DESIGN.md"
-    if not design.is_file():
-        pytest.skip("no design file")
-    import re
-    block = re.search(r"### [0-9.]+ Message schemas.*?```json\n(.*?)```", design.read_text(encoding="utf-8"), re.S)
-    assert block is not None
-    assert json.loads(block.group(1)) == messages.schema()
+def test_schema_loads_from_the_broker_folder() -> None:
+    """The schema is the file of the Agent Broker that dependencies.txt finds. No copy exists."""
+    from voice_code_common import dependencies
+    try:
+        broker = dependencies.find(messages.BROKER, Path(__file__).resolve().parents[1])
+    except dependencies.DependencyError as exc:
+        pytest.fail(f"the Agent Broker is missing; run setup.sh: {exc}")
+    assert messages.schema_file() == broker / messages.SCHEMA_PATH
+    assert messages.schema() == json.loads((broker / messages.SCHEMA_PATH).read_text(encoding="utf-8"))
+    assert not (Path(messages.__file__).parent / "messages.schema.json").exists()
+
+
+def test_missing_broker_error_names_setup_sh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from voice_code_common import dependencies
+    (tmp_path / "dependencies.txt").write_text("[gustaw_agent_broker]\n../nothing\n", encoding="utf-8")
+    real = dependencies.roots
+    monkeypatch.setattr(dependencies, "roots", lambda start=None: (r for r in real(start) if r == tmp_path))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(messages, "__file__", str(tmp_path / "messages.py"))
+    with pytest.raises(messages.SchemaNotFoundError, match="setup.sh"):
+        messages.schema_file()
+
+
+def test_schema_file_missing_in_the_broker_folder_names_setup_sh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from voice_code_common import dependencies
+    (tmp_path / "dependencies.txt").write_text("[gustaw_agent_broker]\n./broker\n", encoding="utf-8")
+    (tmp_path / "broker").mkdir()
+    (tmp_path / "broker" / "README.md").write_text("x", encoding="utf-8")
+    real = dependencies.roots
+    monkeypatch.setattr(dependencies, "roots", lambda start=None: (r for r in real(start) if r == tmp_path))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(messages, "__file__", str(tmp_path / "messages.py"))
+    with pytest.raises(messages.SchemaNotFoundError, match=r"messages\.schema\.json is missing") as info:
+        messages.schema_file()
+    assert "setup.sh" in str(info.value)
+
+
+def test_set_start_gives_the_first_folder_of_the_search(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A part gives the folder of its project. The module folder and the current folder find nothing here."""
+    from voice_code_common import dependencies
+    project = tmp_path / "project"
+    file = tmp_path / "broker" / messages.SCHEMA_PATH
+    file.parent.mkdir(parents=True)
+    file.write_text(json.dumps({"$schema": "https://json-schema.org/draft/2020-12/schema",
+                                "$defs": {"Word": {"type": "string"}}}), encoding="utf-8")
+    project.mkdir()
+    (project / "dependencies.txt").write_text("[gustaw_agent_broker]\n../broker\n", encoding="utf-8")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    real = dependencies.roots
+    monkeypatch.setattr(dependencies, "roots", lambda start=None: (r for r in real(start) if r == project))
+    monkeypatch.chdir(elsewhere)
+    monkeypatch.setattr(messages, "__file__", str(elsewhere / "messages.py"))
+    monkeypatch.setattr(messages, "_start", None)
+    try:
+        with pytest.raises(messages.SchemaNotFoundError):
+            messages.schema_file()
+        messages.set_start(project)
+        assert messages.schema_file() == file
+        assert messages.validate("Word", "a") == "a"          # the caches use the new file
+        with pytest.raises(messages.MessageError):
+            messages.validate("Word", 1)
+    finally:
+        messages.schema.cache_clear()
+        messages._validator.cache_clear()
+
+
+def test_date_time_format_is_checked() -> None:
+    """jsonschema does not check date-time without an extra package. Session uses UtcDateTime."""
+    session: dict[str, JsonValue] = {
+        "id": "s1", "agent": "claude", "client": None, "workspace": "x", "workspace_path": "/workspaces/x",
+        "state": "idle", "title": None, "created_at": "2026-11-16T10:00:00Z",
+        "last_modified": "2026-11-16T10:00:00.123456+00:00"}
+    messages.validate("Session", session)
+    for bad in ("2026-13-40T10:00:00Z", "yesterdayZ", "2026-11-16 10:00Z", "2026-02-30T10:00:00Z",
+                "2026-11-16T24:00:00Z", "2026-11-16T10:00:00Z\n", "2026-11-16T12:00:00+02:00", "2026-11-16T10:00:00"):
+        with pytest.raises(messages.MessageError, match="created_at"):
+            messages.validate("Session", {**session, "created_at": bad})
+        with pytest.raises(messages.MessageError, match="last_modified"):
+            messages.validate("Session", {**session, "last_modified": bad})
+    assert messages.is_date_time("2016-12-31T23:59:60Z") and messages.is_date_time("2026-11-16t10:00:00z")
+    assert messages.is_date_time(1)   # the check applies only to a string
+
+
+def test_agent_api_events_validate() -> None:
+    cid = str(uuid.uuid4())
+    assert messages.event_message_name("reply") == "AgentApiReplyEvent"
+    messages.validate_event("state", {"session": "s1", "state": "idle"})
+    messages.validate_event("status", {"session": "s1", "kind": "activity", "text": "Reading"})
+    messages.validate_event("reply", {"session": "s1", "command_id": cid, "message": "ok", "language": "pl"})
+    messages.validate_event("notice", {"kind": "lifecycle", "command_id": None, "text": "Claude server stops."})
+    messages.validate_event("notice", {"session": "s1", "kind": "command_dropped", "command_id": cid, "text": "x"})
+    messages.validate_event("log", {"component": "api", "level": "INFO", "time": "2026-11-16T10:00:00Z", "message": "m"})
+    with pytest.raises(messages.MessageError):    # a failed command needs a session
+        messages.validate_event("notice", {"kind": "command_failed", "command_id": cid, "text": "x"})
+    with pytest.raises(messages.MessageError):    # the server sends session
+        messages.validate_event("state", {"state": "idle"})
+    with pytest.raises(messages.MessageError):
+        messages.validate_event("status", {"session": "s1", "kind": "other", "text": "x"})
+    with pytest.raises(messages.MessageError):
+        messages.validate_event("bogus", {})
 
 
 # --- SSE ----------------------------------------------------------------------
@@ -298,77 +384,6 @@ def test_sse_split_in_multibyte_characters() -> None:
         return [e async for e in sse.read_events(Content())]
 
     assert asyncio.run(collect()) == [("reply", {"message": "zażółć gęślą jaźń"})]
-
-
-# --- TLS and certificate tool --------------------------------------------------
-
-def test_tls_pair_and_key_file_removed(tmp_path: Path) -> None:
-    cert_pem, key_pem = certtool.make_key_pair(days=2)
-    cert = tmp_path / "server.crt"
-    cert.write_bytes(cert_pem)
-    scratch = tmp_path / "tls"
-    server_ctx = tls.server_context(cert, key_pem, scratch)
-    assert list(scratch.iterdir()) == []
-    client_ctx = tls.client_context(cert)
-    assert client_ctx.verify_mode == ssl.CERT_REQUIRED and not client_ctx.check_hostname
-
-    async def scenario() -> tuple[str, bool]:
-        async def hello(request: web.Request) -> web.Response:
-            return web.Response(text="ok")
-
-        app = web.Application()
-        app.router.add_get("/", hello)
-        runner = web.AppRunner(app)
-        await runner.setup()
-        site = web.TCPSite(runner, "127.0.0.1", 0, ssl_context=server_ctx)
-        await site.start()
-        assert runner.addresses
-        port = runner.addresses[0][1]
-        try:
-            async with ClientSession(connector=TCPConnector(ssl=client_ctx)) as session:
-                async with session.get(f"https://127.0.0.1:{port}/") as resp:
-                    ok = await resp.text()
-            other_pem, _ = certtool.make_key_pair(days=2)
-            other = tmp_path / "other.crt"
-            other.write_bytes(other_pem)
-            failed = False
-            try:
-                async with ClientSession(connector=TCPConnector(ssl=tls.client_context(other))) as session:
-                    await session.get(f"https://127.0.0.1:{port}/")
-            except Exception:
-                failed = True
-            return ok, failed
-        finally:
-            await runner.cleanup()
-
-    ok, failed = asyncio.run(scenario())
-    assert ok == "ok"
-    assert failed, "a client with another certificate must not connect"
-
-
-def test_certtool_writes_key_to_vault(tmp_path: Path) -> None:
-    credstore = vault.load_credstore()
-    home = tmp_path / "vault-home"
-    home.mkdir()
-    credstore.Store(home, passphrase="pw").create_vault()
-    (home / "credentials.json").write_text("{}", encoding="utf-8")
-    credstore.Store(home, passphrase="pw").enrol("test", None)
-    cert = tmp_path / "out" / "server.crt"
-    assert certtool.main(["--vault-home", str(home), "--cert", str(cert), "--entry", "TLS test"]) == 0
-    key = credstore.Store(home).get_credential("TLS test").secrets()["private_key"]
-    assert key.startswith("-----BEGIN PRIVATE KEY-----")
-    assert "PRIVATE" not in (home / "credentials.json").read_text(encoding="utf-8")
-    tls.server_context(cert, key, tmp_path / "scratch")
-
-
-def test_committed_certificate_is_valid() -> None:
-    from cryptography import x509
-    conf = cfg.ConfigFile(certtool.CONFIG_FILE, certtool.VALIDATORS)
-    crt = vault.resolve_path(certtool.PROJECT, conf.get_str("cert.file"))
-    if not crt.is_file():
-        pytest.skip("no committed certificate yet")
-    x509.load_pem_x509_certificate(crt.read_bytes())
-    tls.client_context(crt)
 
 
 # --- facts --------------------------------------------------------------------

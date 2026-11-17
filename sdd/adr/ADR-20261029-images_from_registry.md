@@ -3,7 +3,7 @@
 - ADL entry: n/a
 - Name: Nestor
 - Commit: b5dfed22cc44
-- Status: Proposed
+- Status: Rejected
 
 ## Context
 

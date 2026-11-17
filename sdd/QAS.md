@@ -2,7 +2,7 @@
 
 Quality attribute scenarios in the ADD (SEI) format. Each scenario is measurable and testable. The artifacts are the containers and components of [DESIGN.md](DESIGN.md).
 
-Values are uppercase names. Their defaults are in [Default values](#default-values) or in [SRS.md](SRS.md#default-values).
+Values are uppercase names. Their defaults are in [Default values](#default-values), in [SRS.md](SRS.md#default-values), in [DESIGN.md](DESIGN.md#12-default-values), or in the design of the project that defines them.
 
 Tests on the target machine: tests that the owner runs on the target machine, in the container of the voice client (`run.sh qas`). They run without Discord, with the committed sample files in `components/discord_voice_code/tests/fixtures/audio/`.
 
@@ -13,17 +13,17 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Quality attribute:** Performance
 - **Source of stimulus:** The user
 - **Stimulus:** Ends a spoken command of SAMPLE_SPEECH_SHORT (10 s) or SAMPLE_SPEECH_LENGTH (30 s) of speech. The voice client detects the end of the utterance.
-- **Environment:** Normal operation on the target machine. All models are loaded. The guard as in the configuration.
-- **Artifact:** Voice client: audio layer and server layer
-- **Response:** The voice client transcribes the utterance with the model that TRANSCRIPTION_SWITCH (10 s) selects, applies the guard and sends the command to the Claude server.
-- **Response measure:** Time from the detection of the end of the utterance to the send of the command ≤ SPEECH_TO_COMMAND_MAX (2 s), for both lengths. The silence before the detection, SILENCE_TIMEOUT (2500 ms), does not count.
-- **Related ADR:** [ADR-20261027-move_to_nuc15](adr/ADR-20261027-move_to_nuc15.md)
+- **Environment:** Normal operation on the target machine. The audio service runs and its models are loaded. The denoiser, the owner check and the guard as in the configuration.
+- **Artifact:** Voice client: audio layer and server layer; the audio service
+- **Response:** The voice client applies the denoiser and sends the utterance to the audio service with the preferences that TRANSCRIPTION_SWITCH (10 s) selects (REQ-023). It applies the owner check and the guard, and sends the command to the Agent Broker.
+- **Response measure:** Time from the detection of the end of the utterance to the send of the command ≤ SPEECH_TO_COMMAND_MAX (2 s), for both lengths. The time includes the call to the audio service. The silence before the detection, SILENCE_TIMEOUT (2500 ms), does not count.
+- **Related ADR:** [ADR-20261027-move_to_nuc15](adr/ADR-20261027-move_to_nuc15.md), [ADR-20261115-service_split](adr/ADR-20261115-service_split.md)
 - **Verification (test):** `test_qas_001_speech_to_command` (target machine), with sample speech of SAMPLE_SPEECH_SHORT (10 s) and SAMPLE_SPEECH_LENGTH (30 s).
 
 ## QAS-002 — Time from reply to speech
 
 - **Quality attribute:** Performance
-- **Source of stimulus:** The Claude server
+- **Source of stimulus:** The current agent, through the Agent Broker
 - **Stimulus:** Sends a reply of SAMPLE_REPLY_WORDS (200) words. Its first sentence has up to SAMPLE_SENTENCE_WORDS (30) words.
 - **Environment:** Normal operation on the target machine. All models are loaded.
 - **Artifact:** Voice client: server layer, feedback, speech engine
@@ -32,14 +32,14 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Related ADR:** [ADR-20261027-move_to_nuc15](adr/ADR-20261027-move_to_nuc15.md)
 - **Verification (test):** `test_qas_002_reply_to_speech` (target machine), with sample replies in English and Polish.
 
-## QAS-003 — Push of server events
+## QAS-003 — Push of agent events
 
 - **Quality attribute:** Performance (responsiveness of the status cues)
 - **Source of stimulus:** Claude Code
 - **Stimulus:** Reports a new activity, or ends a command.
-- **Environment:** Normal operation. One client is connected to the event stream.
-- **Artifact:** Claude server: event hub and API; voice client: server layer
-- **Response:** The Claude server sends the status or the reply to each connected client, without a request of the client.
+- **Environment:** Normal operation. One client is connected to the session stream through the Agent Broker.
+- **Artifact:** Claude server: event hub and API; the Agent Broker; voice client: server layer
+- **Response:** The Claude server sends the status or the reply on each stream of the session. The Agent Broker passes it to each connected client, without a request of the client.
 - **Response measure:** Time from the SDK event to the receipt by the client ≤ EVENT_PUSH_MAX (0.5 s)
 - **Related ADR:** —
 - **Verification (test):** **MISSING:** a test that measures the time. `test_voice_command_gives_status_and_reply` checks only the events.
@@ -49,9 +49,9 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Quality attribute:** Reliability
 - **Source of stimulus:** A client
 - **Stimulus:** Gets no answer and sends the same command again with the same ID.
-- **Environment:** The network fails after the server received the command.
+- **Environment:** The network fails after the Claude server received the command.
 - **Artifact:** Claude server: API and session
-- **Response:** The server runs the command one time. It answers the second request with the status `duplicate`.
+- **Response:** The Claude server runs the command one time in the session. It answers the second request with the status `duplicate`.
 - **Response measure:** Number of runs of the command = 1
 - **Related ADR:** [ADR-20261003-server_client_split](adr/ADR-20261003-server_client_split.md)
 - **Verification (test):** `test_duplicate_and_busy` (Claude server), `test_command_sent_again_with_the_same_id` (voice client)
@@ -60,10 +60,10 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 
 - **Quality attribute:** Availability
 - **Source of stimulus:** Claude Code
-- **Stimulus:** The process ends.
+- **Stimulus:** The process of an open session ends. The end after SESSION_CLOSE_GRACE (60 s) does not count.
 - **Environment:** Normal operation, with or without an open command.
 - **Artifact:** Claude server: session and its watchdog
-- **Response:** The server resumes the saved session after each value of CLAUDE_RESTART_BACKOFF (1, 5, 30 s) in turn. After more than CLAUDE_MAX_RESTARTS (3) failures in CLAUDE_RESTART_WINDOW (10 min), it stops the retries, logs an ERROR and sends a notice.
+- **Response:** The server resumes the session after each value of CLAUDE_RESTART_BACKOFF (1, 5, 30 s) in turn. After more than CLAUDE_MAX_RESTARTS (3) failures in CLAUDE_RESTART_WINDOW (10 min), it stops the retries, logs an ERROR and sends a notice. The limit counts the failures of each session separately.
 - **Response measure:** First resume after the first value of CLAUDE_RESTART_BACKOFF (1, 5, 30 s). No retry after the limit.
 - **Related ADR:** —
 - **Verification (test):** `test_crash_resumes_session_and_fails_open_command`, `test_repeated_crashes_stop_the_retries`, `test_failed_resume_starts_new_session_and_sends_the_command_again`
@@ -74,20 +74,20 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Source of stimulus:** Claude Code
 - **Stimulus:** Sends no event for SILENCE_RESTART (3600 s) while a command is open.
 - **Environment:** A command is open.
-- **Artifact:** Claude server: session and its watchdog; launcher
-- **Response:** The server sends a notice of kind `command_dropped`, logs an ERROR and ends with RESTART_EXIT_CODE (3). The launcher starts it again, and it resumes the saved session. The dropped command is not sent again.
-- **Response measure:** Restart at SILENCE_RESTART (3600 s) after the last event. The dropped command runs 0 more times.
+- **Artifact:** Claude server: session and its watchdog
+- **Response:** The server sends a notice of kind `command_dropped`, logs an ERROR and ends the process of that session. The other sessions continue. The server resumes the session as REQ-148 says. The dropped command is not sent again.
+- **Response measure:** End of the process at SILENCE_RESTART (3600 s) after the last event. The dropped command runs 0 more times.
 - **Related ADR:** —
 - **Verification (test):** `test_silence_check_drops_command_and_restarts`
 
 ## QAS-007 — Connection to the server lost
 
 - **Quality attribute:** Availability
-- **Source of stimulus:** The network or a restart of the Claude server
-- **Stimulus:** The event stream breaks.
+- **Source of stimulus:** The network, or a restart of the Agent Broker or of the Claude server
+- **Stimulus:** The session stream breaks.
 - **Environment:** Normal operation. A reply can be ready while the client is not connected.
-- **Artifact:** Voice client: server layer and watchdog; Claude server: event hub
-- **Response:** The client speaks "unreachable" one time and connects again every RECONNECT_INTERVAL (5 s). At each connection, the server sends its state, then the last reply one time if it is not older than REPLY_REPLAY (600 s) and was not sent.
+- **Artifact:** Voice client: server layer and watchdog; the Agent Broker; Claude server: event hub
+- **Response:** The client speaks "unreachable" one time and connects again every RECONNECT_INTERVAL (5 s). At each connection, the Claude server sends the state of the session. Then it sends the last reply one time, if it is not older than REPLY_REPLAY (600 s) and no stream got it. RECONNECT_INTERVAL is a value of the client library. The [DESIGN of the Agent Broker](https://github.com/npstash/gustaw_agent_broker/blob/main/sdd/DESIGN.md), section 12, defines RECONNECT_INTERVAL and REPLY_REPLAY.
 - **Response measure:** Interval between tries = RECONNECT_INTERVAL (5 s). A reply not older than REPLY_REPLAY (600 s) reaches the client 1 time.
 - **Related ADR:** [ADR-20261003-server_client_split](adr/ADR-20261003-server_client_split.md)
 - **Verification (test):** `test_reconnect_after_the_stream_breaks`, `test_server_not_reachable`, `test_server_not_reachable_is_spoken_once`, `test_last_reply_replay`, `test_reply_too_old_is_not_replayed`
@@ -104,52 +104,40 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Related ADR:** —
 - **Verification (test):** **MISSING:** no automatic test. `test_voice_presence_joins_for_allowed_users_and_leaves_when_empty` covers only the presence.
 
-## QAS-009 — Request without valid credentials
-
-- **Quality attribute:** Security
-- **Source of stimulus:** A client or another program in the network
-- **Stimulus:** Sends a request to the API without valid basic authentication.
-- **Environment:** The server listens on all network interfaces.
-- **Artifact:** Claude server: API
-- **Response:** The server answers `401` and does nothing.
-- **Response measure:** Requests without valid credentials that have an effect = 0
-- **Related ADR:** —
-- **Verification (test):** `test_bad_requests_and_authentication`, `test_wrong_password`
-
-## QAS-010 — Identity of the server
+## QAS-010 — Identity of the Agent Broker
 
 - **Quality attribute:** Security
 - **Source of stimulus:** A program in the network
-- **Stimulus:** Answers a client connection with a certificate that is not the committed server certificate.
+- **Stimulus:** Answers a connection of the voice client with a certificate that is not the certificate of the Agent Broker.
 - **Environment:** Normal operation.
-- **Artifact:** Voice client: server layer; common: TLS
+- **Artifact:** Voice client: server layer and the client library of the Agent Broker
 - **Response:** The client stops the connection and sends no credentials.
 - **Response measure:** Connections accepted with another certificate = 0
-- **Related ADR:** —
-- **Verification (test):** **MISSING:** a test with another certificate. `test_tls_pair_and_key_file_removed` checks only the correct pair.
+- **Related ADR:** [ADR-20261115-service_split](adr/ADR-20261115-service_split.md)
+- **Verification (test):** **MISSING:** a test with another certificate.
 
 ## QAS-011 — Secrets
 
 - **Quality attribute:** Security
 - **Source of stimulus:** The system
-- **Stimulus:** Uses a secret: a token, a password or the TLS key.
+- **Stimulus:** Uses a secret: a token or a password.
 - **Environment:** Normal operation, all log levels.
 - **Artifact:** All containers; common: vault
-- **Response:** The system gets the secret only from the vault. It does not write the secret to the repository, to a log or to Discord. The TLS key file exists only while the server loads it.
+- **Response:** The system gets the secret only from the vault. It does not write the secret to the repository, to a log or to Discord.
 - **Response measure:** Secret values in the repository, the logs and the Discord channels = 0
 - **Related ADR:** —
-- **Verification (test):** `test_git_credential_helper`, `test_tls_pair_and_key_file_removed`. **MISSING:** a test that checks the log lines for secret values.
+- **Verification (test):** `test_git_credential_helper`. **MISSING:** a test that checks the log lines for secret values.
 
 ## QAS-012 — New client
 
 - **Quality attribute:** Modifiability
 - **Source of stimulus:** The owner
-- **Stimulus:** Adds a new client, e.g. a phone app.
+- **Stimulus:** Adds a new client, e.g. a phone app or a RAG client.
 - **Environment:** Development.
-- **Artifact:** Claude server
-- **Response:** The new client uses the HTTPS API and the message schemas. The Claude server does not change.
+- **Artifact:** Claude server; the Agent Broker
+- **Response:** The new client uses the Agent Broker with its client library and its message schema. The Claude server does not change.
 - **Response measure:** Changes in the Claude server = 0
-- **Related ADR:** [ADR-20261003-server_client_split](adr/ADR-20261003-server_client_split.md)
+- **Related ADR:** [ADR-20261003-server_client_split](adr/ADR-20261003-server_client_split.md), [ADR-20261115-service_split](adr/ADR-20261115-service_split.md)
 - **Verification (test):** Review. The command-line mode is a second client that needed no change of the server.
 
 ## QAS-013 — Tests without Discord and secrets
@@ -170,7 +158,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Source of stimulus:** The user, in a moving car
 - **Stimulus:** Speaks a command in car noise, with pauses of up to SAMPLE_PAUSE (2.4 s). Or only car noise comes.
 - **Environment:** The reference samples: car noise (Prius, 6 s), FLEURS speech in English and Polish, their mixes at a signal-to-noise ratio of 20, 10, 5 and 0 dB, and speech with pauses of 1.0, 2.0 and 2.4 s.
-- **Artifact:** Voice client: segmenter and voice activity detection
+- **Artifact:** Voice client: segmenter with the provider `silero` and voice activity detection
 - **Response:** The voice client finds the speech, keeps the pauses inside the utterance, ends the utterance after SILENCE_TIMEOUT (2500 ms) and cuts the audio after the last speech.
 - **Response measure:**
   - Noise only (24 s): frames marked as speech ≤ NOISE_SPEECH_MAX (1%), and 0 utterances.
@@ -183,14 +171,26 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 ## QAS-015 — Start time
 
 - **Quality attribute:** Availability
-- **Source of stimulus:** The launcher
+- **Source of stimulus:** Docker
 - **Stimulus:** Starts the voice client.
-- **Environment:** The model files are present. The compile cache of the models is warm.
+- **Environment:** The model files are present.
 - **Artifact:** Voice client: engines
-- **Response:** The voice client loads all models (REQ-006).
+- **Response:** The voice client loads all its models: the voices and the voice activity detection model (REQ-006). The speech recognition models are in the audio service.
 - **Response measure:** Time from the start of the process to the end of the model load ≤ START_MAX (60 s)
-- **Related ADR:** [ADR-20261027-move_to_nuc15](adr/ADR-20261027-move_to_nuc15.md)
+- **Related ADR:** [ADR-20261027-move_to_nuc15](adr/ADR-20261027-move_to_nuc15.md), [ADR-20261115-service_split](adr/ADR-20261115-service_split.md)
 - **Verification (test):** `test_qas_015_start_time` (target machine).
+
+## QAS-016 — Request from another machine
+
+- **Quality attribute:** Security
+- **Source of stimulus:** A program on another machine in the network
+- **Stimulus:** Sends a request to the port SERVER_PORT (38444) of the target machine.
+- **Environment:** The Claude server listens only on `127.0.0.1`, with no authentication (REQ-151). The Agent Broker authenticates the clients.
+- **Artifact:** Claude server: API
+- **Response:** The request does not reach the Claude server.
+- **Response measure:** Requests from another machine that have an effect = 0
+- **Related ADR:** [ADR-20261115-service_split](adr/ADR-20261115-service_split.md)
+- **Verification (test):** **MISSING:** a test of the listen address.
 
 ---
 
@@ -198,21 +198,21 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 
 | ID | Attribute | Measure | ADR | Test |
 | :-: | :-: | :-: | :-: | :-: |
-| QAS-001 | Performance | ≤ SPEECH_TO_COMMAND_MAX (2 s) | ADR-20261027-move_to_nuc15 | target machine |
+| QAS-001 | Performance | ≤ SPEECH_TO_COMMAND_MAX (2 s) | ADR-20261027-move_to_nuc15, ADR-20261115-service_split | target machine |
 | QAS-002 | Performance | ≤ REPLY_TO_SPEECH_MAX (0.5 s) | ADR-20261027-move_to_nuc15 | target machine |
 | QAS-003 | Performance | ≤ EVENT_PUSH_MAX (0.5 s) | — | **MISSING** |
 | QAS-004 | Reliability | 1 run | ADR-20261003-server_client_split | yes |
 | QAS-005 | Availability | backoff, limit | — | yes |
-| QAS-006 | Availability | restart at SILENCE_RESTART (3600 s) | — | yes |
+| QAS-006 | Availability | end of the process at SILENCE_RESTART (3600 s) | — | yes |
 | QAS-007 | Availability | RECONNECT_INTERVAL (5 s), 1 replay | ADR-20261003-server_client_split | yes |
 | QAS-008 | Availability | VOICE_REJOIN (10 s) | — | **MISSING** |
-| QAS-009 | Security | 0 effects | — | yes |
-| QAS-010 | Security | 0 accepted | — | **MISSING** |
+| QAS-010 | Security | 0 accepted | ADR-20261115-service_split | **MISSING** |
 | QAS-011 | Security | 0 secret values | — | partial |
-| QAS-012 | Modifiability | 0 server changes | ADR-20261003-server_client_split | review |
+| QAS-012 | Modifiability | 0 server changes | ADR-20261003-server_client_split, ADR-20261115-service_split | review |
 | QAS-013 | Testability | 0 such tests in CI | ADR-20261003-server_client_split | yes |
 | QAS-014 | Performance | NOISE_SPEECH_MAX (1%), 0 splits, END_TOLERANCE | ADR-20261027-move_to_nuc15 | target machine |
-| QAS-015 | Availability | ≤ START_MAX (60 s) | ADR-20261027-move_to_nuc15 | target machine |
+| QAS-015 | Availability | ≤ START_MAX (60 s) | ADR-20261027-move_to_nuc15, ADR-20261115-service_split | target machine |
+| QAS-016 | Security | 0 effects | ADR-20261115-service_split | **MISSING** |
 
 ## Default values
 
@@ -230,9 +230,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 | END_TOLERANCE | **MISSING** | ms | — | Maximum error of the detected end of speech; set after the first target test |
 | START_MAX | 60 | s | — | Maximum time to load all models at start |
 | CLAUDE_RESTART_BACKOFF | 1, 5, 30 | s | server `watchdog.claude_restart_backoff_s` | Waits before the resumes after a crash |
-| CLAUDE_MAX_RESTARTS | 3 | — | server `watchdog.claude_max_restarts` | Maximum failures in CLAUDE_RESTART_WINDOW |
+| CLAUDE_MAX_RESTARTS | 3 | — | server `watchdog.claude_max_restarts` | Maximum failures of one session in CLAUDE_RESTART_WINDOW |
 | CLAUDE_RESTART_WINDOW | 10 | min | — | Time window of CLAUDE_MAX_RESTARTS |
-| SILENCE_RESTART | 3600 | s | server `claude.silence_restart_s` | Time without SDK events that restarts the server |
-| RECONNECT_INTERVAL | 5 | s | client `server.reconnect_s` | Interval of the reconnect tries |
-| REPLY_REPLAY | 600 | s | server `server.reply_replay_s` | Maximum age of a reply that a reconnected client gets |
+| SILENCE_RESTART | 3600 | s | server `claude.silence_restart_s` | Time without SDK events that ends the process of a session |
 | VOICE_REJOIN | 10 | s | client `watchdog.voice_rejoin_s` | Interval of the voice rejoin tries |

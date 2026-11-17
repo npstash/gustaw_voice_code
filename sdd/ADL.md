@@ -277,3 +277,71 @@
 - 20261028-01 Nestor 8269dfa5b926 Each part logs its version at start: commit ID, commit date and commit subject (80 characters maximum); the voice client sends it also to the log channel
 - 20261030-01 Nestor 7812e7d6dbdd The configuration gives the name of the vault (credentials.vault); dependencies.txt of voice_code gives the folders of the vault and of maya-agent-kit
 - 20261030-02 Nestor 7812e7d6dbdd certtool reads the certificate file, the vault and the vault entry from config/config.yaml of the project common
+- 20261115-01 Nestor 40d86ef1d4e4 The voice client uses the agents only through the Agent Broker, with the client library of the Agent Broker
+- 20261115-02 Nestor 40d86ef1d4e4 The audio service does the speech to text; the Whisper code, the Whisper models and their download leave the voice client
+- 20261115-03 Nestor 40d86ef1d4e4 The voice client sends each clip to the audio service as WAV, 16 kHz mono, with model auto and the vocabulary prompt
+- 20261115-04 Nestor 40d86ef1d4e4 A clip up to the switch length gets the preferences quality, performance; a longer clip gets performance, quality; both are performance requests
+- 20261115-05 Nestor 40d86ef1d4e4 The segmenter is a provider; the current implementation is the default provider
+- 20261115-06 Nestor 40d86ef1d4e4 The voice client has a denoiser provider: clip in, clip out, on a finished clip before the speech to text; the provider none changes nothing
+- 20261115-07 Nestor 40d86ef1d4e4 The segmenter works on the audio that is not denoised
+- 20261115-08 Nestor 40d86ef1d4e4 With an owner identity set, the voice client asks the audio service to identify the speaker and accepts a command only from the owner identity
+- 20261115-09 Nestor 40d86ef1d4e4 If the speaker identification is not possible or gives no identity, the voice client rejects the command and says so
+- 20261115-10 Nestor 40d86ef1d4e4 The voice client uses one broker client with one client ID
+- 20261115-11 Nestor 40d86ef1d4e4 A configured default agent applies; a slash command changes the current agent; the state folder holds the current agent
+- 20261115-12 Nestor 40d86ef1d4e4 The state folder holds one session ID for each agent; the voice client creates and stores a new session when it has none or the session is gone
+- 20261115-13 Nestor 40d86ef1d4e4 A new session uses one configured workspace for each agent; the voice client sends force only for the default workspace
+- 20261115-14 Nestor 40d86ef1d4e4 One session client is open at a time; after a change of agent the old session client closes when it expects no more events
+- 20261115-15 Nestor 40d86ef1d4e4 The broker stream gives the lifecycle and log events of the agents to the voice client
+- 20261115-16 Nestor 40d86ef1d4e4 The Claude server implements the agent API of the Agent Broker; the message schema comes from the Agent Broker and Voice Code keeps no copy
+- 20261115-17 Nestor 40d86ef1d4e4 The Claude server holds several sessions; each session is bound to one workspace folder under the workspace root
+- 20261115-18 Nestor 40d86ef1d4e4 The Claude server stores the client ID of a session as the tag of the Claude session and lists all Claude sessions of all workspaces; a session with no tag has the client null
+- 20261115-19 Nestor 40d86ef1d4e4 One Claude Code process serves one open session; it starts when a stream names the session or at the first command, and ends after a grace time with no stream and no command
+- 20261115-20 Nestor 40d86ef1d4e4 One command runs at a time in each session; several sessions work in parallel
+- 20261115-21 Nestor 40d86ef1d4e4 The Claude server has no TLS and no authentication and listens only on 127.0.0.1
+- 20261115-22 Nestor 40d86ef1d4e4 The Claude server has no session start, stop and restart and no server restart; the session stream and the restart of its container by the Agent Broker replace them
+- 20261115-23 Nestor 40d86ef1d4e4 The launcher loop is removed; Docker Compose runs the voice client and the Claude server with the restart policy unless-stopped
+- 20261115-24 Nestor 40d86ef1d4e4 The images hold the code; a host script pulls, builds and starts the containers; a restart of a container does not update the code
+- 20261115-25 Nestor 40d86ef1d4e4 A host folder of workspaces is mounted as the workspace root of the Claude server
+- 20261115-26 Nestor 40d86ef1d4e4 The images take the client library, the schema and the certificate of the Agent Broker from its folder that dependencies.txt gives
+- 20261115-27 Nestor 40d86ef1d4e4 The voice client logs in to the Agent Broker with a copy of the broker login in vault-voice_code; the server login and the TLS key of the Claude server are removed
+- 20261115-28 Nestor 9c7533a8698a DELETE of a session removes the stored Claude chat and ends its open process
+- 20261115-29 Nestor 9c7533a8698a The session ID of the agent API stays the same for the whole life of a session, also after /clear or a failed resume; the Claude server keeps it in the tag of the Claude session beside the client ID and keeps no file of its own
+- 20261115-30 Nestor 9c7533a8698a The restart limit of the Claude server counts the failures of each session separately
+- 20261115-31 Nestor 9c7533a8698a The silence restart ends only the process of that session
+- 20261115-32 Nestor 9c7533a8698a A change of the model or the effort applies to each open session
+- 20261115-33 Nestor 9c7533a8698a A numbered command in the command channel changes the current agent; the voice client does not interpret the text of a command
+- 20261115-34 Nestor 9c7533a8698a The command channel starts, stops and restarts the current agent through the Agent Broker; the server configuration and the server log levels act on the current agent
+- 20261115-35 Nestor 9c7533a8698a The command-line mode selects the agent and the session with the same rules as the bot
+- 20261115-36 Nestor 9c7533a8698a The answer 503 agent_unavailable of the Agent Broker is the reason unreachable; the voice client waits and tries again until the delivery timeout
+- 20261115-37 Nestor 9c7533a8698a A stored session is gone when the Agent Broker answers 404 for the session stream or for a command; the voice client then creates a session
+- 20261115-38 Nestor 9c7533a8698a The voice client keeps the current agent and one session ID for each agent in one JSON file in its state folder
+- 20261115-39 Nestor 9c7533a8698a When the audio service is not reachable or answers with an error, the voice client speaks an error message, drops the utterance and logs an ERROR; for 429 it tries again until the delivery timeout
+- 20261115-40 Nestor 9c7533a8698a The owner check is on only when an owner identity is set and the owner filter is enabled; when it is off, the voice client sends no speakers field and accepts each speaker
+- 20261115-41 Nestor 9c7533a8698a With the owner check on, the voice client drops the command of another identity with no spoken message and logs it at INFO
+- 20261115-42 Nestor 9c7533a8698a The owner check comes before the guard; the guard does not get speech that the owner check drops
+- 20261115-43 Nestor 9c7533a8698a The system has no systemd start units; Docker starts the containers at boot by the restart policy
+- 20261115-44 Nestor 9c7533a8698a The voice client uses no GPU
+- 20261115-45 Nestor 9c7533a8698a The Agent Broker repository is private; CI of voice_code skips the tests that need its files
+- 20261115-46 Nestor 26e00c210948 After a 404 for a command the voice client drops the command and says so; it does not send it to the new session
+- 20261115-47 Nestor 26e00c210948 The Claude server makes the session ID of the agent API itself; it is not a Claude session ID
+- 20261116-01 Nestor 49f22e827234 The tag of a Claude chat is JSON with the client ID or null, the session ID of the agent API and the creation time in UTC; a tag in another format counts as no tag
+- 20261116-02 Nestor 49f22e827234 A new session lives only in memory until its first command gives a Claude session ID; then the server writes the tag; a restart before the first command loses the session
+- 20261116-03 Nestor 49f22e827234 A Claude chat with no valid tag has its Claude session ID as session ID and the client null; the server writes the tag at its first command through the API
+- 20261116-04 Nestor 49f22e827234 After /clear or a failed resume, the new Claude chat gets the tag and the server deletes the old chat
+- 20261116-05 Nestor 49f22e827234 The Claude server does not list Claude chats with a working folder outside WORKSPACE_ROOT; their IDs give 404
+- 20261116-06 Nestor 49f22e827234 A workspace is exactly one folder below WORKSPACE_ROOT; a nested path, a symbolic link and a path outside the root give 400; force makes the one missing folder
+- 20261116-07 Nestor 49f22e827234 A session with no process has the state idle; the state stopped occurs only after the watchdog gives up
+- 20261116-08 Nestor 49f22e827234 A stopped session starts its process again only with a new command, with a fresh failure count; a stream starts nothing
+- 20261116-09 Nestor 49f22e827234 A crash of a process that no stream and no command uses causes no restart and no notice; the session becomes idle and the next stream or command resumes it
+- 20261116-10 Nestor 49f22e827234 The number of open Claude Code processes has no limit
+- 20261116-11 Nestor 49f22e827234 The agent stream carries log events and only server lifecycle notices
+- 20261116-12 Nestor 49f22e827234 An invalid WORKSPACE_ROOT at the start does not stop the server; it logs an ERROR and each session creation answers 404 workspace_not_found
+- 20261116-13 Nestor 49f22e827234 An interrupt with no running command or no process does nothing and answers the current state
+- 20261117-01 Nestor ae55c941ec86 If a session ID is not found in the catalogue, the Claude server reads the whole file of each Claude chat with no tag under WORKSPACE_ROOT for a tag line with that ID and binds the session again; GET /sessions does not do this
+- 20261117-02 Nestor ae55c941ec86 After /clear or a failed resume, the new Claude chat gets the tag and the server clears the tag of the old chat instead of deleting it; the old chat becomes a session of its own with no tag
+- 20261117-03 Nestor ae55c941ec86 Each session keeps its own model and effort in its tag; a process start uses them, else the configuration; a tag without them stays valid
+- 20261117-04 Nestor ae55c941ec86 PUT /config/claude.model and PUT /config/claude.effort change only the default for new sessions, not the open sessions
+- 20261117-05 Nestor ae55c941ec86 /model and /effort in a session change that session and the default of the configuration; no other session changes
+- 20261117-06 Opus-5.5 ae55c941ec86 The Claude server writes its tag over a tag in another format
+- 20261117-07 Opus-5.5 ae55c941ec86 The reply language of each session stays in memory for the life of the server and resets only for a new session or at /clear
+- 20261117-08 Opus-5.5 ae55c941ec86 If the schema of the Agent Broker is missing at start, the Claude server logs an ERROR that names setup.sh and ends with exit code 1

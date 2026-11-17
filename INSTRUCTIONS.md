@@ -60,12 +60,11 @@ In the Discord Developer Portal, turn on the Message Content intent of the bot. 
 Write the file `projects/voice_code/.env`. It is not committed.
 
 ```bash
-CLAUDE_REPO=/home/nestor/repos/<working repository>   # the repository that Claude works on
 # RENDER_GID=991              # optional: else the launcher reads the group "render"
 # EXTRA_APT_PACKAGES="pkg1 pkg2"   # optional: more Ubuntu packages for the server image
 ```
 
-Clone the working repository into CLAUDE_REPO. It must not be in the clone of Voice Code, and it must not be a submodule.
+The workspaces of Claude sessions are in the folder `claude-code` next to the workspace repository (`../../../claude-code` from the project folder). The launcher makes the folder. The container mounts it at `/workspaces`. Each workspace is a folder directly in it. The folder must not be in the clone of Voice Code, and it must not be a submodule.
 
 ## 6. Configuration
 

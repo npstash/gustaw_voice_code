@@ -1,6 +1,7 @@
 # Image of the Claude server (DESIGN.md, section 9.5).
-# The build context is .local_assets/build/ of this component: the launcher fills it with
-# git archive of voice_code and of maya/tools/auth, in the layout of the workspace.
+# The build context is .local_assets/build/ of this component, in the layout of the workspace.
+# The launcher fills it with git archive of voice_code and of maya/tools/auth.
+# It also adds the schema file of the Agent Broker.
 FROM ubuntu:26.04
 
 ARG VOICE_CODE_COMMIT=unknown

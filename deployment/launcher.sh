@@ -6,14 +6,16 @@
 #   launcher.sh <part> build         build the image one time, from the current commit
 #   launcher.sh <part> download      one run of the model download in the container (voice client)
 # <part> is claude_code_server or discord_voice_code.
-# The loop: exit code 0 stops the launcher, 3 restarts at once, another code restarts after 10 seconds.
+# The loop: exit code 0 stops the launcher. Another code restarts the container after 10 seconds.
+# Only the voice client has the exit code 3: it restarts at once. The Claude server has no such exit code.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 project="$(dirname "$here")"                       # the voice_code folder
-# The repositories maya-agent-kit and vault-voice_code: dependencies.txt (rule submodule-dependencies of maya-agent-kit).
+# The repositories maya-agent-kit, vault-voice_code and gustaw_agent_broker: dependencies.txt (rule submodule-dependencies of maya-agent-kit).
 deps="$project/components/common/src/voice_code_common/dependencies.py"
 maya_agent_kit="$(python3 "$deps" maya-agent-kit "$project")" || exit 1
 vault="$(python3 "$deps" vault-voice_code "$project")" || exit 1
+broker="$(python3 "$deps" gustaw_agent_broker "$project")" || { echo "run setup.sh to check out the Agent Broker" >&2; exit 1; }
 part="${1:?give the part: claude_code_server or discord_voice_code}"
 shift
 mode="${1:-loop}"
@@ -30,7 +32,7 @@ mkdir -p "$(dirname "$log")" "$component/.local_assets/home"
 # Write each step to the console and to the launcher log (SRS.md, REQ-075).
 note() { printf '%s launcher %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "$log"; }
 
-# The settings of the host (DESIGN.md, section 8.5): CLAUDE_REPO, RENDER_GID, EXTRA_APT_PACKAGES.
+# The settings of the host (DESIGN.md, section 8.5): RENDER_GID, EXTRA_APT_PACKAGES.
 if [[ -f "$project/.env" ]]; then
     set -a
     # shellcheck disable=SC1091
@@ -38,18 +40,15 @@ if [[ -f "$project/.env" ]]; then
     set +a
 fi
 export VOICE_CODE_VAULT="$vault"
+# Make the host folder of the workspaces as this user. Else Docker makes it as root (compose.yaml).
+[[ "$service" == server ]] && mkdir -p "$project/../../../claude-code"
 export HOST_UID="$(id -u)" HOST_GID="$(id -g)"
 export RENDER_GID="${RENDER_GID:-$(getent group render | cut -d: -f3)}"
-export CLAUDE_REPO="${CLAUDE_REPO:-}"
-if [[ "$service" == server && ! -d "$CLAUDE_REPO" ]]; then
-    note "CLAUDE_REPO is not a folder: '$CLAUDE_REPO'; set it in $project/.env"
-    exit 1
-fi
-[[ -n "$CLAUDE_REPO" ]] || export CLAUDE_REPO="$component/.local_assets/home"   # not used by the voice client
 
 compose() { docker compose --project-directory "$project" -f "$project/compose.yaml" "$@"; }
 
 # Get the latest commit of the current branch of each repository (REQ-071).
+# The Agent Broker clone is not pulled: the launcher only finds it (decision A5).
 # Both launchers use the same clones. When both restart together, one pull can fail: try again.
 pull() {
     local repo i ok=0
@@ -67,9 +66,13 @@ build() {
     local context="$component/.local_assets/build" commit
     commit="$(git -C "$project" rev-parse --short=12 HEAD)"
     rm -rf "$context"
-    mkdir -p "$context/workspace/projects/voice_code" "$context/workspace/maya"
+    mkdir -p "$context/workspace/projects/voice_code" "$context/workspace/maya" \
+        "$context/workspace/projects/gustaw/gustaw_agent_broker"
     git -C "$project" archive HEAD | tar -x -C "$context/workspace/projects/voice_code" || return 1
     git -C "$maya_agent_kit" archive HEAD tools/auth | tar -x -C "$context/workspace/maya" || return 1
+    # Only the schema file of the Agent Broker (voice_code_common.messages reads it).
+    git -C "$broker" archive HEAD components/client/src/agent_broker_client/messages.schema.json \
+        | tar -x -C "$context/workspace/projects/gustaw/gustaw_agent_broker" || return 1
     # One fixed time for all files: Docker then reuses the layers of files that did not change.
     find "$context" -exec touch -h -d @0 {} +
     VOICE_CODE_COMMIT="$commit" \
@@ -106,7 +109,7 @@ while true; do
     note "the $service ended with exit code $code"
     case $code in
         0) exit 0 ;;
-        3) ;;
+        3) [[ "$service" == client ]] || sleep 10 ;;
         *) sleep 10 ;;
     esac
 done

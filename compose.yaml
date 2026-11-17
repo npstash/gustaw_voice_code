@@ -1,7 +1,8 @@
 # Docker Compose of Voice Code (DESIGN.md, section 9.5).
 # The launchers (deployment/launcher.sh) build the images and run the containers; they set
 # VOICE_CODE_VAULT (the vault folder on the host), HOST_UID, HOST_GID, RENDER_GID and VOICE_CODE_COMMIT*. The file .env of this
-# folder gives CLAUDE_REPO and the optional EXTRA_APT_PACKAGES.
+# folder gives the optional EXTRA_APT_PACKAGES.
+# The Claude server uses the host network. Its port is SERVER_PORT (default 38444).
 name: voice_code
 
 x-part: &part
@@ -27,7 +28,8 @@ services:
     volumes:
       - ./components/claude_code_server/.local_assets:/workspace/projects/voice_code/components/claude_code_server/.local_assets
       - ${VOICE_CODE_VAULT:?run deployment/launcher.sh}:/workspace/vaults/vault-voice_code
-      - ${CLAUDE_REPO:-./components/claude_code_server/.local_assets/home}:/repo
+      # The workspaces of Claude Code: the folder claude-code next to the folder of the workspace repository.
+      - ../../../claude-code:/workspaces
 
   client:
     <<: *part

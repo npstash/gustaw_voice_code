@@ -10,18 +10,17 @@ PROJECT = Path(__file__).resolve().parents[2]
 CONFIG_FILE = PROJECT / "config" / "config.yaml"
 LOCAL_CONFIG = PROJECT / ".local_assets" / "config" / "local.yaml"
 LOG_FILE = PROJECT / ".local_assets" / "logs" / "server.log"
-STATE_DIR = PROJECT / ".local_assets" / "state"
-TLS_SCRATCH = PROJECT / ".local_assets" / "tls"
 COMPONENTS = ("api", "claude_session", "watchdog")
 LANGUAGES = ("en", "pl")
 
-# A change of these keys applies only after Restart server (DESIGN.md, section 8.5).
+# A change of these keys applies only after a restart of the server (DESIGN.md, section 8.5).
 # The server reads them from StartValues. A change of the other keys applies at once.
+# An entry that ends with a dot is a section. The other entries are full keys.
 RESTART_PREFIXES = (
     "listen.",
     "credentials.",
-    "claude.repo_path",
     "claude.permission_mode",
+    "server.workspace_root",
 )
 
 
@@ -36,12 +35,22 @@ def _backoff(value: JsonValue) -> None:
         raise cfg.ConfigError("give a list of seconds, for example 1, 5, 30")
 
 
-VALIDATORS = {
-    "listen.host": lambda v: None,
-    "listen.port": cfg.number_range(0, 65535),
-    "listen.cert_file": lambda v: None,
+def _non_empty_string(value: JsonValue) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise cfg.ConfigError("give a non-empty text")
+
+
+def _port(value: JsonValue) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 65535:
+        raise cfg.ConfigError("give an integer from 0 to 65535")
+
+
+VALIDATORS: dict[str, cfg.Validator] = {
+    "listen.host": _non_empty_string,
+    "listen.port": _port,
     "server.reply_replay_s": cfg.number_range(0),
-    "claude.repo_path": lambda v: None,
+    "server.workspace_root": _non_empty_string,
+    "server.session_close_grace_s": cfg.number_range(0),
     "claude.git_credentials": cfg.secret_ref,
     "claude.permission_mode": cfg.one_of("default", "acceptEdits", "plan", "bypassPermissions",
                                          "dontAsk", "auto"),
@@ -58,7 +67,7 @@ VALIDATORS = {
     **{f"logging.levels.{c}": cfg.log_level for c in COMPONENTS},
     "credentials.vault": lambda v: None,
     **{f"credentials.secrets.{n}": cfg.secret_ref
-       for n in ("api_user", "api_password", "claude_code_token", "tls_private_key")},
+       for n in ("claude_code_token",)},
 }
 
 
@@ -68,7 +77,13 @@ def load(path: Path = CONFIG_FILE, local_path: Path | None = LOCAL_CONFIG) -> cf
 
 
 def applies_at_restart(key: str) -> bool:
-    return any(key == p or key.startswith(p) or p.startswith(key + ".") for p in RESTART_PREFIXES)
+    """Tell if the process keeps the start value of this key until it restarts.
+
+    The result is true for a key in RESTART_PREFIXES and for a section that contains such a key.
+    """
+    return any(
+        p.startswith(key + ".") or (key.startswith(p) if p.endswith(".") else key == p)
+        for p in RESTART_PREFIXES)
 
 
 def resolve(value: str) -> Path:

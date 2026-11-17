@@ -18,6 +18,3 @@ dependencies = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
-
-[tool.setuptools.package-data]
-voice_code_common = ["*.json"]
