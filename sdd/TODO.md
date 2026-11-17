@@ -47,9 +47,7 @@ Each item is open. When an item is done, remove it and record the decisions in [
 
 ## Open points of step 2 (Claude server)
 
-The owner reviews the actions G3a, G4b and G5a (ADL entries 20261117-06 to 20261117-08).
-
-Remaining risks:
+Remaining risks. Fix them in a separate PR after step 3. The tests in `components/claude_code_server/tests/test_risks.py` reproduce them.
 
 - A session lookup without a binding (a session ID that the catalogue does not find) reads whole chat files. The cost can be high with large, active CLI chats.
 - An old chat whose tag clear failed, and whose tag left the tail of the file, can bring a deleted session back after a restart.
