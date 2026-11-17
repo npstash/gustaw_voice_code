@@ -215,10 +215,24 @@ def test_relative_forms(root: Path, tmp_path: Path) -> None:
 def test_tag_round_trip() -> None:
     tag = Tag(client="voice_code", session="s-1", created_at=T0)
     text = encode_tag(tag)
-    assert json.loads(text) == {"client": "voice_code", "session": "s-1", "created_at": "2026-11-16T10:00:00.000Z"}
+    assert json.loads(text) == {"client": "voice_code", "session": "s-1", "created_at": "2026-11-16T10:00:00.000Z",
+                                "model": None, "effort": None}
     assert decode_tag(text) == tag
     assert decode_tag(encode_tag(replace(tag, client=None))) == replace(tag, client=None)
     assert decode_tag('{"client":null,"session":"s","created_at":"2026-11-16T10:00:00+00:00"}') == Tag(None, "s", T0)
+    with_settings = replace(tag, model="sonnet", effort="high")
+    assert json.loads(encode_tag(with_settings))["model"] == "sonnet"
+    assert decode_tag(encode_tag(with_settings)) == with_settings
+
+
+def test_tag_without_the_settings_stays_valid() -> None:
+    """A tag of step 2 has no model and no effort (decision M1a)."""
+    old = '{"client":"c","session":"s","created_at":"2026-11-16T10:00:00Z"}'
+    assert decode_tag(old) == Tag("c", "s", T0, None, None)
+    only_model = '{"client":"c","session":"s","created_at":"2026-11-16T10:00:00Z","model":"opus"}'
+    assert decode_tag(only_model) == Tag("c", "s", T0, "opus", None)
+    empty = '{"client":"c","session":"s","created_at":"2026-11-16T10:00:00Z","model":"","effort":null}'
+    assert decode_tag(empty) == Tag("c", "s", T0, None, None)
 
 
 @pytest.mark.parametrize("text", [
@@ -231,6 +245,8 @@ def test_tag_round_trip() -> None:
     '{"client":"c","session":"s","created_at":"2026-11-16T10:00:00"}',
     '{"client":"c","session":"s","created_at":"2026-11-16T10:00:00+01:00"}',
     '{"client":"c","session":"s","created_at":"yesterday"}',
+    '{"client":"c","session":"s","created_at":"2026-11-16T10:00:00Z","model":1}',
+    '{"client":"c","session":"s","created_at":"2026-11-16T10:00:00Z","effort":["high"]}',
 ])
 def test_invalid_tags(text: str | None) -> None:
     assert decode_tag(text) is None
@@ -338,6 +354,21 @@ def test_bind_writes_the_tag_again_when_it_is_lost(root: Path) -> None:
     run(scenario)
 
 
+def test_bind_with_a_time_finer_than_the_tag_writes_one_tag(root: Path) -> None:
+    """The tag keeps milliseconds. The comparison of the tag does not see a change."""
+    store = FakeChatStore()
+
+    async def scenario() -> None:
+        catalogue = Catalogue(store, root, now=lambda: T0 + timedelta(microseconds=123456))
+        record = await catalogue.create("c", ".", False)
+        chat = store.add(root)
+        for _ in range(3):
+            await catalogue.bind(record.id, chat)
+        assert len(store.tags_written) == 1
+
+    run(scenario)
+
+
 def test_failed_tag_write_is_retried(root: Path) -> None:
     store = FakeChatStore()
 
@@ -388,7 +419,8 @@ def test_untagged_chats(root: Path, tmp_path: Path) -> None:
     run(scenario)
 
 
-def test_new_chat_after_clear_deletes_the_old_chat(root: Path) -> None:
+def test_new_chat_after_clear_clears_the_tag_of_the_old_chat(root: Path) -> None:
+    """Decision C4a: the old chat stays. Its tag is cleared, so it is a session of its own (C3)."""
     store = FakeChatStore()
 
     async def scenario() -> None:
@@ -398,19 +430,68 @@ def test_new_chat_after_clear_deletes_the_old_chat(root: Path) -> None:
         await catalogue.bind(record.id, first)
         second = str(uuid.uuid4())
         await catalogue.bind(record.id, second)              # /clear; no file of the new chat yet
-        assert first in store.chats                           # the old chat stays until the new tag
+        assert tag_of(store, first) is not None and store.cleared == []   # the old tag stays until the new tag
         assert [r.claude_session_id for r in await catalogue.list()] == [second]
-        store.add(root, chat_id=second)
+        store.add(root, chat_id=second, modified=T0 + timedelta(minutes=1))
         await catalogue.bind(record.id, second)
-        assert store.deleted == [first]
+        assert store.cleared == [first] and store.deleted == []
+        assert first in store.chats and tag_of(store, first) is None
         assert tag_of(store, second) == Tag("c", record.id, T0)
-        found = await make(store, root).list()
-        assert [(r.id, r.claude_session_id) for r in found] == [(record.id, second)]
+        await catalogue.bind(record.id, second)
+        assert store.cleared == [first]                      # one time only
+        for catalogue_ in (catalogue, make(store, root)):
+            found = await catalogue_.list()
+            assert [(r.id, r.claude_session_id) for r in found] == [(record.id, second), (first, first)]
+        assert await catalogue.delete(record.id)
+        assert store.deleted == [second] and first in store.chats   # the old chat is no part of the session
 
     run(scenario)
 
 
-def test_failed_delete_of_the_old_chat_is_retried(root: Path) -> None:
+def test_clear_in_a_session_of_an_untagged_chat(root: Path) -> None:
+    """A C3 session keeps the ID of its first chat. After /clear, that chat has no tag (C4a)."""
+    store = FakeChatStore()
+    old = store.add(root)
+
+    async def scenario() -> None:
+        catalogue = make(store, root)
+        await catalogue.bind(old, old)
+        new = store.add(root)
+        await catalogue.bind(old, new)
+        assert tag_of(store, old) is None and tag_of(store, new) == Tag(None, old, T0)
+        # The old chat changes later, e.g. in the CLI. The chat with the tag still wins.
+        store.chats[old] = replace(store.chats[old], last_modified=T0 + timedelta(hours=2))
+        found = await make(store, root).get(old)
+        assert found is not None and found.claude_session_id == new
+        assert [(r.id, r.claude_session_id) for r in await make(store, root).list()] == [(old, new)]
+
+    run(scenario)
+
+
+def test_clear_in_a_session_of_an_untagged_chat_with_the_new_tag_out_of_the_tail(root: Path) -> None:
+    """The untagged old chat has the session ID. The tag of the new chat is only in the whole file (G1a)."""
+    store = FakeChatStore()
+    old = store.add(root)
+
+    async def scenario() -> None:
+        catalogue = make(store, root)
+        await catalogue.bind(old, old)
+        new = store.add(root)
+        await catalogue.bind(old, new)
+        store.push_out_tag(new)
+        later = make(store, root)                              # a restart of the server
+        await later.list()                                     # the list gives the hint of the old chat
+        found = await later.get(old)
+        assert found is not None and found.claude_session_id == new
+        assert tag_of(store, new) == Tag(None, old, T0)        # the tag is in the tail again
+        again = make(store, root)
+        found = await again.get(old)
+        assert found is not None and found.claude_session_id == new
+
+    run(scenario)
+
+
+def test_failed_clear_of_the_old_tag_is_retried(root: Path) -> None:
     store = FakeChatStore()
 
     async def scenario() -> None:
@@ -418,13 +499,196 @@ def test_failed_delete_of_the_old_chat_is_retried(root: Path) -> None:
         record = await catalogue.create("c", ".", False)
         first, second = store.add(root), store.add(root)
         await catalogue.bind(record.id, first)
-        store.delete_error = ChatStoreError("busy")
+        store.clear_error = ChatStoreError("busy")
         await catalogue.bind(record.id, second)
-        assert first in store.chats
-        assert [r.claude_session_id for r in await catalogue.list()] == [second]
-        store.delete_error = None
+        assert tag_of(store, second) == Tag("c", record.id, T0) and tag_of(store, first) is not None
+        assert [(r.id, r.claude_session_id) for r in await catalogue.list()] == [(record.id, second)]
+        store.clear_error = None
         await catalogue.bind(record.id, second)
-        assert store.deleted == [first]
+        assert store.cleared == [first] and tag_of(store, first) is None
+
+    run(scenario)
+
+
+def test_missing_old_chat_needs_no_clear(root: Path) -> None:
+    """A failed resume: the old chat has no file. The bind of the new chat succeeds."""
+    store = FakeChatStore()
+
+    async def scenario() -> None:
+        catalogue = make(store, root)
+        record = await catalogue.create("c", ".", False)
+        gone = str(uuid.uuid4())
+        await catalogue.bind(record.id, gone)               # no file
+        new = store.add(root)
+        await catalogue.bind(record.id, new)
+        assert store.cleared == [] and tag_of(store, new) == Tag("c", record.id, T0)
+        store.add(root, chat_id=gone)                        # a file after the bind: no second try
+        await catalogue.bind(record.id, new)
+        assert store.cleared == []
+
+    run(scenario)
+
+
+def test_settings_of_a_session_go_into_its_tag(root: Path) -> None:
+    """Decisions M1a and M3: each session keeps its own model and effort."""
+    store = FakeChatStore()
+
+    async def scenario() -> None:
+        catalogue = make(store, root)
+        record = await catalogue.create("c", ".", False)
+        other = await catalogue.create("c", ".", False)
+        await catalogue.set_setting(record.id, "model", "sonnet")     # only in memory: no tag yet
+        assert store.tags_written == []
+        current = await catalogue.get(record.id)
+        assert current is not None and (current.model, current.effort) == ("sonnet", None)
+        chat = store.add(root)
+        await catalogue.bind(record.id, chat)
+        assert tag_of(store, chat) == Tag("c", record.id, T0, "sonnet", None)
+        await catalogue.set_setting(record.id, "effort", "high")
+        assert tag_of(store, chat) == Tag("c", record.id, T0, "sonnet", "high")
+        unchanged = await catalogue.get(other.id)
+        assert unchanged is not None and (unchanged.model, unchanged.effort) == (None, None)
+        later = await make(store, root).get(record.id)
+        assert later is not None and (later.model, later.effort) == ("sonnet", "high")
+        await catalogue.set_setting(record.id, "model", None)
+        assert tag_of(store, chat) == Tag("c", record.id, T0, None, "high")
+        with pytest.raises(SessionNotFoundError):
+            await catalogue.set_setting(str(uuid.uuid4()), "model", "x")
+
+        # A session from the store: the setting makes its entry in memory.
+        stored = store.add(root, tag=encode_tag(Tag("d", "api-2", T0, "opus", None)))
+        fresh = make(store, root)
+        await fresh.set_setting("api-2", "effort", "low")
+        assert tag_of(store, stored) == Tag("d", "api-2", T0, "opus", "low")
+
+    run(scenario)
+
+
+def test_bind_repairs_an_older_tag_of_the_session(root: Path) -> None:
+    """A Claude Code process can write an older tag of the session again. The next bind repairs it."""
+    store = FakeChatStore()
+
+    async def scenario() -> None:
+        catalogue = make(store, root)
+        record = await catalogue.create("c", ".", False)
+        chat = store.add(root)
+        await catalogue.bind(record.id, chat)
+        await catalogue.set_setting(record.id, "model", "sonnet")
+        store.chats[chat] = replace(store.chats[chat], tag=encode_tag(Tag("c", record.id, T0)))
+        await catalogue.bind(record.id, chat)
+        assert tag_of(store, chat) == Tag("c", record.id, T0, "sonnet", None)
+        count = len(store.tags_written)
+        await catalogue.bind(record.id, chat)
+        assert len(store.tags_written) == count
+
+    run(scenario)
+
+
+# ---------------------------------------------------------------------------
+# Fallback search in the whole chat files (decision G1a)
+# ---------------------------------------------------------------------------
+
+def test_fallback_finds_a_tag_out_of_the_tail_and_writes_it_again(root: Path) -> None:
+    store = FakeChatStore()
+    api_id = str(uuid.uuid4())
+    tag = encode_tag(Tag("voice_code", api_id, T0, "sonnet", None))
+    chat = store.add(root / "x", tag=tag, modified=T0 + timedelta(hours=1))
+    store.push_out_tag(chat)
+    store.add(root / "x")                                  # an untagged chat with no tag in its file
+
+    async def scenario() -> None:
+        (root / "x").mkdir()
+        catalogue = make(store, root)
+        assert {r.id for r in await catalogue.list()} >= {chat}      # GET /sessions stays the same (C3)
+        found = await catalogue.get(api_id)
+        assert found is not None and (found.id, found.claude_session_id) == (api_id, chat)
+        assert (found.client, found.workspace, found.model, found.created_at) == ("voice_code", "x", "sonnet", T0)
+        assert store.tags_written == [(chat, tag)]               # the tag is in the tail again
+        assert sorted(store.file_reads) == sorted(c for c in store.chats)
+        reads = len(store.file_reads)
+        assert await catalogue.get(api_id) is not None           # the tail and the hint find it
+        assert await make(store, root).get(api_id) is not None
+        assert len(store.file_reads) == reads
+        assert [r.id for r in await make(store, root).list() if r.claude_session_id == chat] == [api_id]
+
+    run(scenario)
+
+
+def test_fallback_for_a_bind_and_a_delete(root: Path) -> None:
+    store = FakeChatStore()
+    api_id = str(uuid.uuid4())
+    first = store.add(root, tag=encode_tag(Tag("c", api_id, T0)))
+    store.push_out_tag(first)
+    second_api = str(uuid.uuid4())
+    second = store.add(root, tag=encode_tag(Tag("c", second_api, T0)))
+    other = str(uuid.uuid4())
+    store.push_out_tag(second)
+
+    async def scenario() -> None:
+        store.tag_error = ChatStoreError("disk full")       # the fallback cannot write the tag again
+        catalogue = make(store, root)
+        await catalogue.bind(api_id, first)                  # a command: the bind finds the session
+        store.tag_error = None
+        await catalogue.bind(api_id, first)
+        assert tag_of(store, first) == Tag("c", api_id, T0)
+
+        assert await make(store, root).get(other) is None    # no chat has this tag
+        assert await make(store, root).delete(second_api)
+        assert second not in store.chats and first in store.chats
+
+    run(scenario)
+
+
+def test_fallback_ignores_a_cleared_or_replaced_tag(root: Path) -> None:
+    """Only the last tag line of a file counts: a clear (C4a) or a foreign tag ends the binding."""
+    store = FakeChatStore()
+    api_id = str(uuid.uuid4())
+    cleared = store.add(root, tag=None)
+    foreign = store.add(root, tag="experiment")
+
+    async def scenario() -> None:
+        store.file_tags[cleared] = None                    # the tag of api_id, then an empty tag line
+        store.file_tags[foreign] = "experiment"            # the tag of api_id, then a foreign tag
+        catalogue = make(store, root)
+        assert await catalogue.get(api_id) is None
+        assert store.tags_written == []
+
+    run(scenario)
+
+
+def test_fallback_reads_each_file_only_after_a_change(root: Path) -> None:
+    store = FakeChatStore()
+    chat = store.add(root)
+    missing = str(uuid.uuid4())
+
+    async def scenario() -> None:
+        catalogue = make(store, root)
+        assert await catalogue.get(missing) is None
+        assert store.file_reads == [chat]
+        assert await catalogue.get(missing) is None
+        assert store.file_reads == [chat]                   # no change of the file: no read
+        store.file_tags[chat] = encode_tag(Tag(None, missing, T0))
+        store.chats[chat] = replace(store.chats[chat], last_modified=T0 + timedelta(seconds=1))
+        found = await catalogue.get(missing)
+        assert found is not None and found.claude_session_id == chat
+        assert store.file_reads == [chat, chat]
+
+    run(scenario)
+
+
+def test_fallback_skips_ids_that_are_not_api_ids(root: Path, tmp_path: Path) -> None:
+    store = FakeChatStore()
+    tagged = store.add(root, tag=encode_tag(Tag(None, "api-1", T0)))
+    outside = store.add(tmp_path / "elsewhere")
+    store.add(root)
+
+    async def scenario() -> None:
+        catalogue = make(store, root)
+        assert await catalogue.get("not-a-uuid") is None
+        assert await catalogue.get(tagged) is None          # a Claude session ID of a chat with a tag
+        assert store.file_reads == []
+        assert await catalogue.get(str(uuid.uuid4())) is None
+        assert tagged not in store.file_reads and outside not in store.file_reads   # only untagged chats (C6)
 
     run(scenario)
 
@@ -597,6 +861,26 @@ def test_sdk_store_on_real_files(home: Path, root: Path) -> None:
     run(scenario)
 
 
+def test_sdk_store_reads_the_last_tag_of_the_whole_file(home: Path, root: Path) -> None:
+    chat = str(uuid.uuid4())
+    file = write_chat(home, root, chat, "Hello", T0)
+
+    async def scenario() -> None:
+        store = SdkChatStore(home)
+        assert await store.read_file_tag(chat) is None
+        assert await store.read_file_tag(str(uuid.uuid4())) is None
+        assert await store.read_file_tag("not-a-uuid") is None
+        await store.tag_chat(chat, "first")
+        await store.tag_chat(chat, "second")
+        assert await store.read_file_tag(chat) == "second"
+        await store.tag_chat(chat, None)                      # decision C4a
+        assert await store.read_file_tag(chat) is None
+        info = await store.get_chat(chat)
+        assert info is not None and info.tag is None and info.size == file.stat().st_size
+
+    run(scenario)
+
+
 def test_sdk_store_tag_with_a_different_offset_is_no_tag(home: Path, root: Path) -> None:
     chat = str(uuid.uuid4())
     write_chat(home, root, chat, "Hello", T0)
@@ -634,5 +918,43 @@ def test_sdk_store_tag_out_of_the_tail_is_written_again(home: Path, root: Path) 
         info = await store.get_chat(chat)
         assert info is not None and decode_tag(info.tag) == Tag("c", record.id, T0)
         assert file.read_text(encoding="utf-8").count('{"type":"tag"') == 2
+
+    run(scenario)
+
+
+def test_sdk_store_fallback_finds_the_session_after_a_restart(home: Path, root: Path) -> None:
+    """Decision G1a on real files: the tag is out of the last 64 KB, and the server restarts."""
+    chat = str(uuid.uuid4())
+    file = write_chat(home, root, chat, "Hello", T0)
+    cleared = str(uuid.uuid4())
+    write_chat(home, root, cleared, "Old chat", T0)
+
+    def push_out() -> None:
+        for chat_id in (chat, cleared):
+            line = {"type": "assistant", "uuid": str(uuid.uuid4()), "sessionId": chat_id, "cwd": str(root),
+                    "message": {"role": "assistant", "content": [{"type": "text", "text": "x" * 70000}]}}
+            path = file.parent / f"{chat_id}.jsonl"
+            with path.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps(line) + "\n")
+
+    async def scenario() -> None:
+        store = SdkChatStore(home)
+        catalogue = make(store, root)
+        record = await catalogue.create("voice_code", ".", False)
+        await catalogue.bind(record.id, cleared)
+        await catalogue.set_setting(record.id, "effort", "high")
+        await catalogue.bind(record.id, chat)                # /clear: the tag of the old chat is cleared
+        push_out()
+        info = await store.get_chat(chat)
+        assert info is not None and info.tag is None
+
+        later = make(store, root)                            # a restart of the server
+        assert {r.id for r in await later.list()} == {chat, cleared}    # GET /sessions is not changed
+        found = await later.get(record.id)
+        assert found is not None and found.claude_session_id == chat
+        assert (found.client, found.created_at, found.effort) == ("voice_code", T0, "high")
+        info = await store.get_chat(chat)
+        assert info is not None and decode_tag(info.tag) == Tag("voice_code", record.id, T0, None, "high")
+        assert {r.id for r in await make(store, root).list()} == {record.id, cleared}
 
     run(scenario)

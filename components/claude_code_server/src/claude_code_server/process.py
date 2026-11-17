@@ -35,7 +35,7 @@ from voice_code_common import logs
 from voice_code_common.config import as_float, as_int, as_list, as_str
 from voice_code_common.jsontypes import JsonObject, JsonValue
 
-from .catalogue import ChatStoreError, SessionCatalogue, SessionNotFoundError, SessionState
+from .catalogue import ChatStoreError, SessionCatalogue, SessionNotFoundError, SessionState, SettingName
 from .hub import SessionEvents
 from .language import Detect, ReplyLanguage
 from .slash import Slash, names, parse
@@ -70,8 +70,12 @@ NOTICE_DROPPED = "Claude sent nothing for too long. The Claude Code process of t
                  "The command is dropped."
 REPLY_DONE = "Done."
 REPLY_UNKNOWN = "Unknown command /{name}"
-# A slash command whose confirmation starts with this text is kept in the configuration key.
-KEPT = {"model": ("Set model to", "claude.model"), "effort": ("Set effort level to", "claude.effort")}
+# A slash command whose confirmation starts with this text is kept in the tag of the session and
+# in the configuration key (decision M3).
+KEPT: dict[str, tuple[str, str, SettingName]] = {
+    "model": ("Set model to", "claude.model", "model"),
+    "effort": ("Set effort level to", "claude.effort", "effort"),
+}
 
 
 class Busy(RuntimeError):
@@ -85,7 +89,6 @@ class Command:
     mode: str
     prompt: str
     slash: Slash | None = None
-    internal: bool = False      # a setting of the server; no reply, no state change for the clients
     sent: bool = False          # the prompt went to Claude Code
 
 
@@ -113,8 +116,6 @@ class AgentClient(Protocol):
 
     async def interrupt(self) -> None: ...
 
-    async def set_model(self, model: str | None = None) -> None: ...
-
     async def get_server_info(self) -> Mapping[str, object] | None: ...
 
     def receive_messages(self) -> AsyncIterator[Message]: ...
@@ -133,7 +134,7 @@ class ProcessContext:
     clock: Callable[[], float]
     sleep: Callable[[float], Awaitable[None]]
     spawn: Callable[[Coroutine[object, object, None]], asyncio.Task[None]]  # a task that ends at shutdown
-    set_config: Callable[[str, JsonValue, str], JsonValue] | None = None   # key, value, origin session
+    set_config: Callable[[str, JsonValue], JsonValue] | None = None    # save a value in the configuration
 
 
 class SessionProcess:
@@ -150,6 +151,7 @@ class SessionProcess:
         self.current: Command | None = None
         self.last_command_id: str | None = None
         self.claude_session_id: str | None = None
+        # The reply language stays for the life of the server. Only a new Claude chat resets it (G4b).
         self.language = ReplyLanguage(self._str("language.default"),
                                       lambda: as_float("language.threshold", self._ctx.get("language.threshold")),
                                       context.detect)
@@ -169,7 +171,6 @@ class SessionProcess:
         self.last_event = context.clock()
         self._done = asyncio.Event()
         self._done.set()
-        self._pending_effort: str | None = None
         self._ended = False                       # the session is deleted or the server stops
         # One start or one end of a Claude Code process at a time. A start waits for the end
         # of the earlier process.
@@ -216,12 +217,16 @@ class SessionProcess:
         self._seen_session = True
         if claude_session_id == self.claude_session_id:
             return False
+        if self.claude_session_id is not None:
+            # A new Claude chat in the same process, e.g. after /clear (decision G4b). A failed
+            # resume sets no ID before the new chat: the conversation continues for the clients.
+            self.language.reset(self._str("language.default"))
         self.claude_session_id = claude_session_id
         log.info("Session %s: Claude session ID %s", self.session_id, claude_session_id)
         return True
 
     async def _bind(self) -> None:
-        """Bind the current Claude chat to the session (decisions C1 to C4)."""
+        """Bind the current Claude chat to the session (decisions C1 to C4a)."""
         claude_session_id = self.claude_session_id
         if claude_session_id is None or self._ended:
             return
@@ -235,13 +240,15 @@ class SessionProcess:
 
     # --- options ----------------------------------------------------------------
 
-    def options(self, cwd: Path, resume: str | None) -> ClaudeAgentOptions:
+    def options(self, cwd: Path, resume: str | None, model: str | None = None,
+                effort: str | None = None) -> ClaudeAgentOptions:
+        """The options of Claude Code. A model or an effort of None gives the value of the configuration (M1a)."""
         session_id = self.session_id
         return ClaudeAgentOptions(
             cwd=str(cwd),
             resume=resume,
-            model=self._str("claude.model") or None,
-            effort=self._str("claude.effort") or None,  # type: ignore[arg-type]  # the SDK takes a fixed set of names
+            model=model or self._str("claude.model") or None,
+            effort=effort or self._str("claude.effort") or None,  # type: ignore[arg-type]  # the SDK takes a fixed set of names
             permission_mode=self._str("claude.permission_mode"),  # type: ignore[arg-type]  # the SDK takes a fixed set of names
             can_use_tool=self._approve,
             disallowed_tools=["AskUserQuestion"],
@@ -278,7 +285,7 @@ class SessionProcess:
             reason = str(exc) or type(exc).__name__
             watchdog_log.error("Session %s: Claude Code did not start: %s", self.session_id, reason)
             command = self._clear_current()
-            if command is not None and not command.internal:
+            if command is not None:
                 self._ctx.hub.notice(self.session_id, "command_failed",
                                      NOTICE_NOT_STARTED.format(reason=reason), command.id)
             if isinstance(exc, SessionNotFoundError):
@@ -294,8 +301,6 @@ class SessionProcess:
         command = self.current
         if command is not None and not command.sent:
             await self._send(command)
-        elif command is None and self._pending_effort is not None:
-            await self._apply_effort()
         else:
             self.check_close()
 
@@ -308,9 +313,7 @@ class SessionProcess:
         if resume is not None and resume == self._skip_resume:
             resume = None
         self.claude_session_id = record.claude_session_id if resume is not None else None
-        self.language.reset(self._str("language.default"))
-        self._pending_effort = None     # the options give the effort of the configuration
-        options = self.options(record.workspace_path, resume)
+        options = self.options(record.workspace_path, resume, record.model, record.effort)
         try:
             client = await self._connect(options)
         except asyncio.CancelledError:
@@ -318,25 +321,24 @@ class SessionProcess:
         except Exception as exc:  # noqa: BLE001 - every failure of the SDK counts
             reason = str(exc) or type(exc).__name__
             # Only the error text of Claude Code shows a failed resume. A different error is a
-            # failed start: a new Claude chat deletes the earlier chat (decision C4).
+            # failed start. A new Claude chat would end the binding of the earlier chat (decision C4a).
             if resume is None or not RESUME_PATTERN.search(reason):
                 raise
             self._resume_failed(resume, reason)
             resume = None
-            options = self.options(record.workspace_path, None)
+            options = self.options(record.workspace_path, None, record.model, record.effort)
             client = await self._connect(options)
         if self._ended:
             await self._release(client, None)
             return
         self._client = client
         await self._read_commands(client)
-        await self._late_settings(options)
         self._generation += 1
         self._resumed = resume is not None
         self._seen_session = False
         self.last_event = self._ctx.clock()
         self._pump_task = self._ctx.spawn(self._pump(client, self._generation))
-        if self.current is None or self.current.internal:
+        if self.current is None:
             self._set_state("idle")
         log.info("Session %s: Claude Code %s", self.session_id, f"resumed {resume}" if resume else "started")
         if announce:
@@ -351,15 +353,6 @@ class SessionProcess:
                 await _disconnect(client)
                 raise
             return client
-
-    async def _late_settings(self, options: ClaudeAgentOptions) -> None:
-        """Apply a change of claude.model or claude.effort that came during the start."""
-        model = self._str("claude.model") or None
-        if model != options.model:
-            await self.apply_setting("claude.model", model)
-        effort = self._str("claude.effort") or None
-        if effort != options.effort:
-            self._pending_effort = effort
 
     def _resume_failed(self, resume: str, reason: str) -> None:
         """The resume failed: the next start makes a new Claude chat (SRS.md, REQ-111)."""
@@ -456,7 +449,7 @@ class SessionProcess:
                 with contextlib.suppress(Exception):    # also the timeout
                     await asyncio.wait_for(self._interrupt_and_wait(client), DELETE_WAIT_S)
             command = self._clear_current()
-            if command is not None and not command.internal:
+            if command is not None:
                 self._ctx.hub.notice(self.session_id, "lifecycle", NOTICE_INTERRUPTED, command.id)
         self._clear_current()
         client, pump = self._detach()
@@ -481,10 +474,8 @@ class SessionProcess:
         if self._ended:
             raise SessionNotFoundError(self.session_id)
         state = self.state
-        if state == "working":
-            raise Busy(f"the session is {state}")
-        if self.current is not None:
-            raise Busy("the session applies a setting")
+        if state == "working" or self.current is not None:
+            raise Busy("the session is working")
         if state == "stopped":
             self._failures.clear()
             watchdog_log.info("Session %s: a command starts the stopped session again", self.session_id)
@@ -525,7 +516,7 @@ class SessionProcess:
     async def interrupt(self) -> SessionState:
         """Interrupt the open command. With no command or no process, do nothing (decision B5)."""
         command, client = self.current, self._client
-        if command is None or command.internal or client is None or not command.sent:
+        if command is None or client is None or not command.sent:
             return self.state
         log.info("Session %s: interrupt of command %s", self.session_id, command.id)
         try:
@@ -533,39 +524,6 @@ class SessionProcess:
         except Exception as exc:  # noqa: BLE001 - the watchdog handles a process that ended
             log.warning("Session %s: the interrupt failed: %s", self.session_id, str(exc) or type(exc).__name__)
         return self.state
-
-    async def apply_setting(self, key: str, value: JsonValue) -> None:
-        """Apply claude.model or claude.effort to the open process (SRS.md, REQ-107).
-
-        Without a process, the next start reads the value from the configuration.
-        The SDK changes the model directly. The effort has no SDK call: the process sends
-        /effort when the session is idle, or after the open command.
-        """
-        if self._client is None:
-            return
-        if key == "claude.model":
-            try:
-                await self._client.set_model(value if isinstance(value, str) and value else None)
-            except Exception as exc:  # noqa: BLE001 - the next start reads the configuration
-                log.warning("Session %s: the model is not changed: %s", self.session_id, exc)
-                return
-            log.info("Session %s: model %s", self.session_id, value)
-        elif key == "claude.effort":
-            self._pending_effort = value if isinstance(value, str) else None
-            if self.current is None and self.state == "idle":
-                await self._apply_effort()
-
-    async def _apply_effort(self) -> None:
-        """Send /effort if the session is idle. If not, the value waits for the end of the command."""
-        if self._client is None or self.current is not None or self.state != "idle":
-            return
-        value, self._pending_effort = self._pending_effort, None
-        if not value:
-            return
-        text = f"/effort {value}"
-        log.info("Session %s: effort %s", self.session_id, value)
-        await self._send(Command(f"setting-effort-{self._ctx.clock()}", text, "text", text, parse(text),
-                                 internal=True))
 
     async def _send(self, command: Command) -> None:
         self.cancel_close()
@@ -576,8 +534,7 @@ class SessionProcess:
         self._last_text = ""
         self._auth_failed = False
         self.last_event = self._ctx.clock()
-        if not command.internal:
-            self._set_state("working")
+        self._set_state("working")
         client = self._client
         try:
             if client is None:
@@ -611,7 +568,7 @@ class SessionProcess:
         await self._process_ended(reason)
 
     def _status(self, text: str | None) -> None:
-        if text and self.current is not None and not self.current.internal:
+        if text and self.current is not None:
             self._ctx.hub.status(self.session_id, text)
 
     async def _handle(self, message: Message) -> None:
@@ -651,28 +608,25 @@ class SessionProcess:
             log.log(level, "Session %s: rate limit: %s %s", self.session_id, info.status, info.rate_limit_type or "")
         elif isinstance(message, ResultMessage):
             self._note_session(message.session_id)
-            self._result(message)
             await self._bind()
+            await self._result(message)
             self._after_command()
 
-    def _result(self, message: ResultMessage) -> None:
+    async def _result(self, message: ResultMessage) -> None:
         command = self.current
         if command is None:
             log.info("Session %s: a result came with no open command: %s", self.session_id,
                      (message.result or "")[:200])
             return
+        # The state stays working until the reply is out: a new command gets busy.
         self._clear_current()
-        if command.internal:
-            log.info("Session %s: setting %s: %s", self.session_id, command.text,
-                     (message.result or message.subtype or "").strip())
-            return
         try:
-            self._publish_result(command, message)
+            await self._publish_result(command, message)
         except Exception:  # noqa: BLE001 - e.g. an event that the schema refuses; the session must not stay working
             log.exception("Session %s: the result of command %s could not be sent", self.session_id, command.id)
         self._set_state("idle")
 
-    def _publish_result(self, command: Command, message: ResultMessage) -> None:
+    async def _publish_result(self, command: Command, message: ResultMessage) -> None:
         if message.terminal_reason in ABORTED:
             log.info("Session %s: command %s interrupted", self.session_id, command.id)
             self._ctx.hub.notice(self.session_id, "lifecycle", NOTICE_INTERRUPTED, command.id)
@@ -688,7 +642,9 @@ class SessionProcess:
                 # The output of Claude Code commands is English.
                 reply = reply if reply.strip() else REPLY_DONE
                 language = "en"
-                self._keep_setting(command.slash, reply)
+                await self._keep_setting(command.slash, reply)
+                if self._ended:
+                    return      # a delete or a shutdown came during the write of the tag: send no reply
             else:
                 language = self.language.update(reply)
             log.info("Session %s: reply %s (%s): %s", self.session_id, command.id, language, reply)
@@ -697,38 +653,43 @@ class SessionProcess:
     def _after_command(self) -> None:
         if self.current is not None or self._ended:
             return
-        if self._pending_effort is not None and self._client is not None:
-            self._ctx.spawn(self._apply_effort())
-            return
         self.check_close()
 
-    def _keep_setting(self, slash: Slash, reply: str) -> None:
-        """/model and /effort: write the value into the configuration, so that it stays after a restart."""
-        if slash.name not in KEPT or not slash.args or self._ctx.set_config is None:
+    async def _keep_setting(self, slash: Slash, reply: str) -> None:
+        """/model and /effort: keep the value in the tag of this session and in the configuration (M3).
+
+        The tag gives the value to the next process of this session. The configuration gives the
+        default of new sessions. The other open sessions keep their values. The configuration
+        validates the value first: a refused value, e.g. ``/effort ultracode``, does not go into the tag.
+        Else the next process start gets a value that the configuration does not allow.
+        """
+        if slash.name not in KEPT or not slash.args:
             return
-        confirmation, key = KEPT[slash.name]
+        confirmation, key, name = KEPT[slash.name]
         if not reply.startswith(confirmation):
             return
         value = slash.args.split()[0]
+        if self._ctx.set_config is not None:
+            try:
+                self._ctx.set_config(key, value)
+            except Exception as exc:  # noqa: BLE001 - for example a value that the validator refuses
+                log.warning("Session %s: %s was not saved: %s", self.session_id, key, exc)
+                return
+            log.info("Session %s: the default %s is now %s", self.session_id, key, value)
         try:
-            self._ctx.set_config(key, value, self.session_id)
-        except Exception as exc:  # noqa: BLE001 - for example a value that the validator refuses
-            log.warning("Session %s: %s was not saved: %s", self.session_id, key, exc)
-            return
-        if key == "claude.effort":
-            self._pending_effort = None     # an effort that waits is older than the value of this session
-        log.info("Session %s: %s is now %s", self.session_id, key, value)
+            await self._ctx.catalogue.set_setting(self.session_id, name, value)
+        except (SessionNotFoundError, ChatStoreError) as exc:
+            log.warning("Session %s: the %s of the session was not saved: %s", self.session_id, name, exc)
+        else:
+            log.info("Session %s: %s is now %s", self.session_id, name, value)
 
     # --- watchdog ---------------------------------------------------------------
 
     async def _process_ended(self, reason: str) -> None:
         """The process ended with no request of the server: a crash (DESIGN.md, section 7.4)."""
         command = self.current
-        if command is not None and command.internal:
-            self._clear_current()
-            command = None      # the next process reads the setting from the configuration
         # A crash before the first message is a failed resume only with the error text of Claude Code.
-        # A failed resume deletes the earlier chat (decision C4).
+        # A failed resume clears the tag of the earlier chat (decision C4a).
         resume_failed = self._resumed and not self._seen_session and bool(RESUME_PATTERN.search(reason))
         resume = self.claude_session_id
         # First change the state with no ``await``. Then end the process. A command or a stream
@@ -801,7 +762,7 @@ class SessionProcess:
     async def silence_restart(self, limit: float) -> None:
         """End the process of a command with no SDK event for ``limit`` s (DESIGN.md, section 7.5)."""
         command = self._clear_current()
-        if command is not None and not command.internal:
+        if command is not None:
             self._ctx.hub.notice(self.session_id, "command_dropped", NOTICE_DROPPED, command.id)
             watchdog_log.error("Session %s: command %s: no SDK event for %s s; the process restarts",
                                self.session_id, command.id, _seconds(limit))

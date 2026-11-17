@@ -67,13 +67,6 @@ class SessionManager(Protocol):
         """End the process, delete the session and end its streams. Give False if it does not exist."""
         ...
 
-    async def apply_setting(self, key: str, value: JsonValue, origin: str | None = None) -> None:
-        """Apply ``claude.model`` or ``claude.effort`` to each open process. Ignore other keys.
-
-        Skip the session ``origin``: it ran the slash command that gave the value.
-        """
-        ...
-
     def set_detector(self, detect: Detect) -> None:
         """Use this language detector for all sessions."""
         ...
@@ -96,7 +89,9 @@ class Sessions(SessionManager):
 
     The constructor sets the stream listener of the hub and the state source of the catalogue.
     ``get`` gives a configuration value. ``env`` gives the environment of Claude Code: put no
-    HOME and no CLAUDE_CONFIG_DIR into it (see catalogue.SdkChatStore).
+    HOME and no CLAUDE_CONFIG_DIR into it (see catalogue.SdkChatStore). ``set_config`` saves the
+    value of a ``/model`` or ``/effort`` slash command as the default of new sessions (decision M3).
+    A change of ``claude.model`` or ``claude.effort`` does not change the open sessions (decision M2a).
     ``client_factory``, ``clock`` and ``sleep`` are for tests.
     """
 
@@ -108,7 +103,7 @@ class Sessions(SessionManager):
         get: Callable[[str], JsonValue],
         env: Callable[[], dict[str, str]],
         detect: Detect,
-        set_config: Callable[[str, JsonValue, str], JsonValue] | None = None,
+        set_config: Callable[[str, JsonValue], JsonValue] | None = None,
         client_factory: Callable[[ClaudeAgentOptions], AgentClient] = ClaudeSDKClient,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -225,13 +220,6 @@ class Sessions(SessionManager):
         self._hub.forget(session_id)            # this also ends the streams
         return True
 
-    async def apply_setting(self, key: str, value: JsonValue, origin: str | None = None) -> None:
-        if key not in ("claude.model", "claude.effort"):
-            return
-        for session_id, process in list(self._processes.items()):
-            if session_id != origin:
-                await process.apply_setting(key, value)
-
     def set_detector(self, detect: Detect) -> None:
         self._detect = detect
 
@@ -258,7 +246,7 @@ class Sessions(SessionManager):
         parts = []
         for session_id, process in sorted(self._processes.items()):
             if process.is_open:
-                command = process.current.id if process.current is not None and not process.current.internal else None
+                command = process.current.id if process.current is not None else None
                 parts.append(f"{session_id} {process.state}" + (f" command {command}" if command else ""))
         line = f"Health: {len(parts)} open processes"
         if parts:

@@ -11,12 +11,13 @@ import builtins
 import json
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, Protocol
 
 from claude_agent_sdk import SDKSessionInfo, delete_session, get_session_info, list_sessions, tag_session
+from claude_agent_sdk._internal.session_mutations import _find_session_file
 from claude_agent_sdk._internal.sessions import _get_projects_dir
 
 from voice_code_common import logs
@@ -32,6 +33,7 @@ AGENT_NAME = "claude"
 
 type SessionState = Literal["idle", "working", "stopped"]
 type StateSource = Callable[[str], SessionState]
+type SettingName = Literal["model", "effort"]
 
 
 def _idle(_session_id: str) -> SessionState:
@@ -48,36 +50,46 @@ def iso(moment: datetime) -> str:
 
 
 # ---------------------------------------------------------------------------
-# The tag of a Claude chat (decision C1)
+# The tag of a Claude chat (decisions C1 and M1a)
 # ---------------------------------------------------------------------------
+
+TAG_KEYS = frozenset({"client", "session", "created_at"})
+SETTING_KEYS = frozenset({"model", "effort"})     # optional: a tag of step 2 does not have them
+
 
 @dataclass(frozen=True)
 class Tag:
-    """The content of the tag of a Claude chat."""
+    """The content of the tag of a Claude chat. ``model`` and ``effort`` None: the configuration value."""
 
     client: str | None
     session: str
     created_at: datetime
+    model: str | None = None
+    effort: str | None = None
 
 
 def encode_tag(tag: Tag) -> str:
     """Give the tag text. The text is ASCII, so the Unicode filter of the SDK does not change it."""
-    body: JsonObject = {"client": tag.client, "session": tag.session, "created_at": iso(tag.created_at)}
+    body: JsonObject = {"client": tag.client, "session": tag.session, "created_at": iso(tag.created_at),
+                        "model": tag.model, "effort": tag.effort}
     return json.dumps(body, separators=(",", ":"), ensure_ascii=True)
 
 
 def decode_tag(text: str | None) -> Tag | None:
-    """Give the tag of a tag text. Give None for a text that is not in the format of C1."""
+    """Give the tag of a tag text. Give None for a text that is not in the format of C1 and M1a."""
     if not text:
         return None
     try:
         body: JsonValue = json.loads(text)
     except ValueError:
         return None
-    if not isinstance(body, dict) or set(body) != {"client", "session", "created_at"}:
+    if not isinstance(body, dict) or not TAG_KEYS <= set(body) <= TAG_KEYS | SETTING_KEYS:
         return None
     client, session, created = body["client"], body["session"], body["created_at"]
     if not (client is None or isinstance(client, str)) or not isinstance(session, str) or not session:
+        return None
+    model, effort = body.get("model"), body.get("effort")
+    if not (model is None or isinstance(model, str)) or not (effort is None or isinstance(effort, str)):
         return None
     if not isinstance(created, str):
         return None
@@ -88,7 +100,8 @@ def decode_tag(text: str | None) -> Tag | None:
     offset = moment.utcoffset()
     if offset is None or offset.total_seconds() != 0:
         return None
-    return Tag(client=client, session=session, created_at=moment.astimezone(UTC))
+    return Tag(client=client, session=session, created_at=moment.astimezone(UTC), model=model or None,
+               effort=effort or None)
 
 
 # ---------------------------------------------------------------------------
@@ -105,6 +118,7 @@ class ChatInfo:
     title: str | None               # the custom title, else the summary of the SDK (decision C5)
     created_at: datetime | None
     last_modified: datetime
+    size: int | None = None         # the size of the chat file in bytes
 
 
 class ChatStoreError(Exception):
@@ -126,8 +140,15 @@ class ChatStore(Protocol):
         """Give one chat, or None if it does not exist."""
         ...
 
-    async def tag_chat(self, session_id: str, tag: str) -> None:
-        """Write the tag. Raise ChatNotFoundError if the chat file does not exist."""
+    async def tag_chat(self, session_id: str, tag: str | None) -> None:
+        """Write the tag. None clears it. Raise ChatNotFoundError if the chat file does not exist."""
+        ...
+
+    async def read_file_tag(self, session_id: str) -> str | None:
+        """Give the last tag of the whole chat file (decision G1a).
+
+        Give None for no tag, a cleared tag or no file. Raise ChatStoreError on a read failure.
+        """
         ...
 
     async def delete_chat(self, session_id: str) -> None:
@@ -143,7 +164,48 @@ def _chat(info: SDKSessionInfo) -> ChatInfo:
         title=info.custom_title or info.summary or None,
         created_at=_utc(info.created_at) if info.created_at is not None else None,
         last_modified=_utc(info.last_modified),
+        size=info.file_size,
     )
+
+
+TAG_LINE_START = '{"type":"tag"'     # the start of a tag line; the SDK uses the same filter
+
+
+def last_file_tag(session_id: str) -> str | None:
+    """Read the whole chat file and give the text of its last tag line. Blocking file I/O.
+
+    The SDK finds the file. An empty tag (a cleared tag) gives None.
+    """
+    path = _find_session_file(session_id, None) if _is_uuid(session_id) else None
+    if path is None:
+        return None
+    last: str | None = None
+    with path.open("r", encoding="utf-8", errors="replace") as stream:
+        for line in stream:
+            if not line.startswith(TAG_LINE_START):
+                continue
+            try:
+                body: JsonValue = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(body, dict):
+                value = body.get("tag")
+                if isinstance(value, str):
+                    last = value
+    return last or None
+
+
+def _better(item: _Found, known: _Found) -> bool:
+    """A chat with the tag of the session wins over its untagged chat (C3). Then the newest chat wins."""
+    return (item.tagged, item.record.last_modified) > (known.tagged, known.record.last_modified)
+
+
+def _is_uuid(text: str) -> bool:
+    try:
+        uuid.UUID(text)
+    except ValueError:
+        return False
+    return True
 
 
 def projects_folder(home: Path) -> Path:
@@ -185,13 +247,21 @@ class SdkChatStore:
             raise ChatStoreError(f"the Claude chat {session_id} cannot be read: {exc}") from None
         return _chat(info) if info is not None else None
 
-    async def tag_chat(self, session_id: str, tag: str) -> None:
+    async def tag_chat(self, session_id: str, tag: str | None) -> None:
         try:
             await asyncio.to_thread(tag_session, session_id, tag)
         except FileNotFoundError as exc:
             raise ChatNotFoundError(str(exc)) from None
         except (OSError, ValueError) as exc:
             raise ChatStoreError(f"the tag of the Claude chat {session_id} cannot be written: {exc}") from None
+
+    async def read_file_tag(self, session_id: str) -> str | None:
+        try:
+            return await asyncio.to_thread(last_file_tag, session_id)
+        except FileNotFoundError:
+            return None     # the file was deleted after the SDK found it
+        except OSError as exc:
+            raise ChatStoreError(f"the Claude chat {session_id} cannot be read: {exc}") from None
 
     async def delete_chat(self, session_id: str) -> None:
         try:
@@ -218,6 +288,8 @@ class SessionRecord:
     claude_session_id: str | None   # None while the session is only in memory (decision C2)
     title: str | None
     last_modified: datetime
+    model: str | None               # None: the value of claude.model (decision M1a)
+    effort: str | None              # None: the value of claude.effort (decision M1a)
 
 
 class SessionNotFoundError(KeyError):
@@ -264,7 +336,14 @@ class SessionCatalogue(Protocol):
         ...
 
     async def bind(self, session_id: str, claude_session_id: str) -> None:
-        """Bind the current Claude chat to the session and write its tag."""
+        """Bind the current Claude chat to the session and write its tag. Raise SessionNotFoundError."""
+        ...
+
+    async def set_setting(self, session_id: str, name: SettingName, value: str | None) -> None:
+        """Keep the model or the effort of the session in its tag (decisions M1a, M3).
+
+        Raise SessionNotFoundError. A failed tag write is logged; the next bind writes the tag again.
+        """
         ...
 
     def set_state_source(self, state: StateSource) -> None:
@@ -290,8 +369,10 @@ class _Entry:
     workspace_path: Path
     created_at: datetime
     claude_session_id: str | None = None
+    model: str | None = None
+    effort: str | None = None
     tagged: bool = False                                # the tag of the current chat is written
-    old_chats: set[str] = field(default_factory=set)    # earlier chats to delete (decision C4)
+    old_chats: set[str] = field(default_factory=set)    # earlier chats with a tag to clear (decision C4a)
 
 
 @dataclass(frozen=True)
@@ -324,6 +405,8 @@ class Catalogue:
         self._new_id = new_id
         self._entries: dict[str, _Entry] = {}
         self._hints: dict[str, str] = {}        # API session ID -> Claude session ID, from the store
+        # Claude session ID -> (last change, size, tag of the whole file): the reads of the fallback search.
+        self._file_tags: dict[str, tuple[datetime, int | None, str | None]] = {}
         self._lock = asyncio.Lock()
         self._root: Path | None = None
         self._root_error: str | None = None
@@ -373,7 +456,7 @@ class Catalogue:
             if item is None:
                 continue
             known = found.get(item.record.id)
-            if known is None or item.record.last_modified > known.record.last_modified:
+            if known is None or _better(item, known):
                 found[item.record.id] = item
         for item in found.values():
             if item.record.claude_session_id is not None:
@@ -402,8 +485,12 @@ class Catalogue:
                 chats |= entry.old_chats
                 if entry.claude_session_id is not None:
                     chats.add(entry.claude_session_id)
-            elif await self._find(session_id) is None:
-                return False
+            else:
+                item = await self._find(session_id)
+                if item is None:
+                    return False
+                if item.record.claude_session_id is not None:
+                    chats.add(item.record.claude_session_id)    # also a chat that the fallback search found
             if self._root is not None:
                 # Each chat with the tag of this session, also an older duplicate.
                 for chat in await self._store.list_chats():
@@ -419,23 +506,14 @@ class Catalogue:
             return True
 
     async def bind(self, session_id: str, claude_session_id: str) -> None:
-        """Bind the current Claude chat to the session (decisions C1, C3 and C4).
+        """Bind the current Claude chat to the session (decisions C1, C3 and C4a).
 
         Call it each time a Claude session ID is known, also with the same ID. It writes the tag
-        if it is missing, e.g. before Claude Code wrote the chat file. It deletes the earlier
-        chats only after the tag of the new chat is written. Raise SessionNotFoundError.
+        if it is missing or different, e.g. before Claude Code wrote the chat file. It clears the
+        tags of the earlier chats only after the tag of the new chat is written. Raise SessionNotFoundError.
         """
         async with self._lock:
-            entry = self._entries.get(session_id)
-            if entry is None:
-                item = await self._find(session_id)
-                if item is None:
-                    raise SessionNotFoundError(session_id)
-                record = item.record
-                entry = _Entry(id=record.id, client=record.client, workspace=record.workspace,
-                               workspace_path=record.workspace_path, created_at=record.created_at,
-                               claude_session_id=record.claude_session_id, tagged=item.tagged)
-                self._entries[entry.id] = entry
+            entry = await self._entry(session_id)
             if entry.claude_session_id != claude_session_id:
                 if entry.claude_session_id is not None:
                     entry.old_chats.add(entry.claude_session_id)
@@ -449,7 +527,39 @@ class Catalogue:
             if not entry.tagged:
                 entry.tagged = await self._write_tag(entry, claude_session_id)
             if entry.tagged:
-                await self._delete_old(entry)
+                await self._clear_old(entry)
+
+    async def set_setting(self, session_id: str, name: SettingName, value: str | None) -> None:
+        async with self._lock:
+            entry = await self._entry(session_id)
+            if name == "model":
+                entry.model = value or None
+            else:
+                entry.effort = value or None
+            if entry.claude_session_id is None:
+                return      # the first bind writes the tag
+            entry.tagged = await self._write_tag(entry, entry.claude_session_id)
+
+    async def _entry(self, session_id: str) -> _Entry:
+        """Give the entry in memory of a session. Make it from the store if necessary. Raise SessionNotFoundError."""
+        entry = self._entries.get(session_id)
+        if entry is not None:
+            return entry
+        item = await self._find(session_id)
+        if item is None:
+            raise SessionNotFoundError(session_id)
+        record = item.record
+        entry = _Entry(id=record.id, client=record.client, workspace=record.workspace,
+                       workspace_path=record.workspace_path, created_at=record.created_at,
+                       claude_session_id=record.claude_session_id, model=record.model, effort=record.effort,
+                       tagged=item.tagged)
+        self._entries[entry.id] = entry
+        return entry
+
+    @staticmethod
+    def _tag(entry: _Entry) -> Tag:
+        return Tag(client=entry.client, session=entry.id, created_at=entry.created_at, model=entry.model,
+                   effort=entry.effort)
 
     async def _tag_present(self, entry: _Entry, claude_session_id: str) -> bool:
         """Check the tag in the store. The SDK reads a tag only from the end of the chat file."""
@@ -460,13 +570,14 @@ class Catalogue:
             return True     # no evidence of a missing tag; check again at the next bind
         if chat is None:
             return True     # the store does not show the chat; it keeps the earlier tag
-        tag = decode_tag(chat.tag)
-        return tag is not None and tag.session == entry.id
+        # Compare all fields: a Claude Code process can write an older tag of the session again.
+        # The round trip gives the time in the precision of the tag (milliseconds).
+        found = decode_tag(chat.tag)
+        return found is not None and found == decode_tag(encode_tag(self._tag(entry)))
 
     async def _write_tag(self, entry: _Entry, claude_session_id: str) -> bool:
-        tag = Tag(client=entry.client, session=entry.id, created_at=entry.created_at)
         try:
-            await self._store.tag_chat(claude_session_id, encode_tag(tag))
+            await self._store.tag_chat(claude_session_id, encode_tag(self._tag(entry)))
         except ChatNotFoundError:
             log.debug("Session %s: the Claude chat %s has no file yet; the tag waits", entry.id,
                       claude_session_id)
@@ -478,15 +589,20 @@ class Catalogue:
         log.debug("Session %s: tag written to the Claude chat %s", entry.id, claude_session_id)
         return True
 
-    async def _delete_old(self, entry: _Entry) -> None:
+    async def _clear_old(self, entry: _Entry) -> None:
+        """Clear the tags of the earlier chats (decision C4a). Each one becomes a session of its own (C3)."""
         for chat_id in sorted(entry.old_chats):
             try:
-                await self._store.delete_chat(chat_id)
+                await self._store.tag_chat(chat_id, None)
+            except ChatNotFoundError:
+                log.debug("Session %s: the earlier Claude chat %s has no file", entry.id, chat_id)
             except ChatStoreError as exc:
-                log.warning("Session %s: the earlier Claude chat %s is not deleted: %s", entry.id, chat_id, exc)
+                log.warning("Session %s: the tag of the earlier Claude chat %s is not cleared: %s", entry.id,
+                            chat_id, exc)
                 continue
+            else:
+                log.info("Session %s: the tag of the earlier Claude chat %s is cleared", entry.id, chat_id)
             entry.old_chats.discard(chat_id)
-            log.info("Session %s: the earlier Claude chat %s is deleted", entry.id, chat_id)
 
     def _claimed(self) -> set[str]:
         """The Claude session IDs that belong to a session in memory."""
@@ -512,39 +628,96 @@ class Catalogue:
         if api_id in self._entries:
             return None
         if tag is not None:
-            client, created = tag.client, tag.created_at
+            client, created, model, effort = tag.client, tag.created_at, tag.model, tag.effort
         else:
-            client, created = None, chat.created_at or chat.last_modified
+            client, created, model, effort = None, chat.created_at or chat.last_modified, None, None
         path = self._root if name == "." else self._root / name
         record = SessionRecord(id=api_id, client=client, workspace=name, workspace_path=path,
                                created_at=created, claude_session_id=chat.session_id, title=chat.title,
-                               last_modified=chat.last_modified)
+                               last_modified=chat.last_modified, model=model, effort=effort)
         return _Found(record=record, tagged=tag is not None)
 
     async def _find(self, session_id: str) -> _Found | None:
-        """Find a session in the store: first the hint and the ID itself (C3), then all chats.
+        """Find a session in the store: first the hint, then all chats.
 
-        The chat with the ID itself counts only if it has no tag. A chat with a tag can have a
-        newer chat with the same tag. Only the search in all chats finds the newest one.
+        A chat with a tag can have a newer chat with the same tag. Only the search in all chats
+        finds the newest one. A chat with the tag wins over the untagged chat with the ID itself
+        (C3): after /clear, the old chat of a C3 session has no tag (C4a), but its ID is the session ID.
+        If no chat has the tag in the tail of its file, search the whole files (decision G1a).
+        Do this also if only the untagged chat with the ID matches: the new chat of a C3 session
+        after /clear can have its tag out of the tail.
         """
         if self._root is None:
             return None
         claimed = self._claimed()
         hint = self._hints.get(session_id)
-        for chat_id in dict.fromkeys(filter(None, (hint, session_id))):
-            chat = await self._store.get_chat(chat_id)
+        if hint is not None:
+            chat = await self._store.get_chat(hint)
             item = self._from_chat(chat, claimed) if chat is not None else None
-            if item is not None and item.record.id == session_id and (chat_id == hint or not item.tagged):
+            if item is not None and item.record.id == session_id and item.tagged:
                 return item
         best: _Found | None = None
-        for chat in await self._store.list_chats():
+        chats = await self._store.list_chats()
+        for chat in chats:
             item = self._from_chat(chat, claimed)
             if item is None or item.record.id != session_id:
                 continue
-            if best is None or item.record.last_modified > best.record.last_modified:
+            if best is None or _better(item, best):
                 best = item
+        if best is None or not best.tagged:
+            best = await self._search_files(session_id, chats, claimed) or best
         if best is not None and best.record.claude_session_id is not None:
             self._hints[session_id] = best.record.claude_session_id
+        return best
+
+    async def _search_files(self, session_id: str, chats: builtins.list[ChatInfo],
+                            claimed: set[str]) -> _Found | None:
+        """Find the session in the whole files of the untagged chats (decision G1a). Write the tag again.
+
+        The SDK reads a tag only from the last 64 KB of a chat file. Only the last tag line of a
+        file counts: an empty tag line (C4a) or a different tag after it ends the binding. The
+        search reads a file again only after a change of the file.
+        """
+        root = self._root
+        # The API session IDs are UUIDs. The ID of a chat with a tag is not an API session ID (C3).
+        if root is None or not _is_uuid(session_id) or any(
+                chat.session_id == session_id and decode_tag(chat.tag) is not None for chat in chats):
+            return None
+        reads: dict[str, tuple[datetime, int | None, str | None]] = {}
+        best: _Found | None = None
+        for chat in chats:
+            if chat.session_id in claimed or decode_tag(chat.tag) is not None:
+                continue
+            if relative(root, chat.cwd or "") is None:
+                continue
+            known = self._file_tags.get(chat.session_id)
+            if known is not None and known[:2] == (chat.last_modified, chat.size):
+                text = known[2]
+            else:
+                text = await self._store.read_file_tag(chat.session_id)
+            reads[chat.session_id] = (chat.last_modified, chat.size, text)
+            tag = decode_tag(text)
+            if tag is None or tag.session != session_id:
+                continue
+            item = self._from_chat(replace(chat, tag=text), claimed)
+            if item is not None and (best is None or item.record.last_modified > best.record.last_modified):
+                best = item
+        self._file_tags = reads
+        if best is None or best.record.claude_session_id is None:
+            return None
+        chat_id = best.record.claude_session_id
+        log.info("Session %s: the tag is found only in the whole file of the Claude chat %s", session_id, chat_id)
+        if session_id in self._entries:
+            return best         # a bind writes the tag of the session in memory
+        record = best.record
+        tag = Tag(client=record.client, session=record.id, created_at=record.created_at, model=record.model,
+                  effort=record.effort)
+        try:
+            await self._store.tag_chat(chat_id, encode_tag(tag))
+        except ChatStoreError as exc:
+            log.warning("Session %s: the tag of the Claude chat %s is not written again: %s", session_id, chat_id,
+                        exc)
+            return replace(best, tagged=False)
         return best
 
     def _record(self, entry: _Entry, chat: ChatInfo | None) -> SessionRecord:
@@ -557,4 +730,6 @@ class Catalogue:
             claude_session_id=entry.claude_session_id,
             title=chat.title if chat is not None else None,
             last_modified=chat.last_modified if chat is not None else entry.created_at,
+            model=entry.model,
+            effort=entry.effort,
         )

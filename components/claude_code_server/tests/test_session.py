@@ -11,7 +11,7 @@ import pytest
 from claude_agent_sdk import Message
 
 from claude_code_server import workspace as workspace_module
-from claude_code_server.catalogue import Catalogue, SessionNotFoundError
+from claude_code_server.catalogue import Catalogue, SessionNotFoundError, Tag, decode_tag, encode_tag
 from claude_code_server.hub import EventHub, Item, Subscriber
 from claude_code_server.process import NOTICE_CRASHED, NOTICE_GAVE_UP, NOTICE_INTERRUPTED, NOTICE_NEW, NOTICE_RESUMED
 from claude_code_server.catalogue import ChatStoreError
@@ -117,16 +117,19 @@ class Rig:
         self.hub = RecordingHub(self.timer.clock)
         self.store = FakeChatStore()
         self.catalogue = Catalogue(self.store, root, now=lambda: T0)
-        self.set_by: list[tuple[str, str]] = []     # the settings that a session kept: (key, origin)
+        self.set_by: list[str] = []                 # the keys that a slash command kept in the configuration
+        self.refused: set[str] = set()              # values that the validator of the configuration refuses
         self.sessions = Sessions(
             hub=self.hub, catalogue=self.catalogue, get=self.config.__getitem__,
             env=lambda: {"CLAUDE_CODE_OAUTH_TOKEN": "token"}, detect=fake_detect, set_config=self._set,
             client_factory=lambda options: FakeClient(options, self.behaviour),
             clock=self.timer.clock, sleep=self.timer.sleep)
 
-    def _set(self, key: str, value: JsonValue, origin: str) -> JsonValue:
+    def _set(self, key: str, value: JsonValue) -> JsonValue:
+        if isinstance(value, str) and value in self.refused:
+            raise ValueError(f"{key}: the value {value} is not valid")
         self.config[key] = value
-        self.set_by.append((key, origin))
+        self.set_by.append(key)
         return value
 
     def _chat_file(self, client: FakeClient) -> None:
@@ -453,7 +456,8 @@ def test_failed_resume_gives_a_new_chat_and_sends_the_command(root: Path, lines:
         assert lines.find("claude_session", logging.WARNING, f"Session {old}: resume of the Claude session {old}")
         record = await rig.catalogue.get(old)
         assert record is not None and record.id == old and record.claude_session_id == new_client.session_id
-        assert old in rig.store.deleted          # C4: the old chat is deleted after the tag of the new one
+        assert rig.store.deleted == [] and old in rig.store.chats   # C4a: the old chat stays
+        assert decode_tag(rig.store.chats[new_client.session_id].tag) == Tag(None, old, T0)
         await rig.sessions.shutdown()
     run(scenario)
 
@@ -476,7 +480,7 @@ def test_clear_binds_the_new_claude_chat(root: Path) -> None:
         await rig.command(sid, "/clear")
         record = await rig.catalogue.get(sid)
         assert record is not None and record.id == sid and record.claude_session_id == new_id
-        assert first in rig.store.deleted
+        assert rig.store.cleared == [first] and first in rig.store.chats    # C4a
         await rig.timer.advance(61)
         await rig.subscribe(sid)
         assert rig.clients[-1].options.resume == new_id
@@ -706,38 +710,102 @@ def test_delete_of_a_session_with_no_process(root: Path) -> None:
 # Settings, heartbeat
 # ---------------------------------------------------------------------------
 
-def test_model_and_effort_go_to_each_open_session(root: Path) -> None:
+def test_configuration_change_does_not_change_the_open_sessions(root: Path) -> None:
+    """Decision M2a: claude.model and claude.effort are only the defaults of the next process starts."""
+    async def scenario() -> None:
+        rig = Rig(root)
+        first = await rig.create("a")
+        sub = await rig.subscribe(first)
+        drain(sub)
+        rig.config["claude.model"], rig.config["claude.effort"] = "sonnet", "high"
+        await settle()
+        client = rig.clients[0]
+        assert client.models == [] and client.prompts == [] and drain(sub) == []
+        second = await rig.create("b")
+        await rig.subscribe(second)
+        assert (rig.clients[1].options.model, rig.clients[1].options.effort) == ("sonnet", "high")
+        assert (client.options.model, client.options.effort) == ("opus", "medium")
+        await rig.sessions.shutdown()
+    run(scenario)
+
+
+def test_slash_setting_changes_only_its_session_and_the_default(root: Path) -> None:
+    """Decision M3: /model and /effort go into the tag of the session and into the configuration."""
     async def scenario() -> None:
         rig = Rig(root)
 
         def answer(client: FakeClient, prompt: str) -> list[Message]:
+            sid = client.session_id
+            if prompt.startswith("/model"):
+                return [init(sid), result(sid, "Set model to `Sonnet` for this session only")]
             if prompt.startswith("/effort"):
-                return [init(client.session_id), result(client.session_id, "Set effort level to high")]
-            return [init(client.session_id)]
+                value = prompt.split()[1] if " " in prompt else "medium"
+                return [init(sid), result(sid, f"Set effort level to {value} (this session only)")]
+            return [init(sid), result(sid, "ok")]
 
         rig.behaviour.answer = answer
-        first, second, closed = await rig.create("a"), await rig.create("b"), await rig.create("c")
-        sub_a, sub_b = await rig.subscribe(first), await rig.subscribe(second)
-        busy, _ = await rig.command(second, "work")        # b is working: /effort waits
-        drain(sub_a)
-        drain(sub_b)
-        await rig.sessions.apply_setting("claude.model", "sonnet")
-        await rig.sessions.apply_setting("claude.effort", "high")
-        await settle()
-        client_a, client_b = rig.clients
-        assert client_a.models == ["sonnet"] and client_b.models == ["sonnet"]
-        assert client_a.prompts == ["/effort high"]
-        assert client_b.prompts == ["work"]
-        client_b.send(result(client_b.session_id, "done"))
-        await settle()
-        assert client_b.prompts == ["work", "/effort high"]
-        assert [n for n, _ in drain(sub_a)] == []              # no reply and no state for a setting
-        assert [n for n, _ in drain(sub_b)] == ["reply", "state"]
-        assert rig.sessions.state(first) == "idle" and rig.sessions.state(second) == "idle"
-        assert len(rig.clients) == 2                           # c has no process
-        await rig.sessions.apply_setting("language.default", "pl")   # other keys: no action
+        first, second = await rig.create("a"), await rig.create("b")
+        await rig.command(second, "hello")                   # b has a Claude chat with the default values
+        await rig.command(first, "hello")
+        await rig.command(first, "/model sonnet")
+        await rig.command(first, "/effort low")
+        await rig.command(first, "/effort")                  # no value: nothing is kept
+        assert rig.set_by == ["claude.model", "claude.effort"]
+        assert (rig.config["claude.model"], rig.config["claude.effort"]) == ("sonnet", "low")
+        client_b, client_a = rig.clients
+        assert client_b.prompts == ["hello"] and client_b.models == []   # no other session changes
+        chat_a = rig.store.chats[client_a.session_id]
+        assert decode_tag(chat_a.tag) == Tag("voice_code", first, T0, "sonnet", "low")
+        chat_b = rig.store.chats[client_b.session_id]
+        assert decode_tag(chat_b.tag) == Tag("voice_code", second, T0, None, None)
+
+        # The next process of a session uses the values of its tag, else the configuration (M1a).
+        rig.config["claude.model"], rig.config["claude.effort"] = "haiku", "max"
+        await rig.timer.advance(61)
+        assert rig.sessions.open_sessions() == 0
+        await rig.command(first, "again")
+        await rig.command(second, "again")
+        new_a, new_b = rig.clients[2:]
+        assert (new_a.options.model, new_a.options.effort) == ("sonnet", "low")
+        assert (new_b.options.model, new_b.options.effort) == ("haiku", "max")
+
+        # After a restart of the server, the tag gives the values.
+        later = Catalogue(rig.store, root, now=lambda: T0)
+        record = await later.get(first)
+        assert record is not None and (record.model, record.effort) == ("sonnet", "low")
         await rig.sessions.shutdown()
-        assert closed
+    run(scenario)
+
+
+def test_refused_slash_setting_is_not_kept(root: Path) -> None:
+    async def scenario() -> None:
+        rig = Rig(root)
+        rig.behaviour.answer = lambda client, prompt: [init(client.session_id),
+                                                       result(client.session_id, "Invalid model: nonsense")]
+        sid = await rig.create()
+        await rig.command(sid, "/model nonsense")
+        assert rig.set_by == [] and rig.config["claude.model"] == "opus"
+        record = await rig.catalogue.get(sid)
+        assert record is not None and record.model is None
+        await rig.sessions.shutdown()
+    run(scenario)
+
+
+def test_slash_setting_that_the_configuration_refuses_is_not_kept(root: Path) -> None:
+    """Claude Code knows /effort ultracode for one session. The tag must not give it to the next process."""
+    async def scenario() -> None:
+        rig = Rig(root)
+        rig.refused = {"ultracode"}
+        rig.behaviour.answer = lambda client, prompt: [
+            init(client.session_id), result(client.session_id, "Set effort level to ultracode (this session only)")]
+        sid = await rig.create()
+        await rig.command(sid, "/effort ultracode")
+        assert rig.set_by == [] and rig.config["claude.effort"] == "medium"
+        record = await rig.catalogue.get(sid)
+        assert record is not None and record.effort is None
+        reply = rig.hub.last_reply(sid)
+        assert reply is not None and str(reply.body["message"]).startswith("Set effort level to ultracode")
+        await rig.sessions.shutdown()
     run(scenario)
 
 
@@ -760,15 +828,15 @@ def test_heartbeat_line(root: Path, lines: Lines) -> None:
     run(scenario)
 
 
+def polish_or_english(client: FakeClient, prompt: str) -> list[Message]:
+    reply = "Zrobione, plik jest już poprawiony." if prompt == "pl" else "Done, the file is fixed."
+    return [init(client.session_id), result(client.session_id, reply)]
+
+
 def test_language_of_each_session(root: Path) -> None:
     async def scenario() -> None:
         rig = Rig(root)
-
-        def answer(client: FakeClient, prompt: str) -> list[Message]:
-            reply = "Zrobione, plik jest już poprawiony." if prompt == "pl" else "Done, the file is fixed."
-            return [init(client.session_id), result(client.session_id, reply)]
-
-        rig.behaviour.answer = answer
+        rig.behaviour.answer = polish_or_english
         first, second = await rig.create("a"), await rig.create("b")
         await rig.command(first, "pl")
         await rig.command(second, "en")
@@ -779,6 +847,57 @@ def test_language_of_each_session(root: Path) -> None:
         await rig.command(second, "en")
         reply_b = rig.hub.last_reply(second)
         assert reply_b is not None and reply_b.body["language"] == "pl"
+        await rig.sessions.shutdown()
+    run(scenario)
+
+
+def test_language_stays_after_the_end_of_the_process(root: Path) -> None:
+    """Decision G4b: a new process does not reset the reply language."""
+    async def scenario() -> None:
+        rig = Rig(root)
+        rig.behaviour.answer = polish_or_english
+        sid = await rig.create()
+        await rig.command(sid, "pl")
+        await rig.timer.advance(61)
+        assert rig.sessions.open_sessions() == 0
+        rig.sessions.set_detector(lambda value: None)        # no language found: the current one stays
+        await rig.command(sid, "en")
+        assert len(rig.clients) == 2
+        reply = rig.hub.last_reply(sid)
+        assert reply is not None and reply.body["language"] == "pl"
+        await rig.sessions.shutdown()
+    run(scenario)
+
+
+def test_language_resets_only_for_a_new_chat(root: Path) -> None:
+    """Decision G4b: /clear resets the reply language. A failed resume keeps it."""
+    async def scenario() -> None:
+        rig = Rig(root)
+        new_id = str(uuid.uuid4())
+
+        def answer(client: FakeClient, prompt: str) -> list[Message]:
+            if prompt == "/clear":
+                rig.store.add(str(client.options.cwd), chat_id=new_id)
+                client.session_id = new_id
+                return [init(new_id), result(new_id, "")]
+            return polish_or_english(client, prompt)
+
+        rig.behaviour.answer = answer
+        sid = await rig.create()
+        await rig.command(sid, "pl")
+        # A failed resume: the conversation continues for the clients in a new chat.
+        rig.behaviour.unknown_sessions = {rig.clients[0].session_id}
+        rig.clients[0].crash()
+        await rig.timer.advance(61)
+        rig.sessions.set_detector(lambda value: None)
+        await rig.command(sid, "en")
+        reply = rig.hub.last_reply(sid)
+        assert reply is not None and reply.body["language"] == "pl"
+        assert rig.clients[-1].options.resume is None            # the new chat after the failed resume
+        await rig.command(sid, "/clear")
+        await rig.command(sid, "en")
+        reply = rig.hub.last_reply(sid)
+        assert reply is not None and reply.body["language"] == "en"
         await rig.sessions.shutdown()
     run(scenario)
 
@@ -875,104 +994,6 @@ def test_stream_during_a_silence_restart_starts_one_process(root: Path) -> None:
         await settle()
         assert len(rig.clients) == 2 and rig.clients[0].disconnected and rig.sessions.open_sessions() == 1
         task.cancel()
-        await rig.sessions.shutdown()
-    run(scenario)
-
-
-def test_setting_change_during_a_start(root: Path) -> None:
-    async def scenario() -> None:
-        rig = Rig(root)
-
-        def answer(client: FakeClient, prompt: str) -> list[Message]:
-            return [init(client.session_id), result(client.session_id, "Set effort level to high")]
-
-        rig.behaviour.answer = answer
-        gate = asyncio.Event()
-        rig.behaviour.connect_gate = gate
-        sid = await rig.create()
-        sub = await rig.subscribe(sid)
-        for key, value in (("claude.model", "sonnet"), ("claude.effort", "high")):
-            rig.config[key] = value
-            await rig.sessions.apply_setting(key, value)
-        gate.set()
-        await settle()
-        client = rig.clients[0]
-        assert client.options.model == "opus" and client.options.effort == "medium"
-        assert client.models == ["sonnet"] and client.prompts == ["/effort high"]
-        assert drain(sub) == [("state", {"session": sid, "state": "idle"})]
-        await rig.sessions.shutdown()
-    run(scenario)
-
-
-def test_command_before_the_waiting_effort(root: Path) -> None:
-    """A command that comes directly after a reply runs before /effort. Its reply is not lost."""
-    async def scenario() -> None:
-        rig = Rig(root)
-
-        def answer(client: FakeClient, prompt: str) -> list[Message]:
-            if prompt.startswith("/effort"):
-                return [result(client.session_id, "Set effort level to high")]
-            return [init(client.session_id)]
-
-        rig.behaviour.answer = answer
-        sid = await rig.create()
-        await rig.command(sid, "first")
-        await rig.sessions.apply_setting("claude.effort", "high")       # waits: the session is working
-        client = rig.clients[0]
-        second = cid()
-        answers: list[asyncio.Task[str]] = []
-        rig.hub.on_reply = lambda: answers.append(asyncio.ensure_future(rig.sessions.run_command(sid, second, "second")))
-        client.send(result(client.session_id, "one"))
-        await settle()
-        rig.hub.on_reply = None
-        assert [task.result() for task in answers] == ["accepted"]
-        assert client.prompts == ["first", "second"] and rig.sessions.state(sid) == "working"
-        client.send(result(client.session_id, "two"))
-        await settle()
-        reply = rig.hub.last_reply(sid)
-        assert reply is not None and reply.body["command_id"] == second and reply.body["message"] == "two"
-        assert client.prompts == ["first", "second", "/effort high"] and rig.sessions.state(sid) == "idle"
-        await rig.sessions.shutdown()
-    run(scenario)
-
-
-def test_own_effort_replaces_the_waiting_effort(root: Path) -> None:
-    """/effort of the session is newer than an effort that waits: the session does not send the older value."""
-    async def scenario() -> None:
-        rig = Rig(root)
-        rig.behaviour.answer = no_result
-        sid = await rig.create()
-        await rig.command(sid, "/effort low")
-        await rig.sessions.apply_setting("claude.effort", "high", "other-session")   # waits: the session is working
-        client = rig.clients[0]
-        client.send(result(client.session_id, "Set effort level to low"))
-        await settle()
-        assert client.prompts == ["/effort low"] and rig.sessions.state(sid) == "idle"
-        assert rig.set_by == [("claude.effort", sid)] and rig.config["claude.effort"] == "low"
-        await rig.sessions.apply_setting("claude.effort", "high", sid)               # the origin gets no command
-        await settle()
-        assert client.prompts == ["/effort low"]
-        await rig.sessions.apply_setting("claude.effort", "high")                    # no origin: each session
-        await settle()
-        assert client.prompts == ["/effort low", "/effort high"]
-        await rig.sessions.shutdown()
-    run(scenario)
-
-
-def test_crash_during_a_setting_sends_no_command_notice(root: Path) -> None:
-    async def scenario() -> None:
-        rig = Rig(root)
-        rig.behaviour.answer = no_result
-        sid = await rig.create()
-        sub = await rig.subscribe(sid)
-        await rig.sessions.apply_setting("claude.effort", "high")
-        assert rig.clients[0].prompts == ["/effort high"]
-        rig.clients[0].crash()
-        await rig.timer.advance(1)
-        items = drain(sub)
-        assert texts(items) == [NOTICE_CRASHED, NOTICE_RESUMED]
-        assert all(body["command_id"] is None for body in notices(items))
-        assert [name for name, _ in items if name == "state"] == ["state"]      # only the first event
         await rig.sessions.shutdown()
     run(scenario)
 

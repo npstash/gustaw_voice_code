@@ -19,7 +19,7 @@ from claude_code_server import api as api_module
 from claude_code_server import settings
 from claude_code_server import workspace as workspace_module
 from claude_code_server.app import LogForwardHandler, serve
-from claude_code_server.catalogue import ChatInfo, ChatStoreError, decode_tag
+from claude_code_server.catalogue import ChatInfo, ChatStoreError, Tag, decode_tag
 from claude_code_server.git_credential import answer
 from claude_code_server.language import ReplyLanguage
 from claude_code_server.session import claude_env, looks_like_auth_failure
@@ -837,42 +837,38 @@ def test_workspace_root_keeps_the_start_value_until_restart(tmp_path: Path) -> N
     assert status == 201 and field(body, "workspace_path").startswith(str(Path(root).resolve()))
 
 
-def test_model_and_effort_apply_to_each_open_session(tmp_path: Path) -> None:
+def test_model_and_effort_change_only_the_default(tmp_path: Path) -> None:
+    """Decision M2a: PUT /config does not change the open sessions. New processes use the new values."""
     behaviour = Behaviour()
-
-    def respond(client: FakeClient, prompt: str) -> list[Message]:
-        sid = client.session_id
-        if prompt.startswith("/effort"):
-            return [init(sid), result(sid, f"Set effort level to {prompt.split()[1]} (this session only)")]
-        return [init(sid), result(sid, "ok")]
-
-    behaviour.answer = respond
+    behaviour.answer = answer_with("ok")
 
     async def scenario() -> tuple[list[FakeClient], dict[str, str], list[Event]]:
         async with Harness(tmp_path, behaviour) as h:
-            first, second = await h.create("x"), await h.create("y")
+            first = await h.create("x")
             one = await h.session_stream(first)
-            await h.session_stream(second)
+            await h.idle(first)
             applied: dict[str, str] = {}
             for key, value in (("claude.model", "sonnet"), ("claude.effort", "high")):
                 status, body = await h.call("PUT", f"/config/{key}", {"value": value})
                 assert status == 200, body
                 applied[key] = field(body, "applied")
-            await h.idle(first)
-            await h.idle(second)
             await asyncio.sleep(0.1)
+            second = await h.create("y")
+            await h.session_stream(second)
+            await h.idle(second)
             return list(behaviour.clients), applied, [e for e in one.events if e[0] in ("reply", "state")]
 
     clients, applied, events = run(scenario())
     assert applied == {"claude.model": "now", "claude.effort": "now"}
     assert len(clients) == 2
-    for client in clients:
-        assert client.models == ["sonnet"] and client.prompts == ["/effort high"]
-    assert events == [events[0]]                          # no reply and no state change for a setting
+    assert clients[0].models == [] and clients[0].prompts == []
+    assert (clients[0].options.model, clients[0].options.effort) == ("opus", "medium")
+    assert (clients[1].options.model, clients[1].options.effort) == ("sonnet", "high")
+    assert events == [events[0]]                          # no reply and no state change
 
 
-def test_slash_setting_reaches_the_other_sessions_not_the_origin(tmp_path: Path) -> None:
-    """/effort typed in a session: the other open sessions get it. The origin session gets it only one time."""
+def test_slash_setting_changes_its_session_and_the_default(tmp_path: Path) -> None:
+    """Decision M3: /effort typed in a session changes its tag and the configuration, not the other sessions."""
     behaviour = Behaviour()
 
     def respond(client: FakeClient, prompt: str) -> list[Message]:
@@ -883,7 +879,7 @@ def test_slash_setting_reaches_the_other_sessions_not_the_origin(tmp_path: Path)
 
     behaviour.answer = respond
 
-    async def scenario() -> list[FakeClient]:
+    async def scenario() -> tuple[list[FakeClient], str, JsonValue, Tag | None]:
         async with Harness(tmp_path, behaviour) as h:
             first, second = await h.create("x"), await h.create("y")
             await h.session_stream(first)
@@ -893,14 +889,18 @@ def test_slash_setting_reaches_the_other_sessions_not_the_origin(tmp_path: Path)
             await h.idle(first)
             await asyncio.sleep(0.2)
             await h.idle(second)
-            return list(behaviour.clients)
+            record = await h.server.catalogue.get(first)
+            assert record is not None and record.claude_session_id is not None
+            tag = decode_tag(h.store.chats[record.claude_session_id].tag)
+            return list(behaviour.clients), first, h.config.get("claude.effort"), tag
 
-    clients = run(scenario())
-    by_session = {client.session_id: client for client in clients}
+    clients, first, effort, tag = run(scenario())
     assert len(clients) == 2
-    origin = next(client for client in clients if client.prompts and client.prompts[0] == "/effort high")
+    origin = next(client for client in clients if client.prompts == ["/effort high"])
     other = next(client for client in clients if client is not origin)
-    assert origin.prompts == ["/effort high"] and other.prompts == ["/effort high"], by_session.keys()
+    assert other.prompts == [] and other.models == []
+    assert effort == "high"
+    assert tag is not None and tag.session == first and tag.effort == "high" and tag.model is None
 
 
 def test_slash_commands_have_no_prefix_done_and_unknown(tmp_path: Path) -> None:

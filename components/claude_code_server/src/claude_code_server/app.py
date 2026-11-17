@@ -122,7 +122,6 @@ class Server:
         self.version = gitinfo.version(git_folder)
         self._vault_home = vault_home if vault_home is not None else self._find_vault_home
         self._detector_factory = detector_factory
-        self._tasks: set[asyncio.Task[None]] = set()
         self.hub = EventHub(lambda: config.get_float("server.reply_replay_s"))
         # The catalogue logs an ERROR if WORKSPACE_ROOT is not usable (decision B4).
         self.catalogue = Catalogue(store, self.values.get_str("server.workspace_root"))
@@ -157,25 +156,15 @@ class Server:
         return value
 
     async def set_config(self, key: str, value: JsonValue) -> JsonValue:
-        """Save a value from ``PUT /config/{key}``. A model or an effort goes to each open session."""
-        value = self._store(key, value)
-        await self.sessions.apply_setting(key, value)
-        return value
+        """Save a value from ``PUT /config/{key}``.
 
-    def keep_config(self, key: str, value: JsonValue, origin: str) -> JsonValue:
-        """Save a value that the session ``origin`` got from a slash command. The same path as ``set_config``.
-
-        The session ``origin`` has the value already: the open sessions get it, but not this one.
-
-        The callback has no ``await``: the task that applies the value to the open sessions
-        runs in the background.
+        A model or an effort is only the default of new sessions. The open sessions keep their values (M2a).
         """
-        value = self._store(key, value)
-        if key in ("claude.model", "claude.effort"):
-            task = asyncio.get_running_loop().create_task(self.sessions.apply_setting(key, value, origin))
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
-        return value
+        return self._store(key, value)
+
+    def keep_config(self, key: str, value: JsonValue) -> JsonValue:
+        """Save the value of a ``/model`` or ``/effort`` slash command as the default of new sessions (M3)."""
+        return self._store(key, value)
 
     def request_exit(self, code: int) -> None:
         if self._exit is not None and not self._exit.done():
@@ -209,7 +198,7 @@ class Server:
             self.hub.close_agent_streams()
             # End the session streams too. Else the cleanup of the runner waits for them and then breaks them.
             self.api.close_streams()
-            for task in [*tasks, *self._tasks]:
+            for task in tasks:
                 task.cancel()
             await self.sessions.shutdown()
             await runner.cleanup()
