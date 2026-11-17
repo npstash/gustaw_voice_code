@@ -44,7 +44,7 @@ Voice Code is a submodule of the repository `personal_workspace`. It needs the r
 | `target_machine` | The hardware of the target machine (section 9.1). The time limits of QAS.md apply only there. | QAS-001, QAS-002, QAS-015 |
 | `target_models` | The model files of the voice client. | QAS-002, QAS-014, QAS-015 |
 | `target_audio` | The audio service. | QAS-001 |
-| `target_agent` | A real agent behind the Agent Broker. | The tests of the agent client with a real agent |
+| `target_broker` | The real Agent Broker. A test with it needs an agent behind it, but the mark names only the direct dependency. | The tests of the agent client with the real Agent Broker |
 
 - `run.sh qas` runs the tests with the mark `target` of the voice client in its container.
 - `-m target_<element>` selects the tests of one element.
