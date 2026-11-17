@@ -1,10 +1,10 @@
 # ADR-20261115-service_split: Use an agent broker and an audio service; move the Claude server to its own project
 
-- ADL entry: `20261115-01` to `20261115-27`, `20261117-09` to `20261117-13` in [ADL.md](../ADL.md)
+- ADL entry: `20261115-01` to `20261115-27`, `20261117-09` to `20261117-14` in [ADL.md](../ADL.md)
 - Name: Nestor
 - Commit: 40d86ef1d4e4
 - Status: Accepted
-- Changed: 2026-11-17. The Claude server moves to its own project `gustaw_claude_server` (ADL `20261117-09` to `20261117-13`).
+- Changed: 2026-11-17. The Claude server moves to its own project `gustaw_claude_server` (ADL `20261117-09` to `20261117-14`).
 
 ## Context
 
@@ -99,7 +99,7 @@ The Claude server becomes an agent behind the broker.
 
 - It leaves voice_code. It is the project `gustaw_claude_server`, in the private repository `npstash/gustaw_claude_server`.
 - Only the Agent Broker calls it. voice_code knows it only as the agent `claude` of the broker.
-- Its component `common` holds copies of the modules of `common` of voice_code that it uses.
+- It has no components. It does not use or copy `common` of voice_code. It implements each function that it needs. `common` is only a reference.
 - It finds the Agent Broker through its own `dependencies.txt`. The broker gives it only the schema file.
 
 - It implements the agent API of the Agent Broker (DESIGN of the Agent Broker, section 6.2). The schema file comes from the submodule. The copy in `common` is removed.

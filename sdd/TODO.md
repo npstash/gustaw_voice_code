@@ -74,9 +74,9 @@ Each item is one work package in voice_code. The steps are the "Order of the imp
 ### Step 3: move of the Claude server to gustaw_claude_server
 
 - Make the private repository `npstash/gustaw_claude_server`. Add it as the submodule `projects/gustaw/gustaw_claude_server` of the workspace.
-- Move the component `claude_code_server` with its tests. Keep its git history if possible.
-- Copy into a component `common` of the new project the modules of `common` of voice_code that the server uses: `config`, `jsontypes`, `vault`, `dependencies`. Do not change the copy of `dependencies.py`.
-- Check if the new project needs its `common`, and if it needs each module of it. Remove what it does not need.
+- Move the code and the tests of the component `claude_code_server` to the root of the new project. The project has no components. Keep the git history if possible.
+- Do not copy `common` of voice_code. Implement in the project each function that the server needs from it: configuration, logs, vault access, JSON types, the message schema, SSE, git information. Use `common` only as a reference.
+- Find the submodules with a copy of `submodule-dependencies.py` of maya-agent-kit (rule submodule-dependencies).
 - `dependencies.txt` of the new project: maya-agent-kit, `vault-claude_server`, `gustaw_agent_broker`.
 - `compose.yaml` and `update.sh` of the new project, as in the Agent Broker. The container name stays `claude_code_server`. The workspaces stay in the host folder `~/repos/claude-code`, at a path relative to the project folder.
 - The image build takes only the schema of the Agent Broker. CI fails until the private broker repository is available to CI.

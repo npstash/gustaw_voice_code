@@ -350,3 +350,4 @@
 - 20261117-11 Nestor 4c2ed2b33bf5 gustaw_claude_server holds copies of the modules of common of voice_code that the Claude server uses
 - 20261117-12 Nestor 4c2ed2b33bf5 gustaw_claude_server has its own Compose file and update.sh; the voice_code Compose file holds only the voice client
 - 20261117-13 Nestor 4c2ed2b33bf5 The move of the Claude server is step 3 of the implementation, before the agent client of the voice client
+- 20261117-14 Nestor 69c090bb9763 gustaw_claude_server has no components and does not copy common of voice_code; it implements each function that it needs and uses common only as a reference
