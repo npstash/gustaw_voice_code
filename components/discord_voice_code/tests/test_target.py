@@ -1,7 +1,7 @@
-"""Tests on the target machine with the real models (QAS.md: QAS-001, QAS-002, QAS-014, QAS-015).
+"""Tests with the real models (QAS.md: QAS-001, QAS-002, QAS-014, QAS-015). Marks: DESIGN.md, section 9.4.
 
 Run them in the container of the voice client: run.sh qas. They need the model files
-(the first start of the bot downloads them) and the GPU. They use no Discord and no server.
+(the first start of the bot downloads them). The time tests also need the target machine. They use no Discord and no server.
 Each test writes its measured values to .local_assets/qas/report.json. A time test repeats
 the measure and compares the median with the limit; the report also gives the maximum.
 """
@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.target
+pytestmark = [pytest.mark.target, pytest.mark.target_models]
 pytest.importorskip("numpy")           # CI has no audio libraries (DESIGN.md, section 9.4)
 
 import numpy as np  # noqa: E402
@@ -132,11 +132,13 @@ def engines() -> Engines:
     return Engines(conf, transcriber, voices, vad, load_s)
 
 
+@pytest.mark.target_machine
 def test_qas_015_start_time(engines: Engines) -> None:
     record("QAS-015 load_s", round(engines.load_s, 2))
     assert engines.load_s <= START_MAX
 
 
+@pytest.mark.target_machine
 @pytest.mark.parametrize("language", LANGUAGES)
 @pytest.mark.parametrize("seconds", [SAMPLE_SPEECH_SHORT, SAMPLE_SPEECH_LENGTH])
 def test_qas_001_speech_to_command(engines: Engines, language: str, seconds: float) -> None:
@@ -157,6 +159,7 @@ def test_qas_001_speech_to_command(engines: Engines, language: str, seconds: flo
     assert median <= SPEECH_TO_COMMAND_MAX
 
 
+@pytest.mark.target_machine
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_qas_002_reply_to_speech(engines: Engines, language: str) -> None:
     voices = engines.voices

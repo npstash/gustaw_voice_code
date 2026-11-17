@@ -2,8 +2,8 @@
 
 Each test asserts the correct behaviour. It fails today, thus it has ``xfail(strict=True)``
 (owner decision R1b). After a fix, the test passes and the strict mark fails the run. Then remove the mark.
-The test of the user settings of Claude Code has the mark ``target`` and no xfail mark: it passed with Claude Code 2.1.281.
-Run it with ``run.sh test -m target``.
+The test of the user settings of Claude Code has the marks ``target`` and ``target_claude`` (DESIGN.md, section 9.4).
+It has no xfail mark: it passed with Claude Code 2.1.281. Run it with ``run.sh test -m target``.
 """
 from __future__ import annotations
 
@@ -172,6 +172,7 @@ def put_token(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.target
+@pytest.mark.target_claude
 def test_model_command_leaves_the_user_settings_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Start the real Claude Code with a new test HOME. Send ``/model haiku``. The settings keep their model.
 

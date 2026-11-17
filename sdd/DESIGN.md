@@ -738,7 +738,7 @@ How the server sees the end of a command:
 | `empty_reply` | Claude gave no answer. | Claude nie dał odpowiedzi. |
 | `error` | Error. | Błąd. |
 
-The implementation adds the key and the texts of the message for a command that the owner check rejects (REQ-143, [TODO.md](TODO.md), step 8).
+The implementation adds the key and the texts of the message for a command that the owner check rejects (REQ-143, [TODO.md](TODO.md), step 9).
 
 ### 8.5 Configuration files
 
@@ -910,7 +910,19 @@ flowchart TD
 - CI (GitHub Actions of the repository voice_code) tests the Claude server, `common` and the server layer of the voice client. It checks out the public repository `maya-agent-kit` in the layout of section 9.5. It uses a fake SDK client, a fake server and fake secrets (QAS-013).
 - The repository of the Agent Broker is private. CI skips the tests that need the files of the Agent Broker: the client library and the schema.
 - Tests of the voice logic have the pytest mark `voice`. CI does not run them.
-- The tests on the target machine have the pytest mark `target`: `run.sh qas` runs them in the voice client container (QAS-001, QAS-002, QAS-014, QAS-015). QAS-001 needs the audio service. Their samples are in `components/discord_voice_code/tests/fixtures/audio/`.
+- A test that needs an element of the target environment has the pytest mark `target`. `run.sh test` and CI do not run these tests.
+- Each such test also has a mark `target_<element>` for each element that it needs. A test can need more than one element.
+
+| Mark | Element | Tests |
+| --- | --- | --- |
+| `target_machine` | The hardware of the target machine (section 9.1). The time limits of QAS.md apply only there. | QAS-001, QAS-002, QAS-015 |
+| `target_models` | The model files of the voice client. | QAS-002, QAS-014, QAS-015 |
+| `target_audio` | The audio service. | QAS-001 |
+| `target_agent` | A real agent behind the Agent Broker. | The tests of the agent client with a real agent |
+
+- `run.sh qas` runs the tests with the mark `target` of the voice client in its container.
+- `-m target_<element>` selects the tests of one element.
+- The samples of the QAS tests are in `components/discord_voice_code/tests/fixtures/audio/`.
 - The audio of Discord is tested by hand, with the bot in Discord.
 
 ### 9.5 Images
