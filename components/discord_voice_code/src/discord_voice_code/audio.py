@@ -1,4 +1,4 @@
-"""Audio formats (DESIGN.md, section 5.2).
+"""Audio formats.
 
 Discord gives and takes 48 kHz stereo 16-bit PCM. The models use 16 kHz mono.
 """

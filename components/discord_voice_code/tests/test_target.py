@@ -1,4 +1,4 @@
-"""Tests with the real models (QAS.md: QAS-001, QAS-002, QAS-014, QAS-015). Marks: README.md, "Tests".
+"""Tests with the real models.
 
 Run them in the container of the voice client: run.sh qas. They need the model files
 (the first start of the bot downloads them). The time tests also need the target machine. They use no Discord and no server.
@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 pytestmark = [pytest.mark.target, pytest.mark.target_models]
-pytest.importorskip("numpy")           # CI has no audio libraries (README.md, "Tests")
+pytest.importorskip("numpy")           # CI has no audio libraries
 
 import numpy as np  # noqa: E402
 from voice_code_common.config import ConfigFile  # noqa: E402
@@ -32,7 +32,7 @@ AUDIO = Path(__file__).parent / "fixtures" / "audio"
 REPORT = settings.LOCAL_DIR / "qas" / "report.json"
 RATE = 16000
 
-# QAS.md and SRS.md, default values
+# The default values of the limits
 SPEECH_TO_COMMAND_MAX = 2.0
 SAMPLE_SPEECH_SHORT = 10.0
 SAMPLE_SPEECH_LENGTH = 30.0
@@ -112,7 +112,7 @@ class Engines:
 
 @pytest.fixture(scope="module")
 def engines() -> Engines:
-    """Load all models as the bot does (REQ-006). The time is QAS-015."""
+    """Load all models as the bot does, and measure the time."""
     conf = settings.load()
     plan = ModelPlan(conf.get, settings.MODELS_DIR)
     missing = [name for name in plan.names() if not plan.folder(name).is_dir()]

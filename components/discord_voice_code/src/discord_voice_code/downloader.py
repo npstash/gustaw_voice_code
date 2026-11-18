@@ -1,4 +1,4 @@
-"""The model downloader (SRS.md, REQ-077; DESIGN.md, section 8.4).
+"""The model downloader.
 
 A model is one of:
 
@@ -187,7 +187,7 @@ async def fetch(http: aiohttp.ClientSession, model_file: ModelFile, folder: Path
 
     A download goes to "<name>.download". The rename to "<name>" and the marker
     "<name>.done" follow only a complete download. If the size is not known, the local
-    file is used only with a correct marker (SRS.md, REQ-077).
+    file is used only with a correct marker.
     """
     target = path_of(folder, model_file)
     target.parent.mkdir(parents=True, exist_ok=True)

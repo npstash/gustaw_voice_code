@@ -1,4 +1,4 @@
-"""Which models the configuration uses, and where their files are (SRS.md, REQ-006 and REQ-077)."""
+"""Which models the configuration uses, and where their files are."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -11,7 +11,7 @@ LANGUAGES = ("en", "pl")
 
 
 class ModelPlan:
-    """The models of each stage and language. All of them load at start (REQ-006)."""
+    """The models of each stage and language. All of them load at start."""
 
     def __init__(self, conf_get: Callable[[str], JsonValue], models_dir: Path):
         self.get = conf_get

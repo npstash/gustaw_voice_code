@@ -1,4 +1,4 @@
-"""The three sounds of the bot, made in code (SRS.md, REQ-029 to REQ-032).
+"""The three sounds of the bot, made in code.
 
 Sound 1: the bot starts to listen. Two rising tones.
 Sound 2: the bot ends the utterance and starts to work. One low falling tone.

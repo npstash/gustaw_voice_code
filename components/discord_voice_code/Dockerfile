@@ -1,4 +1,4 @@
-# Image of the voice client (DESIGN.md, section 9.4).
+# Image of the voice client.
 # The build context is .local_assets/build/ of this component: the launcher fills it with
 # git archive of voice_code and of maya/tools/auth, in the layout of the workspace.
 FROM ubuntu:26.04
@@ -12,7 +12,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PIP_NO_CACHE_DIR=1 \
     PATH=/opt/venv/bin:$PATH
 
-# Python, Opus for Discord voice, and the Intel GPU runtime for OpenVINO (DESIGN.md, section 9.3).
+# Python, Opus for Discord voice, and the Intel GPU runtime for OpenVINO.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 python3-venv ca-certificates git libopus0 \
         libze1 libze-intel-gpu1 intel-opencl-icd ocl-icd-libopencl1 \

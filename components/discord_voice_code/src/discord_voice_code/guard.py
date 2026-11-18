@@ -1,4 +1,4 @@
-"""The guard phrase (SRS.md, REQ-021).
+"""The guard phrase.
 
 The raw text must end with the guard phrase. The check ignores case, spaces and
 the punctuation that Whisper puts at the end. There is no other tolerance.

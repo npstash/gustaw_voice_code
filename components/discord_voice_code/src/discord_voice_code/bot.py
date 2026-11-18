@@ -1,6 +1,6 @@
-"""The Discord bot: the audio layer and the maintenance channels (DESIGN.md, section 5.2).
+"""The Discord bot: the audio layer and the maintenance channels.
 
-The bot has three states: Listening, Working and Speaking (DESIGN.md, section 8.1).
+The bot has three states: Listening, Working and Speaking.
 It records speech only in the Listening state.
 """
 from __future__ import annotations
@@ -63,7 +63,7 @@ class VoiceBot:
         self.discord = discord
         self.Downmixer = Downmixer
         self.conf = conf
-        # The keys that apply only after Restart bot keep their start values (DESIGN.md, section 8.4).
+        # The keys that apply only after Restart bot keep their start values.
         self.values = cfg.StartValues(conf, settings.applies_at_restart)
         self.get = self.values.get
         self.secrets = secrets
@@ -106,7 +106,7 @@ class VoiceBot:
         self._current: tuple[str, str] | None = None     # (command ID, text)
         self._command_done: asyncio.Event = asyncio.Event()
         self._unreachable_spoken = False
-        self._delivering = 0                 # commands in delivery (SRS.md, REQ-027)
+        self._delivering = 0                 # commands in delivery
         self._hourglass: set[int] = set()    # the IDs of the typed messages that show the hourglass
         self._reaction_lock = asyncio.Lock()
         self._vc: VoiceClient | None = None
@@ -187,7 +187,7 @@ class VoiceBot:
         return await asyncio.to_thread(self.voices.speak, text, language)
 
     def load_models(self) -> None:
-        """Load all models before the bot connects (SRS.md, REQ-006; QAS-015)."""
+        """Load all models before the bot connects."""
         started = time.monotonic()
         self.transcriber.load()
         self.voices.load({lang: self.plan.file(self.plan.voice_name(lang), ".onnx") for lang in LANGUAGES})
@@ -195,7 +195,7 @@ class VoiceBot:
         log_watchdog.info("All models loaded in %.1f s", time.monotonic() - started)
 
     def _set_language(self, language: str) -> None:
-        """The current language: the language of the last reply (SRS.md, REQ-002 and REQ-044)."""
+        """The current language: the language of the last reply."""
         self.language = language
         self.feedback.language = language
 
@@ -297,7 +297,7 @@ class VoiceBot:
             await self.feedback.sound(sounds.sent_sound())
 
     async def _react(self, msg: Message | None) -> None:
-        """Feedback for a typed command that the server accepted (SRS.md, REQ-045)."""
+        """Feedback for a typed command that the server accepted."""
         if msg is None:
             return
         try:
@@ -306,11 +306,11 @@ class VoiceBot:
             log_server.warning("The reaction was not added: %s", exc)
 
     def _delivery_text(self, reason: str, final: bool) -> str:
-        """The reason of a delivery failure, then "please wait" or "delivery failed" (SRS.md, REQ-027)."""
+        """The reason of a delivery failure, then "please wait" or "delivery failed"."""
         return f"{message(reason, self.language)} {message('delivery_failed' if final else 'retrying', self.language)}"
 
     async def _set_hourglass(self, msg: Message | None, on: bool) -> None:
-        """Show or remove the hourglass of a typed command that waits for the busy server (SRS.md, REQ-045)."""
+        """Show or remove the hourglass of a typed command that waits for the busy server."""
         if msg is None:
             return
         key = getattr(msg, "id", None) or id(msg)
@@ -371,7 +371,7 @@ class VoiceBot:
         self._update_state()
         if not self._unreachable_spoken:
             self._unreachable_spoken = True
-            # A command in delivery speaks the reason itself (SRS.md, REQ-027 and REQ-042).
+            # A command in delivery speaks the reason itself.
             if not self._delivering:
                 asyncio.get_running_loop().create_task(self.feedback.say_key("unreachable"))
 
@@ -394,9 +394,9 @@ class VoiceBot:
                 self._current = None
 
     def _server_log(self, body: JsonObject) -> None:
-        """A server log line (SRS.md, REQ-087): to the log channel only, not to the bot log file.
+        """A server log line: to the log channel only, not to the bot log file.
 
-        An ERROR line is also a status for the status cues (section 13.4). Other levels are never spoken.
+        An ERROR line is also a status for the status cues. Other levels are never spoken.
         """
         level = text_of(body, "level")
         record = logging.makeLogRecord({
@@ -432,7 +432,7 @@ class VoiceBot:
             self._update_state()
 
     async def _post_reply(self, body: JsonObject) -> None:
-        """Write the reply into the text channel (SRS.md, REQ-050).
+        """Write the reply into the text channel.
 
         Do this also when the bot is not in the voice channel.
         """
@@ -608,7 +608,7 @@ class VoiceBot:
             text = msg.content.strip()
             if not text:
                 return
-            # Accept typed commands in each state (SRS.md, REQ-045 and REQ-053). They wait in the queue.
+            # Accept typed commands in each state. They wait in the queue.
             log_server.info("Typed command: %s", text)
             if self.server.state == "working":
                 await self._set_hourglass(msg, True)
@@ -654,7 +654,7 @@ class VoiceBot:
 
 
 def fetch_models(conf: cfg.ConfigFile, secrets: vault.Secrets) -> int:
-    """Download the missing model files (SRS.md, REQ-077). Return 0, or 1 if a file is not available."""
+    """Download the missing model files. Return 0, or 1 if a file is not available."""
     plan = ModelPlan(conf.get, settings.MODELS_DIR)
     try:
         asyncio.run(downloader.fetch_all(conf.get("models"), plan.names(), settings.MODELS_DIR,
@@ -666,7 +666,7 @@ def fetch_models(conf: cfg.ConfigFile, secrets: vault.Secrets) -> int:
 
 
 def download_main() -> int:
-    """Only the model download: run.sh download (INSTRUCTIONS.md, section 7)."""
+    """Only the model download: run.sh download."""
     try:
         conf = settings.load()
     except cfg.ConfigError as exc:

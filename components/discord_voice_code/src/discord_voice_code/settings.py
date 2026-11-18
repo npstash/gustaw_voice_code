@@ -1,4 +1,4 @@
-"""The configuration of the voice client (DESIGN.md, section 8.4)."""
+"""The configuration of the voice client."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -19,7 +19,7 @@ COMPONENTS = ("watchdog", "voice_capture", "segmenter", "transcription",
               "server_client", "feedback", "downloader")
 LANGUAGES = ("en", "pl")
 
-# A change of these keys from the configuration menu applies at once (DESIGN.md, section 8.4).
+# A change of these keys from the configuration menu applies at once.
 # The bot reads all other keys from StartValues: a change applies only after Restart bot.
 LIVE_PREFIXES = (
     "discord.text_channel_id",
@@ -109,7 +109,7 @@ MODEL_KEYS = ("transcription.models.accurate", "transcription.models.fast", "vad
 
 
 def load(path: Path = CONFIG_FILE, local_path: Path | None = LOCAL_CONFIG) -> cfg.ConfigFile:
-    """Load the default values and the local values of this machine (REQ-101)."""
+    """Load the default values and the local values of this machine."""
     conf = cfg.ConfigFile(path, VALIDATORS, local_path=local_path)
     check_models(conf)
     return conf

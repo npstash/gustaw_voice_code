@@ -1,4 +1,4 @@
-"""Find the start and the end of an utterance (SRS.md, REQ-015 and REQ-016).
+"""Find the start and the end of an utterance.
 
 An utterance starts at the first speech frame, with PRE_SPEECH_AUDIO before it.
 It ends at the first of: no speech for ``silence_timeout_ms`` (time without audio
@@ -19,9 +19,9 @@ from voice_code_common import logs
 
 log = logs.get("segmenter")
 RATE = 16000
-FRAME_MS = 32                         # DESIGN.md, VAD_FRAME
+FRAME_MS = 32
 FRAME_BYTES = RATE * FRAME_MS // 1000 * 2
-PRE_SPEECH_MS = 300                   # SRS.md, PRE_SPEECH_AUDIO
+PRE_SPEECH_MS = 300
 
 
 @dataclass

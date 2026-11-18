@@ -1,4 +1,4 @@
-"""Send the log lines to the Discord log channel (SRS.md, REQ-087).
+"""Send the log lines to the Discord log channel.
 
 Group lines into messages of up to 2000 characters. Send a message at most
 every 2 seconds. Keep the lines that wait, also from before the Discord connection.

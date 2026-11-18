@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the systemd start units of both launchers (SRS.md, REQ-069 and REQ-070; DESIGN.md, section 9.2).
+# Install the systemd start units of both launchers.
 # Run this script by hand, as the account that runs Voice Code. It shows the units and asks before
 # it installs them. It needs sudo. Record the change in nuc15_changes.md.
 set -euo pipefail

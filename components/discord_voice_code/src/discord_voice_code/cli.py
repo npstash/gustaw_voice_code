@@ -1,4 +1,4 @@
-"""Command-line mode of the voice client (SRS.md, section 4.3).
+"""Command-line mode of the voice client.
 
 Read one command from each line of standard input. Send it with the mode text.
 Print each server event as one line: the event type, a space, the JSON body.

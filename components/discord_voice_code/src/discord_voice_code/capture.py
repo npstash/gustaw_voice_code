@@ -1,4 +1,4 @@
-"""Voice capture with Pycord (DESIGN.md, section 5.2).
+"""Voice capture with Pycord.
 
 Pycord calls the sink from its own thread. The sink gives each chunk of
 48 kHz stereo PCM to the event loop of the bot.

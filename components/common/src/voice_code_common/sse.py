@@ -1,7 +1,7 @@
 """Server-Sent Events: encode on the server, decode on the client.
 
 Each event has the field ``event`` (the type) and one ``data`` line with a JSON body.
-Events have no ``id`` (DESIGN.md, section 8.2).
+Events have no ``id``.
 """
 from __future__ import annotations
 

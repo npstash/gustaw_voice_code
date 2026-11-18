@@ -1,4 +1,4 @@
-"""The server layer of the voice client (DESIGN.md, sections 5.2 and 6.1).
+"""The server layer of the voice client.
 
 Commands, the event stream, reconnects and the calls to the server API.
 This module loads no Discord library, no audio library and no model.
@@ -21,7 +21,7 @@ log = logs.get("server_client")
 
 EventHandler = Callable[[str, JsonObject], Awaitable[None] | None]
 
-DELIVERY_TIMEOUT_S = 30.0      # DELIVERY_TIMEOUT (SRS.md, REQ-027)
+DELIVERY_TIMEOUT_S = 30.0      # DELIVERY_TIMEOUT
 DELIVERY_NOTICE_S = 5.0        # DELIVERY_NOTICE_INTERVAL
 RETRY_PAUSE_S = 1.0
 # The reason of a delivery failure for each state that the client knows.
@@ -159,7 +159,7 @@ class ServerClient:
             log.info("Reply (%s): %s", body["language"], body["message"])
         elif event == "notice":
             log.info("Notice (%s): %s", body["kind"], body["text"])
-        # A "log" event is not logged here: the server keeps its own log file (SRS.md, REQ-087).
+        # A "log" event is not logged here: the server keeps its own log file.
         if self.on_event is not None:
             result = self.on_event(event, body)
             if asyncio.iscoroutine(result):
@@ -190,14 +190,14 @@ class ServerClient:
         timeout_s: float = DELIVERY_TIMEOUT_S,
         notice_s: float = DELIVERY_NOTICE_S,
     ) -> str:
-        """Send one command. Return its ID (SRS.md, REQ-027).
+        """Send one command. Return its ID.
 
         Send only when the server reports idle. Try again until ``timeout_s`` ends.
         A retry sends the same command with the same ID. ``on_wait(reason)`` is
         called every ``notice_s`` while the command waits. At the end of ``timeout_s``,
         raise DeliveryFailed with the last reason.
 
-        With ``on_queued`` (typed commands, SRS.md, REQ-045), a busy server does not
+        With ``on_queued``, a busy server does not
         count: the command waits in a queue with no time limit. ``on_queued(True)`` is
         called when the command starts to wait for the busy server, ``on_queued(False)``
         when it stops. If the reason changes from busy, a new ``timeout_s`` starts.

@@ -32,7 +32,7 @@ def git_commit(folder: Path) -> str:
 
 
 def version(folder: Path) -> str:
-    """The commit ID, the commit date and the commit subject, for the start line (SRS.md, REQ-087).
+    """The commit ID, the commit date and the commit subject, for the start line.
 
     In a Docker image the build gives the date and the subject in VOICE_CODE_COMMIT_DATE and
     VOICE_CODE_COMMIT_SUBJECT. The subject has a maximum of COMMIT_SUBJECT_MAX characters.

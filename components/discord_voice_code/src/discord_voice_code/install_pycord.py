@@ -1,4 +1,4 @@
-"""Install Pycord from the GitHub archive of pull request 3159 (DESIGN.md, section 9.3).
+"""Install Pycord from the GitHub archive of pull request 3159.
 
 The archive at this commit has two problems:
 - It has no git data, so setuptools-scm cannot find the version. Give the version.

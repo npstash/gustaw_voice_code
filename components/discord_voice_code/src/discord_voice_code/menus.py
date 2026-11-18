@@ -1,4 +1,4 @@
-"""The command channel (SRS.md, section 2.2 and UI-02).
+"""The command channel.
 
 Each output ends with the numbered list of the available commands.
 The bot sends the text of ``handle()`` to the channel.

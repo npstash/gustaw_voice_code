@@ -1,4 +1,4 @@
-"""The messages of the agent API of the Claude server (DESIGN.md, section 8.2).
+"""The messages of the agent API of the Claude server.
 
 The schema is the file messages.schema.json of the Agent Broker. This project keeps no copy.
 The file is in the Agent Broker folder that dependencies.txt finds. If the folder is missing,

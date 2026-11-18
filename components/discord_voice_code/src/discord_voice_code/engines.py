@@ -1,7 +1,7 @@
-"""The model engines: transcription, speech and voice activity detection (DESIGN.md, section 5.2).
+"""The model engines: transcription, speech and voice activity detection.
 
 Each engine is behind a small interface. All models load at start and stay in
-memory (SRS.md, REQ-006). The libraries are imported only here.
+memory. The libraries are imported only here.
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ feedback_log = logs.get("feedback")
 segmenter_log = logs.get("segmenter")
 
 VAD_RATE = 16000
-VAD_FRAME = 512          # samples: 32 ms at 16 kHz (DESIGN.md, VAD_FRAME)
+VAD_FRAME = 512          # samples: 32 ms at 16 kHz
 VAD_CONTEXT = 64         # samples of the frame before, that Silero needs
 
 
@@ -50,11 +50,11 @@ class VoiceSynthesizer(Protocol):
 
 
 class WhisperTranscriber:
-    """Whisper through OpenVINO GenAI (DESIGN.md, section 5.2, "Transcription").
+    """Whisper through OpenVINO GenAI.
 
     Two models stay loaded. An utterance of up to ``switch_s`` seconds goes to the
-    accurate model, a longer one to the fast model (REQ-023). Whisper detects the
-    language (REQ-007). The vocabulary prompt goes with each call (REQ-022).
+    accurate model, a longer one to the fast model. Whisper detects the
+    language. The vocabulary prompt goes with each call.
     """
 
     def __init__(self, accurate_dir: Path, fast_dir: Path, device: str, switch_s: float, prompt: str,
@@ -102,7 +102,7 @@ class WhisperTranscriber:
 
 
 class PiperVoices:
-    """Piper voices: one for each language, all in memory (REQ-006)."""
+    """Piper voices: one for each language, all in memory."""
 
     def __init__(self) -> None:
         self._voices: dict[str, PiperVoice] = {}

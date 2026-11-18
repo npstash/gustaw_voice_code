@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The launcher on the host (DESIGN.md, sections 7.4 and 9.4; SRS.md, REQ-071 to REQ-075).
+# The launcher on the host.
 #   launcher.sh <part>               the loop: git pull, image build, container run, exit code
 #   launcher.sh <part> cli           one run of the command-line mode in the container (voice client)
 #   launcher.sh <part> qas [args]    one run of the tests on the target machine in the container (voice client)
@@ -11,7 +11,7 @@
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 project="$(dirname "$here")"                       # the voice_code folder
-# The repositories maya-agent-kit, vault-voice_code and gustaw_agent_broker: dependencies.txt (rule submodule-dependencies of maya-agent-kit).
+# The repositories maya-agent-kit, vault-voice_code and gustaw_agent_broker: dependencies.txt.
 deps="$project/components/common/src/voice_code_common/dependencies.py"
 maya_agent_kit="$(python3 "$deps" maya-agent-kit "$project")" || exit 1
 vault="$(python3 "$deps" vault-voice_code "$project")" || exit 1
@@ -28,10 +28,10 @@ component="$project/components/$part"
 log="$component/.local_assets/logs/launcher.log"
 mkdir -p "$(dirname "$log")" "$component/.local_assets/home"
 
-# Write each step to the console and to the launcher log (SRS.md, REQ-075).
+# Write each step to the console and to the launcher log.
 note() { printf '%s launcher %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "$log"; }
 
-# The settings of the host (DESIGN.md, section 8.4): RENDER_GID.
+# The settings of the host: RENDER_GID.
 if [[ -f "$project/.env" ]]; then
     set -a
     # shellcheck disable=SC1091
@@ -44,8 +44,8 @@ export RENDER_GID="${RENDER_GID:-$(getent group render | cut -d: -f3)}"
 
 compose() { docker compose --project-directory "$project" -f "$project/compose.yaml" "$@"; }
 
-# Get the latest commit of the current branch of each repository (REQ-071).
-# The Agent Broker clone is not pulled: the launcher only finds it (decision A5).
+# Get the latest commit of the current branch of each repository.
+# The Agent Broker clone is not pulled: the launcher only finds it.
 # Another program can pull the same clones at the same time. Then one pull can fail: try again.
 pull() {
     local repo i ok=0
@@ -58,7 +58,7 @@ pull() {
     [[ $ok -eq 3 ]]
 }
 
-# Build the image from the committed code only (DESIGN.md, section 9.4).
+# Build the image from the committed code only.
 build() {
     local context="$component/.local_assets/build" commit
     commit="$(git -C "$project" rev-parse --short=12 HEAD)"

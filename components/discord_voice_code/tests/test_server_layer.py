@@ -1,4 +1,4 @@
-"""CI tests of the server layer through the command-line mode (README.md, "Tests")."""
+"""CI tests of the server layer through the command-line mode."""
 import asyncio
 import json
 import ssl
@@ -251,7 +251,7 @@ def test_stopped_server_refuses_commands_and_other_calls(tmp_path: Path) -> None
 
 
 def test_delivery_notices_every_interval_then_fails_or_succeeds(tmp_path: Path) -> None:
-    """SRS.md, REQ-027: a notice with the reason every DELIVERY_NOTICE_INTERVAL, up to DELIVERY_TIMEOUT."""
+    """a notice with the reason every DELIVERY_NOTICE_INTERVAL, up to DELIVERY_TIMEOUT."""
     async def scenario() -> tuple[str, list[str], list[str], str, list[JsonObject]]:
         server = FakeServer(tmp_path)
         await server.start()
@@ -279,7 +279,7 @@ def test_delivery_notices_every_interval_then_fails_or_succeeds(tmp_path: Path) 
 
 
 def test_typed_command_waits_in_the_queue_while_the_server_is_busy(tmp_path: Path) -> None:
-    """SRS.md, REQ-045: busy does not count against DELIVERY_TIMEOUT; no notice while queued."""
+    """busy does not count against DELIVERY_TIMEOUT; no notice while queued."""
     async def scenario() -> tuple[list[str], list[bool], str, list[JsonObject]]:
         server = FakeServer(tmp_path)
         await server.start()
@@ -356,7 +356,7 @@ def test_configuration_checks(tmp_path: Path) -> None:
 
 
 def test_local_values_of_the_machine(tmp_path: Path) -> None:
-    """REQ-101 and REQ-105: local values replace the defaults; menus write only the local file."""
+    """local values replace the defaults; menus write only the local file."""
     local = tmp_path / "local.yaml"
     local.write_text("server:\n  reconnect_s: 9\nold_section:\n  enabled: true\n", encoding="utf-8")
     conf = settings.load(settings.CONFIG_FILE, local)
@@ -366,7 +366,7 @@ def test_local_values_of_the_machine(tmp_path: Path) -> None:
 
 
 def test_log_event_is_not_in_the_bot_log(tmp_path: Path) -> None:
-    """The server keeps its own log file (SRS.md, REQ-087)."""
+    """The server keeps its own log file."""
     import logging
 
     from discord_voice_code.server_client import ServerClient

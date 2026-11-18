@@ -1,6 +1,6 @@
 """The flow of the bot without Discord and without models: fakes for the models, the fake server.
 
-CI does not run these tests (README.md, "Tests"). They need the audio requirements.
+CI does not run these tests. They need the audio requirements.
 Run them with: run.sh test -m voice
 """
 import asyncio
@@ -64,7 +64,7 @@ class RigBot(bot_module.VoiceBot):
 
 
 def said(spoken: list[str], text: str, language: str = "en") -> bool:
-    """True if the sentences of the text were spoken one after the other (REQ-034)."""
+    """True if the sentences of the text were spoken one after the other."""
     from discord_voice_code.feedback import sentences
 
     parts = [f"{language}|{s}" for s in sentences(text)]
@@ -111,7 +111,7 @@ async def make(tmp_path: Path, **changes: JsonValue) -> tuple[RigBot, FakeServer
     bot.bot = SimpleNamespace(user=SimpleNamespace(id=999), guilds=[], get_channel={TEXT_CHANNEL: chat}.get)
     bot.fake_voices = FakeVoices()
     bot.voices = bot.fake_voices
-    bot.voices.load({"en": Path("en.onnx"), "pl": Path("pl.onnx")})   # all voices at start (REQ-006)
+    bot.voices.load({"en": Path("en.onnx"), "pl": Path("pl.onnx")})   # all voices at start
     bot.fake_transcriber = FakeTranscriber()
     bot.transcriber = bot.fake_transcriber
     setattr(bot, "load_models", lambda: None)              # no real models in these tests
@@ -210,7 +210,7 @@ def test_empty_transcription_sends_nothing(tmp_path: Path) -> None:
 
 
 def test_restart_keys_keep_the_start_value(tmp_path: Path) -> None:
-    """DESIGN.md, section 8.4: a menu change of a restart key does not change the running bot."""
+    """a menu change of a restart key does not change the running bot."""
     async def scenario() -> tuple[JsonValue, JsonValue, JsonValue]:
         bot, server, spoken = await make(tmp_path)
         try:
@@ -225,7 +225,7 @@ def test_restart_keys_keep_the_start_value(tmp_path: Path) -> None:
 
 
 def test_typed_command_waits_with_an_hourglass_while_claude_is_busy(tmp_path: Path) -> None:
-    """SRS.md, REQ-045: a typed command waits in the queue while Claude works, then goes out."""
+    """a typed command waits in the queue while Claude works, then goes out."""
     async def scenario() -> tuple[list[JsonObject], list[tuple[str, str, str]], list[str], list[str]]:
         bot, server, spoken = await make(tmp_path)
         try:
@@ -483,7 +483,7 @@ def test_noise_and_end_of_utterance_are_debug() -> None:
 
 
 def test_server_log_lines_go_to_the_log_channel_only(tmp_path: Path) -> None:
-    """SRS.md, REQ-037 and REQ-087: ERROR lines are status cues; no line goes to the bot log file."""
+    """ERROR lines are status cues; no line goes to the bot log file."""
     async def scenario() -> tuple[list[str], JsonObject | None, JsonObject | None, list[logging.LogRecord]]:
         bot, server, spoken = await make(tmp_path)
         records: list[logging.LogRecord] = []
@@ -510,7 +510,7 @@ def test_server_log_lines_go_to_the_log_channel_only(tmp_path: Path) -> None:
 
 
 def test_no_connection_notice_while_a_command_is_in_delivery(tmp_path: Path) -> None:
-    """SRS.md, REQ-042: the command in delivery speaks the reason; the one-time notice does not play."""
+    """the command in delivery speaks the reason; the one-time notice does not play."""
     async def scenario() -> tuple[list[str], list[str]]:
         bot, server, spoken = await make(tmp_path)
         try:

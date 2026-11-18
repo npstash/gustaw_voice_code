@@ -1,4 +1,4 @@
-# Default configuration of the voice client (DESIGN.md, section 8.4).
+# Default configuration of the voice client.
 # Do not change this file for one machine. Put the values of the machine into
 # .local_assets/config/local.yaml: only the keys that differ. The menus write that file.
 # Relative paths start at the folder of the voice client.
@@ -7,11 +7,11 @@
 discord:
   guild_id: 630768654807728158
   voice_channel_id: 1557105709378703360
-  text_channel_id: 1557830589049208925   # typed commands and replies (SRS.md, section 2.1)
+  text_channel_id: 1557830589049208925   # typed commands and replies
   log_channel_id: 1557105529812287539
   command_channel_id: 1557105577581092944
   allowed_user_ids: ["245090435301638146"]
-  typed_mode: text             # the mode of typed commands: text or voice (SRS.md, REQ-045)
+  typed_mode: text             # the mode of typed commands: text or voice
 
 server:
   url: https://127.0.0.1:38443
@@ -65,7 +65,7 @@ logging:
     downloader: INFO
 
 # A model is a Hugging Face repository at a fixed revision (all its files, or the listed files),
-# or a list of file URLs with SHA-256 (SRS.md, REQ-077).
+# or a list of file URLs with SHA-256.
 models:
   whisper_large_v3:
     repo: OpenVINO/whisper-large-v3-int8-ov

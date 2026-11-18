@@ -192,7 +192,7 @@ def test_channel_handler_batches_and_keeps_lines_on_failure() -> None:
 
 
 def test_channel_handler_drops_the_lowest_level_with_a_summary() -> None:
-    """SRS.md, REQ-087: merge similar lines, then drop the lowest level and report the dropped lines."""
+    """merge similar lines, then drop the lowest level and report the dropped lines."""
     async def scenario() -> list[str]:
         sent: list[str] = []
 
@@ -311,7 +311,7 @@ def test_downloader_url_files(tmp_path: Path) -> None:
 
 
 def test_downloader_repository_at_a_revision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """REQ-077: a model is a repository at a fixed revision; the file list comes from the API."""
+    """a model is a repository at a fixed revision; the file list comes from the API."""
     async def scenario() -> tuple[dict[downloader.ModelFile, Path], dict[downloader.ModelFile, Path], list[tuple[str, str, str | None, str | None]]]:
         requests: list[tuple[str, str, str | None, str | None]] = []
         api_ok = [True]
@@ -341,7 +341,7 @@ def test_downloader_repository_at_a_revision(tmp_path: Path, monkeypatch: pytest
 
 
 def test_downloader_without_the_server_needs_a_completed_download(tmp_path: Path) -> None:
-    """SRS.md, REQ-077: without the server, only a file with a correct marker is used."""
+    """without the server, only a file with a correct marker is used."""
     folder = tmp_path / "models"
     (folder / "m").mkdir(parents=True)
     with socket.socket() as probe:                        # a closed port: the connection fails at once

@@ -1,9 +1,9 @@
-"""Spoken output and status cues (SRS.md, section 1.3).
+"""Spoken output and status cues.
 
 ``play(pcm)`` plays 48 kHz stereo PCM and returns when it ends.
 ``speak(text, language)`` makes the PCM of one sentence.
 A text is spoken sentence by sentence: the speech of the next sentence is made
-while the sentence before plays (SRS.md, REQ-034).
+while the sentence before plays.
 """
 from __future__ import annotations
 
@@ -82,7 +82,7 @@ class Feedback:
         return self._output.locked()
 
     async def say(self, text: str, language: str | None = None) -> None:
-        """Speak a text sentence by sentence (REQ-034). Wait for other output to end first.
+        """Speak a text sentence by sentence. Wait for other output to end first.
 
         The speech of the first sentence is made before the wait. The speech of each next
         sentence is made while the sentence before plays. The output stays with this text

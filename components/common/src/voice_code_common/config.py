@@ -2,8 +2,7 @@
 
 A part has default values (committed, in the image) and local values (the state
 folder of the part, on the host). A local value replaces the default value of the
-same key. A change from a menu or from the API goes only into the local file
-(DESIGN.md, section 8.4; SRS.md, REQ-101 to REQ-105).
+same key. A change from a menu or from the API goes only into the local file.
 
 A key is a dotted path, for example ``segmenter.silence_timeout_ms``. A leaf is a
 value that is not a mapping. A list is a leaf.

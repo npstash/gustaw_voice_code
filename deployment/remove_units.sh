@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stop and remove the systemd start units of both launchers (SRS.md, REQ-070).
+# Stop and remove the systemd start units of both launchers.
 # Run this script by hand. It needs sudo. Record the change in nuc15_changes.md.
 set -euo pipefail
 for name in voice-code-server voice-code-client; do

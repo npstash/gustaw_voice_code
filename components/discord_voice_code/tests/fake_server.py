@@ -1,4 +1,4 @@
-"""A fake Claude server that follows the message schemas (DESIGN.md, section 8.2; README.md, "Tests").
+"""A fake Claude server that follows the message schemas.
 
 It checks each request and each answer against the schemas. Each command
 gets the events that ``script`` gives for its text.

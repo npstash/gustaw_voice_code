@@ -9,7 +9,7 @@ command -v "$py" >/dev/null 2>&1 || py=python3
 if [[ ! -x .venv/bin/python ]]; then
     "$py" -m venv .venv
 fi
-# The bytecode caches of each Python of the runtime go into .local_assets/ (rule tests-and-ci).
+# The bytecode caches of each Python of the runtime go into .local_assets/.
 .venv/bin/python -c 'import pathlib, sys, sysconfig; pathlib.Path(sysconfig.get_paths()["purelib"], "local-assets-pycache.pth").write_text(f"import sys; sys.pycache_prefix = {sys.argv[1]!r}\n")' "$dir/.local_assets/pycache"
 if ! cmp -s requirements.txt .venv/requirements.txt 2>/dev/null || ! cmp -s pyproject.toml .venv/pyproject.toml 2>/dev/null; then
     .venv/bin/python -m pip install --quiet --upgrade pip
