@@ -241,7 +241,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 - **Trigger:** The user sends a component number and a level in the log level menu.
 - **Basic Flow:** The voice client shall apply the level at once and save it in its configuration.
-- **Alternative Flow:** The user sets the level of all components of the current agent → the voice client sets the key `logging.levels.<component>` of each component of the agent through the configuration API of the Agent Broker.
+- **Alternative Flow:** The user sets the level of all components of the current agent → the voice client sets the level of each component of the agent through the configuration API of the Agent Broker.
 
 #### REQ-065 — Edit the configuration
 

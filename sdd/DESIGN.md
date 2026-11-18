@@ -220,6 +220,8 @@ Speech output:
 
 Use of the Agent Broker:
 
+- The log level menu sets the key `logging.levels.<component>` of each component of the current agent (REQ-064).
+
 - The voice client uses the client library of the Agent Broker ([API of the Agent Broker][broker], section 6.1.3).
 - One broker client with CLIENT_ID (`voice_code`). It reads the broker stream: the lifecycle and log events of the agents.
 - AGENT (`claude`) gives the default agent. A numbered command in the command channel changes the current agent (REQ-141, UI-02). The state folder holds the current agent.

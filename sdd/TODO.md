@@ -49,6 +49,7 @@ Each item is one work package in voice_code. The steps are the "Order of the imp
 - Command delivery, reconnect and reply replay through the Agent Broker; the lifecycle and log events of the broker stream. DESIGN 7.1, 7.2, 7.3.
 - Menus (status, start, stop and restart of the current agent, log levels, server configuration) and the command-line mode through the Agent Broker. DESIGN 6.1, 7.5.
 - The spoken messages and the menus name the agent, not Claude. DESIGN 8.3.
+- Replace the tests that use `tests/fake_server.py`, a fake of the old API of the Claude server, by tests against the verified fake of the Agent Broker. The Claude server is not a direct dependency.
 - Select by the conventions of the code: the configuration keys of AGENT, CLIENT_ID, WORKSPACE and BROKER_URL; the module name of the agent client; the name of the state file. DESIGN 5.2, 8.1, 8.4, 8.6, 12.
 
 ### Step 5: transcriber provider over HTTP
