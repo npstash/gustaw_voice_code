@@ -6,17 +6,6 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 Tests on the target machine: tests that the owner runs on the target machine, in the container of the voice client (`run.sh qas`). They run without Discord, with the committed sample files in `components/discord_voice_code/tests/fixtures/audio/`.
 
-## How to read a scenario
-
-- **Source of stimulus:** who or what causes the event
-- **Stimulus:** what occurs
-- **Environment:** the conditions (normal load, failure, peak)
-- **Artifact:** the container or component from DESIGN
-- **Response:** what the system does
-- **Response measure:** the measurable threshold of success
-
-Write a value as an uppercase name. Give its default in "Default values", or refer to the document that defines it.
-
 ---
 
 ## QAS-001 — Time from speech to command
