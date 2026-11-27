@@ -57,6 +57,11 @@ def _existing_file(value: JsonValue) -> None:
         raise cfg.ConfigError(f"no such file: {value}")
 
 
+def _empty_or_existing_file(value: JsonValue) -> None:
+    if value != "":
+        _existing_file(value)
+
+
 def _discord_id(value: JsonValue) -> None:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise cfg.ConfigError("give a Discord ID (a number)")
@@ -76,7 +81,7 @@ VALIDATORS: dict[str, cfg.Validator] = {
     "discord.allowed_user_ids": _user_ids,
     "discord.typed_mode": cfg.one_of("text", "voice"),
     "server.url": lambda v: None,
-    "server.ca_file": _existing_file,
+    "server.ca_file": _empty_or_existing_file,
     "server.reconnect_s": cfg.number_range(1),
     "segmenter.vad_threshold": cfg.number_range(0.1, 0.9),
     "segmenter.silence_timeout_ms": cfg.number_range(100),
@@ -136,6 +141,13 @@ def check_models(conf: cfg.ConfigFile) -> None:
 
 def resolve(value: str) -> Path:
     return resolve_path(PROJECT, value)
+
+
+def ca_file(value: str) -> Path:
+    """The certificate of the Agent Broker (server.ca_file). The repository holds none: each machine gives it."""
+    if not value:
+        raise cfg.ConfigError(f"server.ca_file is empty: give the certificate of the Agent Broker in {LOCAL_CONFIG}")
+    return resolve(value)
 
 
 def user_allowed(conf_value: list[JsonValue], user_id: int | str) -> bool:

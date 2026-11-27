@@ -334,7 +334,9 @@ def test_cli_loads_no_discord_and_no_audio_library() -> None:
 def test_committed_configuration_loads() -> None:
     conf = settings.load(local_path=None)
     assert conf.get_str("server.url").startswith("https://")
-    assert settings.resolve(conf.get_str("server.ca_file")).name == "server.crt"
+    assert conf.get_str("server.ca_file") == ""
+    with pytest.raises(cfg.ConfigError, match="server.ca_file is empty"):
+        settings.ca_file(conf.get_str("server.ca_file"))
     assert settings.user_allowed(["1", "2"], 2) and not settings.user_allowed(["1"], 2)
     assert settings.user_allowed(["*"], 99)
 

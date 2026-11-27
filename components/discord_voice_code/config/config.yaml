@@ -15,7 +15,7 @@ discord:
 
 server:
   url: https://127.0.0.1:38443
-  ca_file: ../common/tls/server.crt   # the committed server certificate
+  ca_file: ""                  # the certificate of the Agent Broker; give it in local.yaml of each machine
   reconnect_s: 5
 
 segmenter:

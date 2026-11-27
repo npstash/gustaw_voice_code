@@ -82,7 +82,7 @@ class VoiceBot:
         self._restart_pending = False
 
         self.server = ServerClient(
-            self.values.get_str("server.url"), tls.client_context(settings.resolve(self.values.get_str("server.ca_file"))),
+            self.values.get_str("server.url"), tls.client_context(settings.ca_file(self.values.get_str("server.ca_file"))),
             secrets.get("server_user"), secrets.get("server_password"),
             reconnect_s=lambda: self.values.get_float("server.reconnect_s"),
             on_event=self._server_event, on_connection=self._server_connection)
@@ -685,6 +685,7 @@ def download_main() -> int:
 def main() -> int:
     try:
         conf = settings.load()
+        settings.ca_file(conf.get_str("server.ca_file"))
     except cfg.ConfigError as exc:
         logs.setup({}, settings.LOG_FILE, settings.COMPONENTS)
         logs.get("watchdog").error("Configuration: %s", exc)

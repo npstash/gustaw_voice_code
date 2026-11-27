@@ -55,7 +55,7 @@ async def run(
             finished.setdefault(command_id, asyncio.Event()).set()
 
     client = ServerClient(
-        conf.get_str("server.url"), tls.client_context(settings.resolve(conf.get_str("server.ca_file"))),
+        conf.get_str("server.url"), tls.client_context(settings.ca_file(conf.get_str("server.ca_file"))),
         secrets.get("server_user"), secrets.get("server_password"),
         reconnect_s=lambda: conf.get_float("server.reconnect_s"), on_event=on_event)
     await client.start()
@@ -90,6 +90,7 @@ def main() -> int:
     logs.add_handler(logging.NullHandler())
     try:
         conf = settings.load()
+        settings.ca_file(conf.get_str("server.ca_file"))
         secrets = vault.from_config(settings.PROJECT, conf.section("credentials")).open(
             ["server_user", "server_password"])
     except (cfg.ConfigError, vault.SecretError) as exc:
