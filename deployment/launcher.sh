@@ -34,7 +34,6 @@ note() { printf '%s launcher %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a 
 # The settings of the host: RENDER_GID.
 if [[ -f "$project/.env" ]]; then
     set -a
-    # shellcheck disable=SC1091
     . "$project/.env"
     set +a
 fi
