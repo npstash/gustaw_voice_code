@@ -22,7 +22,7 @@ from . import dependencies
 from .jsontypes import JsonObject
 
 BROKER = "gustaw_agent_broker"
-SCHEMA_PATH = Path("components") / "client" / "src" / "agent_broker_client" / "messages.schema.json"
+SCHEMA_PATH = Path("components") / "client" / "src" / "gustaw_agent_broker_client" / "messages.schema.json"
 
 # SSE event type -> name of the message of the agent API. The server sends `session`, never `agent`.
 EVENT_SCHEMAS = {
