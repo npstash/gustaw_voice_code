@@ -20,10 +20,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PATH=/opt/venv/bin:$PATH
 
 # Python, Opus for Discord voice, and the Intel GPU runtime for OpenVINO.
-# ca-certificates from the live archive first: apt needs it for the HTTPS snapshot. A failed snapshot stops the build.
+# ca-certificates from the live archive first: apt needs it for the HTTPS snapshot. Then the snapshot is an apt setting:
+# with the option --snapshot on one command only, apt installs from the live archive. A failed snapshot stops the build.
 RUN apt-get update -q \
     && apt-get install -y -q --no-install-recommends ca-certificates \
-    && apt-get update -q --snapshot "$APT_SNAPSHOT" --error-on=any \
+    && printf 'APT::Snapshot "%s";\n' "$APT_SNAPSHOT" > /etc/apt/apt.conf.d/90-snapshot \
+    && apt-get update -q --error-on=any \
     && apt-get upgrade -y -q \
     && apt-get install -y --no-install-recommends python3 python3-venv ca-certificates git libopus0 \
         libze1 libze-intel-gpu1 intel-opencl-icd ocl-icd-libopencl1 \
