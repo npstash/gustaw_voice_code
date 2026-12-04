@@ -2,7 +2,7 @@
 
 Speak to a coding agent while you drive, and hear the result.
 
-Status: implemented. The move to nuc15 (Ubuntu Server, Docker) is in progress ([sdd/TODO.md](sdd/TODO.md)).
+Status: implemented. The move to nuc15 (Ubuntu Server, Docker) is in progress ([#13](https://github.com/npstash/voice_code/issues/13)).
 
 ## SDD
 
@@ -13,7 +13,7 @@ The project follows the [SDD workflow](../../maya/tools/sdd-templates/workflow.m
 - Quality attributes: [sdd/QAS.md](sdd/QAS.md)
 - Design: [sdd/DESIGN.md](sdd/DESIGN.md)
 - Decision log: [sdd/ADL.md](sdd/ADL.md), records in [sdd/adr/](sdd/adr/)
-- Open issues: [sdd/TODO.md](sdd/TODO.md)
+- Open issues: [GitHub issues](https://github.com/npstash/voice_code/issues)
 
 ## Components
 

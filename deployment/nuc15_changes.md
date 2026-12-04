@@ -55,7 +55,7 @@ Check from Windows on 2026-10-27: `nuc15` (LLMNR) and `nuc15.local` (mDNS) resol
 
 From 2026-10-26 to 2026-10-28, the benchmarks used `~/repos/personal_workspace/projects/voice_code/.local_assets/bench/` (58 GB): `uv`, venvs, local GPU and NPU drivers, models, caches and results. The libraries also wrote `~/.cache/ze_intel_npu_cache`, `~/.cache/neo_compiler_cache`, `~/.cache/Microsoft`, `~/intel` and `~/.local/share/uv`.
 
-On 2026-10-28 all of these were deleted, also the Docker image `hello-world` and the old Docker build cache (the cache of the last builds stays, about 4 GB). The results are in the SDD (PRD, section 3; TODO). The vault tool venv in `maya/tools/auth/.venv` stays: it does not use the deleted files.
+On 2026-10-28 all of these were deleted, also the Docker image `hello-world` and the old Docker build cache (the cache of the last builds stays, about 4 GB). The results are in the SDD (PRD, section 3; [#4](https://github.com/npstash/voice_code/issues/4), [#5](https://github.com/npstash/voice_code/issues/5), [#6](https://github.com/npstash/voice_code/issues/6)). The vault tool venv in `maya/tools/auth/.venv` stays: it does not use the deleted files.
 
 ## Notes
 

@@ -241,3 +241,4 @@
 - 20261117-09 Nestor 4c2ed2b33bf5 The Claude server moves out of voice_code into its own project gustaw_claude_server, a private repository; only the Agent Broker calls it
 - 20261117-12 Nestor 4c2ed2b33bf5 gustaw_claude_server has its own Compose file and update.sh; the voice_code Compose file holds only the voice client
 - 20261117-13 Nestor 4c2ed2b33bf5 The move of the Claude server is step 3 of the implementation, before the agent client of the voice client
+- 20261204-01 Nestor 4522ba446deb Open issues are kept in the GitHub issues of the repository, not in sdd/TODO.md

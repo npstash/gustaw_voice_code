@@ -179,7 +179,7 @@ flowchart TD
 | `settings` | — | The configuration of the voice client: validators, keys that apply at once (section 8.4). |
 | `common` | — | See section 5.1. |
 
-The implementation selects the module names of the denoiser, the transcriber, the owner check and the agent client ([TODO.md](TODO.md)).
+The implementation selects the module names of the denoiser, the transcriber, the owner check and the agent client ([#15](https://github.com/npstash/voice_code/issues/15), [#12](https://github.com/npstash/voice_code/issues/12), [#16](https://github.com/npstash/voice_code/issues/16), [#11](https://github.com/npstash/voice_code/issues/11)).
 
 - The audio layer and the server layer are separate. Each can be tested by hand without the other.
 - The server layer has three inputs: speech through the audio layer, typed commands and the command-line mode.
@@ -494,7 +494,7 @@ sequenceDiagram
 | Session IDs | state file | One session ID for each agent |
 | Session clients | memory | The session client of the current agent; for a short time after a change of agent, also the old one |
 
-The state file is one JSON file in the state folder (section 8.6). The implementation selects its name ([TODO.md](TODO.md)).
+The state file is one JSON file in the state folder (section 8.6). The implementation selects its name ([#11](https://github.com/npstash/voice_code/issues/11)).
 
 ### 8.2 Message schemas
 
@@ -523,7 +523,7 @@ Notice kinds of the session stream that the voice client handles:
 | `empty_reply` | The agent gave no answer. | Agent nie dał odpowiedzi. |
 | `error` | Error. | Błąd. |
 
-The implementation adds the key and the texts of the message for a command that the owner check rejects (REQ-143, [TODO.md](TODO.md), step 9).
+The implementation adds the key and the texts of the message for a command that the owner check rejects (REQ-143, [#16](https://github.com/npstash/voice_code/issues/16)).
 
 ### 8.4 Configuration files
 
@@ -652,7 +652,7 @@ flowchart TD
 ### 9.4 Images
 
 - `update.sh` builds the image from the clone of the host (`docker compose build`). The build context is `.local_assets/build/` of the component. It holds `git archive` of the current commit of voice_code and of `maya/tools/auth`. It also holds the client library, the schema and the certificate of the Agent Broker. Thus the image holds only committed code.
-- The image has the layout of the workspace: `/workspace/projects/voice_code/`, `/workspace/maya/tools/auth/`, `/workspace/vaults/vault-voice_code/` (mounted). The voice client finds `maya-agent-kit`, the vault and the Agent Broker with `dependencies.txt` of voice_code, in the clone and in the image (rule submodule-dependencies of maya-agent-kit).
+- The image has the layout of the workspace: `/workspace/projects/voice_code/`, `/workspace/maya/tools/auth/`, `/workspace/vaults/vault-voice_code/` (mounted). The voice client finds `maya-agent-kit`, the vault and the Agent Broker with `dependencies.txt` of voice_code, in the clone and in the image (rule submodule-dependencies of maya-agent-kit). Open: a generic folder for the paths ([#9](https://github.com/npstash/voice_code/issues/9)).
 - The Agent Broker files are in the image at `/workspace/projects/gustaw/gustaw_agent_broker/` (workspace layout). The build context holds only the needed files, from `git archive HEAD` of the broker clone.
 - Base image: `ubuntu:26.04`. Python 3.14 of Ubuntu; a venv with the pinned requirements.
 - The Compose file is `compose.yaml` in the voice_code folder. It names the image, the container, the restart policy, the mounts and the network.
@@ -674,7 +674,7 @@ The full reasons are in the ADRs and the [ADL](ADL.md).
 
 ## 11. Open issues
 
-The open issues are in [TODO.md](TODO.md).
+The open issues are in the [GitHub issues](https://github.com/npstash/voice_code/issues) of the repository.
 
 ## 12. Default values
 

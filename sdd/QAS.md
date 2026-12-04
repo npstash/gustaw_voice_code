@@ -150,12 +150,12 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 | :-: | :-: | :-: | :-: | :-: |
 | QAS-001 | Performance | ≤ SPEECH_TO_COMMAND_MAX (2 s) | ADR-20261027-move_to_nuc15, ADR-20261115-service_split | target machine |
 | QAS-002 | Performance | ≤ REPLY_TO_SPEECH_MAX (0.5 s) | ADR-20261027-move_to_nuc15 | target machine |
-| QAS-003 | Performance | ≤ EVENT_PUSH_MAX (0.5 s) | — | **MISSING** |
+| QAS-003 | Performance | ≤ EVENT_PUSH_MAX (0.5 s) | — | **MISSING** ([#6](https://github.com/npstash/voice_code/issues/6)) |
 | QAS-004 | Reliability | 1 run | ADR-20261003-server_client_split | yes |
 | QAS-007 | Availability | RECONNECT_INTERVAL (5 s), 1 replay | ADR-20261003-server_client_split | yes |
-| QAS-008 | Availability | VOICE_REJOIN (10 s) | — | **MISSING** |
-| QAS-010 | Security | 0 accepted | ADR-20261115-service_split | **MISSING** |
-| QAS-011 | Security | 0 secret values | — | partial |
+| QAS-008 | Availability | VOICE_REJOIN (10 s) | — | **MISSING** ([#6](https://github.com/npstash/voice_code/issues/6)) |
+| QAS-010 | Security | 0 accepted | ADR-20261115-service_split | **MISSING** ([#6](https://github.com/npstash/voice_code/issues/6)) |
+| QAS-011 | Security | 0 secret values | — | partial ([#6](https://github.com/npstash/voice_code/issues/6)) |
 | QAS-013 | Testability | 0 such tests in CI | ADR-20261003-server_client_split | yes |
 | QAS-014 | Performance | NOISE_SPEECH_MAX (1%), 0 splits, END_TOLERANCE | ADR-20261027-move_to_nuc15 | target machine |
 | QAS-015 | Availability | ≤ START_MAX (60 s) | ADR-20261027-move_to_nuc15, ADR-20261115-service_split | target machine |
@@ -173,6 +173,6 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 | EVENT_PUSH_MAX | 0.5 | s | — | Maximum time from an SDK event to the receipt by the client |
 | NOISE_SPEECH_MAX | 1 | % | — | Maximum share of noise frames marked as speech |
 | SAMPLE_PAUSE | 2.4 | s | — | Longest pause inside the test utterances of QAS-014 |
-| END_TOLERANCE | **MISSING** | ms | — | Maximum error of the detected end of speech; set after the first target test |
+| END_TOLERANCE | **MISSING** ([#4](https://github.com/npstash/voice_code/issues/4)) | ms | — | Maximum error of the detected end of speech; set after the first target test |
 | START_MAX | 60 | s | — | Maximum time to load all models at start |
 | VOICE_REJOIN | 10 | s | client `watchdog.voice_rejoin_s` | Interval of the voice rejoin tries |
