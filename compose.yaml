@@ -18,6 +18,9 @@ services:
       context: components/discord_voice_code/.local_assets/build
       dockerfile: workspace/projects/voice_code/components/discord_voice_code/Dockerfile
       args:
+        # The launcher pulls the base image and gives its tag with the digest. A build without the launcher fails.
+        BASE_IMAGE: ${VOICE_CODE_BASE_IMAGE:-}
+        BUILD_TIME: ${VOICE_CODE_BUILD_TIME:-unknown}
         VOICE_CODE_COMMIT: ${VOICE_CODE_COMMIT:-unknown}
         VOICE_CODE_COMMIT_DATE: ${VOICE_CODE_COMMIT_DATE:-}
         VOICE_CODE_COMMIT_SUBJECT: ${VOICE_CODE_COMMIT_SUBJECT:-}

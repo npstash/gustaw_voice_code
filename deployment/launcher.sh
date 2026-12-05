@@ -71,7 +71,18 @@ build() {
         | tar -x -C "$context/workspace/projects/gustaw/gustaw_agent_broker" || return 1
     # One fixed time for all files: Docker then reuses the layers of files that did not change.
     find "$context" -exec touch -h -d @0 {} +
-    VOICE_CODE_COMMIT="$commit" \
+    # The base image floats: pull its tag, then build from the digest of the pulled image.
+    # The label gustaw.base.image of the image thus records the digest. BUILD_TIME runs each step again.
+    local dockerfile="$component/Dockerfile" base_tag base_ref
+    base_tag="$(sed -n 's/^ARG[[:space:]]\{1,\}BASE_IMAGE=//p' "$dockerfile" | head -n 1)"
+    [[ -n "$base_tag" && "$base_tag" != *@* ]] || return 1
+    docker pull -q "$base_tag" >/dev/null || return 1
+    base_ref="$base_tag@$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$base_tag" \
+        | sed -n "s|^${base_tag%:*}@||p" | head -n 1)"
+    [[ "$base_ref" == *@sha256:* ]] || return 1
+    VOICE_CODE_BASE_IMAGE="$base_ref" \
+        VOICE_CODE_BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        VOICE_CODE_COMMIT="$commit" \
         VOICE_CODE_COMMIT_DATE="$(git -C "$project" log -1 --format=%cI)" \
         VOICE_CODE_COMMIT_SUBJECT="$(git -C "$project" log -1 --format=%s)" \
         compose build "$service"

@@ -242,3 +242,4 @@
 - 20261117-12 Nestor 4c2ed2b33bf5 gustaw_claude_server has its own Compose file and update.sh; the voice_code Compose file holds only the voice client
 - 20261117-13 Nestor 4c2ed2b33bf5 The move of the Claude server is step 3 of the implementation, before the agent client of the voice client
 - 20261204-01 Nestor 4522ba446deb Open issues are kept in the GitHub issues of the repository, not in sdd/TODO.md
+- 20261205-01 Nestor 5226e69094b2 The base image of the voice client floats: the launcher pulls the tag and builds from its digest, and each build upgrades the apt packages from the live archive
