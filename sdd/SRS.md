@@ -159,7 +159,8 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 #### REQ-037 — Status cues
 
 - **Pre-condition:** The agent works.
-- **Basic Flow:** The voice client shall speak the latest status every NARRATION_INTERVAL (15 s). It shall not speak older statuses. Each status cue starts the NARRATION_INTERVAL (15 s) again. A log event of level ERROR from an agent is a status for the cues. **MISSING:** log events of the current agent only, or of each agent. The voice client shall never speak log events of other levels.
+- **Basic Flow:** The voice client shall speak the latest status every NARRATION_INTERVAL (6 s). It shall not speak older statuses. Each status cue starts the NARRATION_INTERVAL (6 s) again. A log event of level ERROR from the current agent is a status for the cues. The voice client shall never speak log events of other levels.
+- **Alternative Flow:** A reply comes during a status cue or shortly after it → the voice client shall start to speak the reply no earlier than NARRATION_GRACE (1.5 s) after the end of the status cue.
 - **Alternative Flow:** The user speaks → the voice client speaks the latest status at once, without sound 1, a maximum of one time in STATUS_COOLDOWN (10 s).
 
 #### REQ-042 — Failure messages
@@ -490,7 +491,8 @@ Principles:
 | GUARD_PHRASE | `do it` | — | client `guard.phrase` | The phrase that must end a spoken command |
 | DELIVERY_TIMEOUT | 30 | s | — | Maximum time to deliver a command to the current agent |
 | DELIVERY_NOTICE_INTERVAL | 5 | s | — | Interval of the spoken notices while a command waits |
-| NARRATION_INTERVAL | 15 | s | client `feedback.narration_interval_s` | Interval of the automatic status cues |
+| NARRATION_INTERVAL | 6 | s | client `feedback.narration_interval_s` | Interval of the automatic status cues |
+| NARRATION_GRACE | 1.5 | s | client `feedback.narration_grace_s` | Shortest pause from the end of a status cue to the start of a reply |
 | STATUS_COOLDOWN | 10 | s | client `feedback.status_cooldown_s` | Minimum time between two status cues on demand |
 | TYPED_MODE | `text` | — | client `discord.typed_mode` | Mode of a typed command |
 | DISCORD_MESSAGE_MAX | 2000 | characters | — | Maximum length of one Discord message |

@@ -3,6 +3,7 @@
 CI does not run them. Run them with: run.sh test -m voice
 """
 import asyncio
+import time
 
 import pytest
 
@@ -202,6 +203,53 @@ def test_reply_waits_for_the_cue() -> None:
 
     played = asyncio.run(scenario())
     assert played == [("start", "en:cue"), ("end", "en:cue"), ("start", "pl:the reply"), ("end", "pl:the reply")]
+
+
+def test_reply_starts_no_earlier_than_the_grace_after_a_cue() -> None:
+    async def scenario() -> tuple[float, float, float]:
+        ends: dict[str, float] = {}
+        starts: dict[str, float] = {}
+
+        async def play(pcm: Pcm) -> None:
+            text = pcm.data.decode()
+            starts[text] = time.monotonic()
+            await asyncio.sleep(0.05)
+            ends[text] = time.monotonic()
+
+        async def speak(text: str, language: str) -> Pcm:
+            return Pcm(text.encode(), 22050)
+
+        fb = Feedback(play, speak, lambda: 0.02, lambda: 0, grace_s=lambda: 0.3)
+        fb.working(True)
+        fb.on_status({"kind": "activity", "text": "cue"})
+        await asyncio.sleep(0.03)              # the cue plays now
+        fb.working(False)
+        await fb.say("the reply", "en", reply=True)
+        await fb.say("a notice", "en")           # no reply: no grace
+        return (starts["the reply"] - ends["cue"], starts["a notice"] - ends["the reply"],
+                starts["the reply"] - starts["cue"])
+
+    after_cue, notice_gap, _ = asyncio.run(scenario())
+    assert after_cue >= 0.29
+    assert notice_gap < 0.2
+
+
+def test_reply_without_a_cue_has_no_grace() -> None:
+    async def scenario() -> float:
+        started: list[float] = []
+
+        async def play(pcm: Pcm) -> None:
+            started.append(time.monotonic())
+
+        async def speak(text: str, language: str) -> Pcm:
+            return Pcm(text.encode(), 22050)
+
+        fb = Feedback(play, speak, lambda: 10, lambda: 0, grace_s=lambda: 5)
+        begin = time.monotonic()
+        await fb.say("the reply", "en", reply=True)
+        return started[0] - begin
+
+    assert asyncio.run(scenario()) < 0.5
 
 
 def test_text_is_spoken_sentence_by_sentence_and_the_next_is_made_while_one_plays() -> None:

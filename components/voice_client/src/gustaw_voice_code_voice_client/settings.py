@@ -38,6 +38,7 @@ LIVE_PREFIXES = (
     "server.reconnect_s",
     "guard.",
     "feedback.narration_interval_s",
+    "feedback.narration_grace_s",
     "feedback.status_cooldown_s",
     "logging.levels.",
 )
@@ -116,6 +117,7 @@ VALIDATORS: dict[str, cfg.Validator] = {
     "feedback.voices.en": _model_name,
     "feedback.voices.pl": _model_name,
     "feedback.narration_interval_s": cfg.number_range(1),
+    "feedback.narration_grace_s": cfg.number_range(0, 10),
     "feedback.status_cooldown_s": cfg.number_range(0),
     **{f"logging.levels.{c}": cfg.log_level for c in COMPONENTS},
     "credentials.vault": _text,

@@ -606,7 +606,7 @@ At start, the process merges the default files of both components. The local val
 | `language` | voice_client | SUPPORTED_LANGUAGES (`en`, `pl`), DEFAULT_LANGUAGE (`en`) |
 | `transcription` | voice_client | AUDIO_SERVICE_URL (`http://127.0.0.1:38445`), TRANSCRIPTION_MODEL (`whisper-turbo-parakeet-combo`), VOCABULARY_PROMPT |
 | `vad` | voice_client | The Silero model |
-| `feedback` | voice_client | The Piper voice of each language, NARRATION_INTERVAL (15 s), STATUS_COOLDOWN (10 s) |
+| `feedback` | voice_client | The Piper voice of each language, NARRATION_INTERVAL (6 s), NARRATION_GRACE (1.5 s), STATUS_COOLDOWN (10 s) |
 | `logging` | voice_client | The level of each component of both components: LOG_LEVEL (INFO). It selects the lines that go to the log channel. |
 | `models` | voice_client | Each model: a Hugging Face repository with a fixed revision and an optional list of its files, or a list of file URLs with SHA-256 |
 | `credentials` | voice_client | VAULT, VAULTKEEPER, and the vault entry and the environment variable of each secret of voice_client. The local file gives VAULT and the vault entries. |

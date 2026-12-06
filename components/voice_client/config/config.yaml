@@ -44,7 +44,8 @@ feedback:
   voices:                      # names in "models"
     en: piper_en_lessac_medium
     pl: piper_pl_gosia_medium
-  narration_interval_s: 15
+  narration_interval_s: 6      # NARRATION_INTERVAL: the interval of the automatic status cues
+  narration_grace_s: 1.5       # NARRATION_GRACE: the shortest pause from the end of a status cue to a reply
   status_cooldown_s: 10
 
 logging:

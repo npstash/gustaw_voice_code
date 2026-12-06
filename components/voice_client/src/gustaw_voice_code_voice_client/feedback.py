@@ -66,12 +66,14 @@ class Feedback:
     def __init__(self, play: Callable[[Pcm], Awaitable[None]],
                  speak: Callable[[str, str], Awaitable[Pcm]],
                  interval_s: Callable[[], float], cooldown_s: Callable[[], float],
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic, grace_s: Callable[[], float] = lambda: 0.0):
         self._play = play
         self._speak = speak
         self._interval_s = interval_s
         self._cooldown_s = cooldown_s
         self._clock = clock
+        self._grace_s = grace_s
+        self._cue_end = -1e9          # the time when the last status cue ended
         self._output = asyncio.Lock()
         self.latest_status: JsonObject | None = None
         self.language = "en"
@@ -84,17 +86,23 @@ class Feedback:
     def busy(self) -> bool:
         return self._output.locked()
 
-    async def say(self, text: str, language: str | None = None) -> None:
+    async def say(self, text: str, language: str | None = None, *, reply: bool = False) -> None:
         """Speak a text sentence by sentence. Wait for other output to end first.
 
         The speech of the first sentence is made before the wait. The speech of each next
         sentence is made while the sentence before plays. The output stays with this text
-        until its last sentence ends.
+        until its last sentence ends. A reply (``reply``) starts no earlier than NARRATION_GRACE
+        after the end of the last status cue.
         """
         language = language or self.language
         parts = sentences(text) or [text]
         pcm = await self._speak(parts[0], language)
         async with self._output:
+            if reply:
+                wait = self._cue_end + self._grace_s() - self._clock()
+                if wait > 0:
+                    log.debug("The reply waits %.1f s after the status cue", wait)
+                    await asyncio.sleep(wait)
             log.debug("Spoken (%s): %s", language, text)
             for following in [*parts[1:], None]:
                 upcoming: asyncio.Future[Pcm] | None = (
@@ -162,6 +170,7 @@ class Feedback:
             await self.say(cue)
         finally:
             self._cueing = False
+            self._cue_end = self._clock()
 
     async def on_demand(self) -> bool:
         """You spoke while the agent works: speak the latest status at once, with a cooldown.

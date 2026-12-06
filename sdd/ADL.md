@@ -271,3 +271,5 @@
 - 20261206-26 Opus-5.5 0b6b96c1ac4c A relative path of the configuration, e.g. server.ca_file, starts at the configuration folder
 - 20261206-27 Opus-5.5 0b6b96c1ac4c An empty value of the vault, of the socket of vaultkeeper or of a vault entry in the configuration means: not given
 - 20261206-28 Opus-5.5 0b6b96c1ac4c run.sh cli, qas and download run in a container of the image of the deploy folder, with its mounts and its user
+- 20261206-29 Nestor 4498ac15fc62 A reply starts no earlier than NARRATION_GRACE after the end of a status cue
+- 20261206-30 Opus-5.5 4498ac15fc62 NARRATION_GRACE applies only to replies; it counts from the end of the playback of the last status cue

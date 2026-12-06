@@ -90,7 +90,8 @@ class VoiceClient:
             on_event=self._agent_event, on_connection=self._agent_connection)
         self.feedback = Feedback(self._play, self._synthesize,
                                  lambda: self.values.get_float("feedback.narration_interval_s"),
-                                 lambda: self.values.get_float("feedback.status_cooldown_s"))
+                                 lambda: self.values.get_float("feedback.status_cooldown_s"),
+                                 grace_s=lambda: self.values.get_float("feedback.narration_grace_s"))
         self.feedback.language = self.language
 
         self._segmenters: dict[str, Segmenter] = {}
@@ -373,7 +374,7 @@ class VoiceClient:
             if language in self.voices.languages():
                 self._set_language(language)
             text = event.message or message("empty_reply", language)
-            await self.feedback.say(text, language)
+            await self.feedback.say(text, language, reply=True)
             if self._current and event.command_id == self._current[0]:
                 self._current = None
         finally:
