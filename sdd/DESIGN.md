@@ -14,7 +14,7 @@ Voice Code uses two services of other projects, only through their APIs. Each se
 
 ## 1. Overview
 
-Voice Code lets the owner speak to a coding agent while driving and hear the result. A Discord bot sends each utterance to the audio service for the speech to text. The bot sends the text to an agent through the Agent Broker. The bot speaks the reply in the voice channel.
+Voice Code lets the owner speak to a coding agent while driving and hear the result. The project is gustaw_voice_code in the group gustaw. A Discord bot (discord_bot) receives the voice and gives each utterance to the voice client (voice_client). The voice client sends the utterance to the audio service for the speech to text. It sends the text to an agent through the Agent Broker, and makes the speech of the reply. The bot plays the speech in the voice channel. The voice client has an API with no Discord dependency.
 
 ## 2. Architectural drivers
 
@@ -28,7 +28,7 @@ Voice Code lets the owner speak to a coding agent while driving and hear the res
 
 ## 3. System context (C4 level 1)
 
-System boundary: the voice client is inside the system. The Agent Broker, the audio service, the vault of the project and Docker are outside.
+System boundary: the voice client is inside the system. The Agent Broker, the audio service, vaultkeeper, the vault of the project and Docker are outside.
 
 ```mermaid
 flowchart TD
@@ -38,6 +38,7 @@ flowchart TD
     AS["Audio service<br/><i>external system</i>"]
     AB["Agent Broker<br/><i>external system</i>"]
     H["Hugging Face<br/><i>external system</i>"]
+    K["vaultkeeper<br/><i>host daemon</i>"]
     V[("Vault<br/><i>repository tool</i>")]
     DK["Docker engine<br/><i>host</i>"]
 
@@ -46,7 +47,8 @@ flowchart TD
     S -->|clips, HTTP on 127.0.0.1| AS
     S -->|commands, events, HTTPS| AB
     S -->|downloads models, HTTPS| H
-    S -->|reads secrets| V
+    S -->|gets secrets, Unix socket| K
+    K -->|reads| V
     DK -->|starts, restarts| S
 ```
 
@@ -55,7 +57,8 @@ flowchart TD
 - **Audio service:** Changes each clip to text. On request, it tells who spoke.
 - **Agent Broker:** Gives the agents by their names, with their sessions, commands and events.
 - **Hugging Face:** The source of the voices and of the voice activity detection model.
-- **Vault:** The secrets: the repository `vault-voice_code` (VAULT). See [maya/tools/auth](https://github.com/npstash/maya-agent-kit/blob/main/tools/auth/README.md).
+- **vaultkeeper:** The credential service of the host (project gustaw_vaultkeeper). It gives the granted secrets of the vault through the socket VAULTKEEPER (section 8.5).
+- **Vault:** The secrets of the voice client, in the vault `vault-gustaw_voice_code` (VAULT). The local configuration of the host names it. See [maya/tools/auth](https://github.com/npstash/maya-agent-kit/blob/main/tools/auth/README.md).
 - **Docker engine:** Starts and restarts the container with the restart policy of the Compose file.
 - **Phone app:** A future client of the Agent Broker. It is not implemented. The Agent Broker is reachable on the LAN.
 
@@ -66,8 +69,9 @@ flowchart TD
     D["Discord"]
     AS["Audio service<br/><i>external system</i>"]
     AB["Agent Broker<br/><i>external system</i>"]
+    K["vaultkeeper<br/><i>external system</i>"]
     subgraph S["Voice Code"]
-        VC["Voice client<br/><i>Python, Pycord, Piper, Silero, client library of the Agent Broker</i><br/>component discord_voice_code"]
+        VC["gustaw_voice_code<br/><i>Python, Pycord, Piper, Silero, client library of the Agent Broker</i><br/>components discord_bot and voice_client"]
     end
     DK["Docker engine<br/><i>Compose, restart policy</i>"]
 
@@ -75,12 +79,13 @@ flowchart TD
     VC -->|clips, HTTP on 127.0.0.1| AS
     VC -->|commands, HTTPS, basic auth| AB
     AB -->|events, SSE over HTTPS| VC
+    VC -->|secrets, Unix socket| K
     DK -->|starts, restarts| VC
 ```
 
-| Container | Technology | Responsibility | Folder |
+| Container | Technology | Responsibility | Folders |
 | --- | --- | --- | --- |
-| Voice client | Python, Pycord, Piper, Silero VAD, aiohttp, client library of the Agent Broker | Audio work: capture, segmentation, denoise, speech output. Sends each clip to the audio service. Owner check, guard. Agent selection and the session of each agent. Typed commands. The Discord maintenance channels. The command-line mode. Checks the allowed users. | [components/discord_voice_code](../components/discord_voice_code/README.md) |
+| gustaw_voice_code | Python, Pycord, Piper, Silero VAD, aiohttp, client library of the Agent Broker | One process with two components. discord_bot connects Discord to the API of voice_client. voice_client does the voice work: the segmenter helper, the call to the audio service, the owner check, the guard, the agent selection, the session of each agent, the commands, the speech output, the command-line mode. | [components/voice_client](../components/voice_client/README.md), [components/discord_bot](../components/discord_bot/README.md) |
 
 - The container runs on the target machine with the host network.
 - It has its own Docker image, configuration files, state folder, log file and watchdog.
@@ -88,107 +93,88 @@ flowchart TD
 
 ## 5. Components (C4 level 3)
 
-The component `common` ([components/common](../components/common/README.md)) is a library that the voice client installs. Section 5.1 describes it. Section 5.2 refers to it.
+The project has two components in one container and one process:
 
-### 5.1 common
+- voice_client ([components/voice_client](../components/voice_client/README.md)): the voice client. Its API has no Discord dependency. Another program can use each function of the voice client through this API (section 6.2.1).
+- discord_bot ([components/discord_bot](../components/discord_bot/README.md)): the Discord front end. It connects Discord to the API of voice_client. It holds no function of the voice client.
 
-| Component | Responsibility |
-| --- | --- |
-| `config` | Reads the default values and the local values (YAML) and merges them. Writes changes only to the local file and keeps its comments. Checks the types and the validators. |
-| `vault` | Gets secrets from the vault through the vault tool, at the configured paths. `FakeSecrets` for tests. |
-| `logs` | Log lines with time, level, component and message. The log file gets all levels. One level for each component selects the lines that go out. Log file rotation. |
-| `tls` | The public TLS context with the certificate check of the OS. **MISSING:** the part that gives the client context for the certificate of the Agent Broker: `tls`, or the client library. |
-| `messages` | Checks each message against `messages.schema.json` of the Agent Broker (section 8.3). Keeps no copy of the schema. |
-| `sse` | Encodes and decodes Server-Sent Events. |
-| `gitinfo` | Uptime, git commit and free memory for the status. The version for the start line. |
+discord_bot depends on voice_client. voice_client does not depend on discord_bot. The packages are `gustaw_voice_code_voice_client` and `gustaw_voice_code_discord_bot`.
 
-### 5.2 Voice client
+### 5.1 voice_client
 
 ```mermaid
 flowchart TD
-    D["Discord"]
+    FE["Front end<br/><i>discord_bot, or another program</i>"]
     AS["Audio service"]
     AB["Agent Broker"]
-    subgraph VC["Voice client"]
-        BOT["bot<br/><i>states, pipeline, presence, watchdog</i>"]
-        subgraph AL["Audio layer"]
-            CAP["capture"]
-            AUD["audio"]
-            SEG["segmenter<br/><i>provider</i>"]
-            DEN["denoiser<br/><i>provider</i>"]
-            TRN["transcriber<br/><i>provider, HTTP</i>"]
-            OWN["owner check"]
-            ENG["engines<br/><i>Piper, Silero</i>"]
-            GRD["guard"]
-            FB["feedback"]
-            SND["sounds"]
-            PLAN["plan"]
-        end
-        subgraph SLY["Server layer"]
-            AC["agent client<br/><i>broker client, session client, current agent</i>"]
-        end
-        MEN["menus"]
-        LC["logchannel"]
+    K["vaultkeeper"]
+    subgraph VC["voice_client"]
+        API["API<br/><i>section 6.2.1</i>"]
+        PIPE["pipeline<br/><i>states, jobs, delivery, replies</i>"]
+        SEG["segmenter<br/><i>provider, helper</i>"]
+        TRN["transcriber<br/><i>provider, HTTP</i>"]
+        OWN["owner check"]
+        GRD["guard"]
+        ENG["engines<br/><i>Piper, Silero</i>"]
+        FB["feedback"]
+        SND["sounds"]
+        PLAN["plan"]
         DL["downloader"]
+        AC["agent client<br/><i>broker client, session client, current agent</i>"]
         CLI["cli"]
-        COM["common<br/><i>see 5.1</i>"]
+        INF["config, settings, logs, secrets, gitinfo, dependencies"]
     end
 
-    D -->|audio| CAP
-    CAP --> AUD --> SEG --> BOT
-    BOT --> DEN
-    BOT --> TRN
+    FE -->|utterances, typed commands, menu actions| API
+    API -->|speech, sounds, replies, states, events| FE
+    FE --> SEG
+    API --> PIPE
+    PIPE --> TRN
     TRN -->|HTTP| AS
-    BOT --> OWN
-    BOT --> GRD
-    BOT --> FB
+    PIPE --> OWN
+    PIPE --> GRD
+    PIPE --> FB
+    PIPE --> AC
     SEG --> ENG
     FB --> ENG
     FB --> SND
-    FB -->|audio| D
-    BOT --> AC
-    MEN --> AC
-    CLI --> AC
     AC -->|HTTPS, SSE| AB
-    D -->|command channel| MEN
-    LC -->|log channel| D
+    CLI --> AC
     DL --> PLAN
-    BOT --> COM
+    INF -->|secrets, Unix socket| K
 ```
 
-| Component | Layer | Responsibility |
-| --- | --- | --- |
-| `bot` | — | The Discord bot: the states Listening, Working and Speaking; the pipeline; the presence in the voice channel; typed commands; the bot watchdog (QAS-008). |
-| `capture` | Audio | Receives the audio of each speaker from Pycord. Plays PCM into the voice channel. |
-| `audio` | Audio | Converts 48 kHz stereo to 16 kHz mono with soxr, and back for playback. |
-| `segmenter` | Audio | A provider, selected by SEGMENTER_PROVIDER (`silero`). Finds the start and the end of each utterance (REQ-015, REQ-016, REQ-145). Cuts the audio after the last speech. One segmenter for each speaker. Works on the audio that is not denoised. |
-| denoiser | Audio | A provider, selected by DENOISER_PROVIDER (`none`). Clip in, clip out (REQ-144). |
-| transcriber | Audio | A provider that sends each clip to the audio service with HTTP (REQ-020, REQ-022, REQ-023). |
-| owner check | Audio | When OWNER_FILTER_ENABLED (false) is true, accepts a spoken command only from OWNER_IDENTITY (empty) (REQ-143). |
-| `engines` | Audio | Piper (speech) and Silero (voice activity detection), each behind an interface. Loads all models at start (REQ-006). |
-| `guard` | Audio | Checks and removes the guard phrase (REQ-021). |
-| `feedback` | Audio | Spoken output sentence by sentence, status cues and spoken messages (REQ-033 to REQ-044). |
-| `sounds` | Audio | Makes sounds 1, 2 and 3 in code. |
-| `plan` | Audio | Gives the model folders and files of each stage and language (REQ-006, REQ-077). |
-| agent client | Server | The broker client and the session client of the Agent Broker. The current agent and the session of each agent (REQ-140 to REQ-142). Commands and their delivery (REQ-027). The streams (QAS-004, QAS-007). |
-| `menus` | — | The command channel and its menus (UI-02). The change of agent (REQ-141). |
-| `logchannel` | — | Sends the log lines of the voice client and the `log` events of the agents to the log channel. The component of an agent line is the name of the agent. Merges similar lines. Drops the lowest level when too many lines wait (REQ-087). |
-| `downloader` | — | Downloads the model files from Hugging Face repositories at fixed revisions, or from URLs. Marks each completed download (REQ-077). |
-| `cli` | — | The command-line mode (UI-04). |
-| `install_pycord` | — | Installs Pycord from the archive of the pinned commit, with a patch. |
-| `settings` | — | The configuration of the voice client: validators, keys that apply at once (section 8.4). |
-| `common` | — | See section 5.1. |
+| Component | Responsibility |
+| --- | --- |
+| API | The API of voice_client (section 6.2.1). The only entry of a front end. |
+| pipeline | The states Listening, Working and Speaking. The queue of the jobs. The delivery of the commands (REQ-027). The replies and the narration. |
+| `segmenter` | A helper that a front end calls. A provider, selected by SEGMENTER_PROVIDER (`silero`). Finds the start and the end of each utterance in 16 kHz mono PCM (REQ-015, REQ-016, REQ-145). Cuts the audio after the last speech. One segmenter for each speaker. |
+| transcriber | A provider that sends each utterance to the audio service with HTTP (REQ-020, REQ-022, REQ-023). |
+| owner check | When OWNER_FILTER_ENABLED (false) is true, accepts a spoken command only from OWNER_IDENTITY (empty) (REQ-143). |
+| `engines` | Piper (speech) and Silero (voice activity detection), each behind an interface. Loads all models at start (REQ-006). |
+| `guard` | Checks and removes the guard phrase (REQ-021). |
+| `feedback` | Spoken output sentence by sentence, status cues and spoken messages (REQ-033 to REQ-044). Gives the speech to the front end. |
+| `sounds` | Makes sounds 1, 2 and 3 in code. |
+| `plan` | Gives the model folders and files of each stage and language (REQ-006, REQ-077). |
+| `downloader` | Downloads the model files from Hugging Face repositories at fixed revisions, or from URLs. Marks each completed download (REQ-077). |
+| agent client | The broker client and the session client of the Agent Broker. The current agent and the session of each agent (REQ-140 to REQ-142). Commands and their delivery (REQ-027). The streams (QAS-004, QAS-007). |
+| `cli` | The command-line mode (UI-04). A front end with text only. |
+| `settings` | The configuration keys of voice_client: validators, keys that apply at once (section 8.4). |
+| `config` | Reads the default values and the local values (YAML) and merges them. Writes changes only to the local file and keeps its comments. Checks the types and the validators. |
+| secrets | Gets the secrets through `secrets_proxy`: from vaultkeeper, or from environment variables (section 8.5). Fake secrets for tests. |
+| `logs` | Log lines with time, level, component and message. The log file gets all levels. One level for each component selects the lines that go out. Log file rotation. |
+| `gitinfo` | Uptime, git commit and free memory for the status. The version for the start line. |
+| `dependencies` | Finds the folder of the Agent Broker. A copy of the reference code of the rule submodule-dependencies of maya-agent-kit. |
 
-The implementation selects the module names of the denoiser, the transcriber, the owner check and the agent client ([#15](https://github.com/npstash/voice_code/issues/15), [#12](https://github.com/npstash/voice_code/issues/12), [#16](https://github.com/npstash/voice_code/issues/16), [#11](https://github.com/npstash/voice_code/issues/11)).
-
-- The audio layer and the server layer are separate. Each can be tested by hand without the other.
-- The server layer has three inputs: speech through the audio layer, typed commands and the command-line mode.
-- All models of the voice client stay in memory from the start (REQ-006). Nothing is loaded on demand.
+- The client library of the Agent Broker gives the TLS context, the event streams and the check of the messages. voice_client has no own code for them.
 - The text after the guard goes to the agent. The voice client does not change the text. The command has the mode `voice`. The agent repairs the recognition errors, e.g. with the rule voice-mode of maya-agent-kit.
+- All models of the voice client stay in memory from the start (REQ-006). Nothing is loaded on demand.
+- The voice client removes no noise. The audio service gives only the speech parts of an utterance to its models.
 
 Segmenter:
 
 - SEGMENTER_PROVIDER (`silero`) selects the provider. The provider `silero` is the implementation below.
+- A front end makes one segmenter for each speaker and gives it the audio of that speaker. The segmenter tells the front end when an utterance ends. The front end ends the utterance and gives it to the API.
 
 Voice activity detection:
 
@@ -196,22 +182,61 @@ Voice activity detection:
 - Frames of VAD_FRAME (32 ms). A frame is speech if the probability is at least VAD_THRESHOLD (0.5).
 - Silero ignores steady car noise. webrtcvad marked all car noise as speech (benchmark of 2026-10-27).
 
-Denoiser:
-
-- DENOISER_PROVIDER (`none`) selects the provider.
-- The denoiser works on a finished clip, before the clip goes to the audio service.
-- The interface is: clip in, clip out. The provider `none` returns the clip with no change.
-
 Speech output:
 
 - Engine: Piper (ONNX, onnxruntime, CPU). One medium voice for each language, both in memory.
-- `feedback` cuts a text into sentences. It makes the speech of the first sentence, starts to play it, and makes the speech of the next sentence while one plays (REQ-034). The output lock stays with one text until its last sentence ends.
+- `feedback` cuts a text into sentences. It makes the speech of the first sentence, gives it to the front end, and makes the speech of the next sentence while one plays (REQ-034). The output lock stays with one text until its last sentence ends.
+- The speech and the sounds are mono PCM with the sample rate of their source. The API gives the sample rate with each audio.
+
+### 5.2 discord_bot
+
+```mermaid
+flowchart TD
+    D["Discord"]
+    subgraph DB["discord_bot"]
+        BOT["bot<br/><i>gateway, channels, presence, watchdog, typed commands</i>"]
+        CAP["capture"]
+        AUD["audio"]
+        MEN["menus"]
+        LC["logchannel"]
+        MAIN["__main__"]
+    end
+    VC["voice_client<br/><i>API, segmenter</i>"]
+
+    D -->|audio| CAP
+    CAP --> AUD --> BOT
+    BOT -->|segmenter of each speaker, utterances, typed commands| VC
+    VC -->|speech, sounds, replies, events| BOT
+    BOT --> AUD
+    AUD -->|audio| D
+    D -->|command channel| MEN
+    MEN -->|menu actions| VC
+    LC -->|log channel| D
+    MAIN --> BOT
+```
+
+| Component | Responsibility |
+| --- | --- |
+| `bot` | The Discord bot: the presence in the voice channel, the text channel, typed commands, reactions, the bot watchdog (QAS-008). Connects Discord to the API of voice_client. Ends an utterance (see below). |
+| `capture` | Receives the audio of each speaker from Pycord. Plays PCM into the voice channel. |
+| `audio` | Converts 48 kHz stereo to 16 kHz mono with soxr. Converts the speech and the sounds of voice_client to 48 kHz stereo for the playback. |
+| `menus` | The command channel and its menus (UI-02). The change of agent (REQ-141). Each action calls the API of voice_client. |
+| `logchannel` | Sends the log lines of the process and the `log` events of the agents to the log channel. The component of an agent line is the name of the agent. Merges similar lines. Drops the lowest level when too many lines wait (REQ-087). |
+| `install_pycord` | Installs Pycord from the archive of the pinned commit, with a patch. |
+| `settings` | The configuration keys of discord_bot: validators, keys that apply at once (section 8.4). |
+| `__main__` | Starts the process: loads the configuration and the secrets, makes the voice client, runs the bot. |
+
+End of an utterance:
+
+- `bot` gives the audio of each speaker, as 16 kHz mono, to the segmenter of that speaker.
+- `bot` ends the utterance when the segmenter finds its end, or when Discord sends no more frames of the speaker for SILENCE_TIMEOUT (2500 ms).
+- Then `bot` plays sound 2 and gives the utterance to the API of voice_client.
 
 ## 6. Interfaces
 
 ### 6.1 Container interfaces
 
-**Voice client: Agent Broker.** The voice client uses the client library of the Agent Broker ([API of the Agent Broker][broker], sections 6.1.1 and 6.1.3). HTTPS to BROKER_URL (`https://localhost:38443`), with the login of the vault entry `Agent Broker API 01` (section 8.5). The voice client trusts the certificate of the Agent Broker (section 9.2). It uses:
+**Voice client: Agent Broker.** The voice client uses the client library of the Agent Broker ([API of the Agent Broker][broker], sections 6.1.1 and 6.1.3). HTTPS to BROKER_URL (`https://localhost:38443`), with the login of the Agent Broker (section 8.5). The voice client trusts the certificate of the Agent Broker (section 9.2). It uses:
 
 | Part | Use |
 | --- | --- |
@@ -230,6 +255,8 @@ Use of the Agent Broker:
 - The session is gone when the Agent Broker answers `404` for the session stream or for a command. After a `404` for a command, the voice client drops that command and says so (REQ-142).
 - The command-line mode selects the agent and the session with the same rules.
 - The workspace of a new session is WORKSPACE (`voice_code_workspace`), one value for each agent. For this default value only, the voice client sends `force`.
+- The model of a new session is AGENT_MODEL (`default`), one value for each agent. With `default`, the voice client reads DEFAULT_MODEL of the agent from `GET /agents/{agent}/models` and sends it. The voice client stores no model.
+- The voice client sends no effort and no tool policy. The defaults of the agent apply.
 - One session client is open at a time. After a change of agent, the old session client stays until it expects no more events. Then it closes (section 7.6).
 - A change to another session of the same agent is out of scope.
 
@@ -237,10 +264,11 @@ Use of the Agent Broker:
 
 | Field | Value |
 | --- | --- |
-| `file` | The clip after the denoiser, WAV with 16 kHz mono PCM |
-| `model` | `auto` |
+| `file` | The utterance, WAV with 16 kHz mono PCM |
+| `model` | TRANSCRIPTION_MODEL (`whisper-turbo-parakeet-combo`) |
 | `prompt` | VOCABULARY_PROMPT |
-| `preferences` | `quality,performance` up to TRANSCRIPTION_SWITCH (10 s); `performance,quality` for a longer clip |
+| `priority` | `true`, always |
+| `audio_preprocessing` | `true`, always |
 | `speakers` | `identify` only when the owner check is on (section 5.2); no field when it is off |
 | `response_format` | `verbose_json`, always |
 
@@ -248,7 +276,8 @@ Use of the audio service:
 
 - The audio service does the speech to text ([API of the audio service][audio], section 6.1.1). The voice client loads no speech recognition model.
 - The transcriber sends `POST /v1/audio/transcriptions` to AUDIO_SERVICE_URL (`http://127.0.0.1:38445`). Section 6.1 gives the fields.
-- The preferences select the model in the audio service. A clip of up to TRANSCRIPTION_SWITCH (10 s) gets `quality,performance`: the accurate model. A longer clip gets `performance,quality`: the fast model. Both are performance requests (REQ-023).
+- TRANSCRIPTION_MODEL (`whisper-turbo-parakeet-combo`) is the ID of a configuration or an alias of the audio service. The voice client sends it for each clip. It does not select the model by the length of the clip (REQ-023).
+- Each request is a priority request. With `audio_preprocessing`, the workers of the audio service get only the speech parts of the clip.
 - The voice client sends no language. The audio service detects the language of each clip (REQ-007).
 - The voice client always asks for `verbose_json`. It uses the `text` of the result. It writes the detected language to the log at DEBUG.
 - The audio service is not reachable or answers with an error: the voice client speaks the message "error", drops the utterance and logs an ERROR (REQ-020).
@@ -291,7 +320,7 @@ When a change applies:
 - **MISSING:** when a change of each new key of the voice client applies.
 - The voice client refuses a value that stops its next start, e.g. a model name that is not in `models`.
 
-**Voice client: command line.**
+**gustaw_voice_code: command line.**
 
 | Operation | Description |
 | --- | --- |
@@ -301,38 +330,56 @@ When a change applies:
 | `run.sh download` | Host: only the model download (REQ-077), in the container. |
 | `run.sh test` | Installs the test dependencies in a venv and runs the tests. CI uses it. |
 
-**common: command line.** `test` runs the tests.
+**voice_client and discord_bot: tests.** `run.sh test` of each component runs its tests.
 
-**voice_code: update.** `update.sh` on the host pulls the repository, builds the image and runs `docker compose up -d` (section 7.4).
+**gustaw_voice_code: update.** `deploy.sh` of the folder of gustaw_voice_code in the deployment project deploys the container (section 7.4). `update.sh` of gustaw_voice_code pulls the repository, builds the image and runs `prepare.sh`.
 
 ### 6.2 Component interfaces
 
+#### 6.2.1 API of voice_client
+
+The API of voice_client is the only entry of a front end. It has no Discord dependency. The implementation selects the names of the operations. The API has these functions:
+
+| Function | Description |
+| --- | --- |
+| Start and stop | Loads the models, opens the agent client and the streams. Stops them. |
+| Segmenter | Makes a segmenter for a speaker (section 5.1). The front end gives it 16 kHz mono PCM. |
+| Utterance | Takes a finished utterance of a speaker as 16 kHz mono PCM. Runs the transcriber, the owner check and the guard, and sends the command with the mode `voice` (section 7.1). |
+| Typed command | Takes a text and its mode. Sends it as a command (section 7.2). Gives the delivery events of the command: waiting, accepted, failed. |
+| Agents | Lists the agents. Gives the current agent. Changes the current agent (section 7.6). |
+| Agent control | Starts, stops and restarts the current agent. Reads and sets the configuration and the log levels of the current agent (section 7.5). |
+| Configuration | Reads and sets the keys of voice_client (section 8.4). |
+| Status | The status lines of the voice client. |
+| Sounds | The PCM of sounds 1, 2 and 3. |
+| Output callbacks | The speech and the sounds to play, as mono PCM with the sample rate. The text of each reply with its language. The state: Listening, Working or Speaking. The `status` and `log` events of the agents. The log lines of the process. |
+
+- The front end plays the audio of the output callbacks. It converts the audio to its own format.
+- The API gives the audio of one text at a time. The next sentence comes after the front end reports the end of the playback of the previous one.
+
+#### 6.2.2 Internal interfaces
+
 | Component | Interface | Used by |
 | --- | --- | --- |
-| `settings` | Load the default and local configuration; keys that apply at restart; resolve a path | `bot`, `cli` |
-| `config` | Configuration file: get, set, items, save; validators | `settings`, `menus` |
-| `vault` | Secrets: open, get; fake secrets for tests | `bot`, `cli` |
+| `settings` | Load the default and local configuration; keys that apply at restart; resolve a path | `__main__`, `cli` |
+| `config` | Configuration file: get, set, items, save; validators | `settings`, API |
+| secrets | Secrets: get; fake secrets for tests | `__main__`, `cli` |
 | `logs` | Logger of a component; set and read levels; setup; handlers | all |
-| `tls` | Public TLS context | `downloader`, `bot` |
-| `messages` | Validate a message or an event against the schema of the Agent Broker; error body | `api` |
-| `sse` | Encode an event; decode a stream | `api` |
-| `gitinfo` | Uptime, git commit, version, free memory | `bot` |
-| `bot` | Run the bot; audio callback | `__main__` |
-| `capture` | Audio sink and audio source for Pycord | `bot` |
-| `audio` | Downmix, resample, conversion for Discord | `capture`, `bot`, `feedback` |
-| `segmenter` | Feed audio, check time; returns an utterance | `bot` |
-| denoiser | Clip in, clip out | `bot` |
-| transcriber | Clip in; text and, on request, the speaker identity out | `bot` |
-| owner check | Accept or reject a transcription result | `bot` |
+| `gitinfo` | Uptime, git commit, version, free memory | API |
+| `segmenter` | Feed audio, check time; returns an utterance | front end, through the API |
+| transcriber | Utterance in; text and, on request, the speaker identity out | pipeline |
+| owner check | Accept or reject a transcription result | pipeline |
 | `engines` | Voices and voice activity detection | `feedback`, `segmenter` |
-| `guard` | Apply the guard phrase to a text | `bot` |
-| `feedback` | Say a text sentence by sentence or a message key; play a sound; status cues | `bot` |
-| `sounds` | PCM of sounds 1, 2 and 3 | `bot` |
-| `plan` | Model names and files of each language | `bot`, `downloader` |
-| agent client | Current agent, change of agent, session of the current agent, send a command, wait for a state, configuration of an agent; event callback | `bot`, `menus`, `cli` |
+| `guard` | Apply the guard phrase to a text | pipeline |
+| `feedback` | Say a text sentence by sentence or a message key; a sound; status cues | pipeline |
+| `sounds` | PCM of sounds 1, 2 and 3 | API, `feedback` |
+| `plan` | Model names and files of each language | API, `downloader` |
+| agent client | Current agent, change of agent, session of the current agent, send a command, wait for a state, configuration of an agent; event callback | pipeline, API, `cli` |
+| `downloader` | Fetch the model files | API |
+| `capture` | Audio sink and audio source for Pycord | `bot` |
+| `audio` | Downmix, resample, conversion for Discord | `capture`, `bot` |
 | `menus` | Handle a text of the command channel | `bot` |
 | `logchannel` | Log handler that sends batches to a channel | `bot` |
-| `downloader` | Fetch the model files | `bot` |
+| `bot` | Run the bot | `__main__` |
 | `cli` | Command-line entry point | `run.sh cli` |
 | `install_pycord` | Install the pinned Pycord archive | image build |
 
@@ -344,25 +391,32 @@ When a change applies:
 sequenceDiagram
     actor U as Owner
     participant D as Discord
-    participant VC as Voice client
+    participant DB as discord_bot
+    participant VC as voice_client
     participant AS as Audio service
     participant AB as Agent Broker
     U->>D: speaks
-    D->>VC: audio packets
-    VC->>VC: segmenter ends the utterance (sound 2)
-    VC->>VC: denoiser
-    VC->>AS: POST /v1/audio/transcriptions (WAV, model auto, preferences, prompt)
+    D->>DB: audio packets
+    DB->>DB: 16 kHz mono, segmenter of voice_client, end of the utterance
+    DB->>D: sound 2
+    DB->>VC: utterance (16 kHz mono PCM)
+    VC->>AS: POST /v1/audio/transcriptions (WAV, TRANSCRIPTION_MODEL, priority, audio_preprocessing, prompt)
     AS-->>VC: result (text, language, and speakers if the owner check is on)
     VC->>VC: owner check, guard
     VC->>AB: POST /agents/{agent}/sessions/{id}/commands (mode voice)
-    AB-->>VC: 202 accepted (sound 3)
+    AB-->>VC: 202 accepted
+    VC->>DB: sound 3
+    DB->>D: sound 3
     loop while the agent works
         AB-->>VC: SSE status
-        VC->>D: status cue every NARRATION_INTERVAL
+        VC->>DB: status cue every NARRATION_INTERVAL
+        DB->>D: status cue
     end
     AB-->>VC: SSE reply
-    VC->>D: speech of the reply, text of the reply
-    VC->>D: sound 1 (listening)
+    VC->>DB: speech of the reply (mono PCM, sample rate), text of the reply
+    DB->>D: speech as 48 kHz stereo, text of the reply
+    VC->>DB: sound 1 (listening)
+    DB->>D: sound 1
 ```
 
 ### 7.2 Typed command
@@ -424,14 +478,15 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    A["Owner runs update.sh on the host"] --> B["Pull the repository"]
-    B --> C["Build the image<br/>docker compose build"]
-    C --> D["Start the container<br/>docker compose up -d"]
+    A["Owner runs deploy.sh of the deployment project"] --> B["update.sh --no-up: pull the repository, build the image from git archive"]
+    B --> C["prepare.sh: host folders, deploy folder, .env, grants files"]
+    C --> S["sync-config.sh: configuration files of the host"]
+    S --> D["Start the container<br/>docker compose up -d"]
     E["A container ends"] --> F["Docker starts it again<br/>restart policy unless-stopped, same image"]
 ```
 
-- Only `update.sh` changes the code of a container. A restart of a container does not update the code.
-- The Compose file defines the container of the voice client (section 9.4). Each other project has its own Compose file.
+- Only `deploy.sh` changes the code of the container. A restart of the container does not update the code.
+- The Compose file defines the container gustaw_voice_code (section 9.4). Each other project has its own Compose file.
 
 ### 7.5 Server configuration change
 
@@ -467,7 +522,11 @@ sequenceDiagram
     VC->>VC: make the new agent the current agent, store it in the state folder
     VC->>VC: take the stored session ID of the new agent
     opt no stored session ID, or the session is gone
-        VC->>AB: POST /agents/{agent}/sessions (client CLIENT_ID, workspace WORKSPACE, force only for the default)
+        opt AGENT_MODEL of the agent is default
+            VC->>AB: GET /agents/{agent}/models
+            AB-->>VC: ModelList with DEFAULT_MODEL
+        end
+        VC->>AB: POST /agents/{agent}/sessions (client CLIENT_ID, workspace WORKSPACE, model, force only for the default)
         AB-->>VC: 201 Session
         VC->>VC: store the new session ID for the agent
     end
@@ -477,7 +536,7 @@ sequenceDiagram
 ```
 
 - At start, the voice client takes the session of the current agent with the same steps (REQ-142).
-- The `menus` component handles the command (UI-02). An unknown name gives an error line and no change.
+- The `menus` component of discord_bot handles the command (UI-02) and calls the API of voice_client. An unknown name gives an error line and no change.
 - The session is gone when the Agent Broker answers `404` for the session stream or for a command.
 
 ## 8. Data model
@@ -527,103 +586,121 @@ The implementation adds the key and the texts of the message for a command that 
 
 ### 8.4 Configuration files
 
-The voice client has two YAML files (REQ-101):
+Each component has a committed default file with its own sections. The host has one local file for both (REQ-101):
 
-- The default values: `config/config.yaml`, committed, in the image.
-- The local values: `.local_assets/config/local.yaml` in the state folder of the component, on the host. It holds only the keys that differ from the defaults. The menus and `PUT /config/{key}` write only this file (REQ-103). The owner can edit it by hand.
+- The default values: `config/config.yaml` of each component, committed, in the image. Each section belongs to one component.
+- The local values: `local.yaml` in the configuration folder `${HOST_CONFIG_HOME}/gustaw_voice_code/` of the process user, on the host (section 8.6). It holds only the keys that differ from the defaults, for both components. The menus and `PUT /config/{key}` write only this file (REQ-103). The owner can edit it by hand.
 
-At start, the local values replace the defaults of the same keys. A local key that the defaults do not have gets a WARNING and is not used (REQ-105). A relative path starts at the folder of the component. The files hold no secrets, only the names of vault entries. The committed default files are the reference:
+At start, the process merges the default files of both components. The local values replace the defaults of the same keys. A local key that no default file has gets a WARNING and is not used (REQ-105). A relative path starts at the folder of the component. The files hold no secrets. The default files name no vault and no vault entry. The local file of the host names the vault and the entry of each secret. The committed default files are the reference:
 
-- [config.yaml](../components/discord_voice_code/config/config.yaml)
+- [voice_client config.yaml](../components/voice_client/config/config.yaml)
+- [discord_bot config.yaml](../components/discord_bot/config/config.yaml)
 
-| Section | Container | Content |
+| Section | Component | Content |
 | --- | --- | --- |
-| `discord` | client | Guild ID; IDs of the voice, text, log and command channels; ALLOWED_USERS (the owner), TYPED_MODE (`text`) |
-| `segmenter` | client | VAD_THRESHOLD (0.5), SILENCE_TIMEOUT (2500 ms), POST_SPEECH_AUDIO (150 ms), MIN_UTTERANCE (500 ms), MAX_UTTERANCE (90000 ms) |
-| `guard` | client | GUARD_ENABLED (false), GUARD_PHRASE (`do it`) |
-| `language` | client | SUPPORTED_LANGUAGES (`en`, `pl`), DEFAULT_LANGUAGE (`en`) |
-| `transcription` | client | TRANSCRIPTION_SWITCH (10 s), VOCABULARY_PROMPT |
-| `vad` | client | The Silero model |
-| `feedback` | client | The Piper voice of each language, NARRATION_INTERVAL (15 s), STATUS_COOLDOWN (10 s) |
-| `watchdog` | client | HEARTBEAT (60 s), VOICE_REJOIN (10 s) |
-| `logging` | client | The level of each component: LOG_LEVEL (INFO). It selects the lines that go to the log channel. |
-| `models` | client | Each model: a Hugging Face repository with a fixed revision and an optional list of its files, or a list of file URLs with SHA-256 |
-| `credentials` | client | VAULT and the vault entry of each secret |
-| The implementation selects it | client | SEGMENTER_PROVIDER (`silero`), DENOISER_PROVIDER (`none`), AUDIO_SERVICE_URL (`http://127.0.0.1:38445`), OWNER_IDENTITY (empty), OWNER_FILTER_ENABLED (false), AGENT (`claude`), CLIENT_ID (`voice_code`), WORKSPACE (`voice_code_workspace`), BROKER_URL (`https://localhost:38443`) |
+| `discord` | discord_bot | Guild ID; IDs of the voice, text, log and command channels; ALLOWED_USERS (the owner), TYPED_MODE (`text`); the vault entry and the environment variable of the Discord bot token |
+| `watchdog` | discord_bot | HEARTBEAT (60 s), VOICE_REJOIN (10 s) |
+| `segmenter` | voice_client | VAD_THRESHOLD (0.5), SILENCE_TIMEOUT (2500 ms), POST_SPEECH_AUDIO (150 ms), MIN_UTTERANCE (500 ms), MAX_UTTERANCE (90000 ms). discord_bot reads SILENCE_TIMEOUT through the API for the end of the Discord frames. |
+| `guard` | voice_client | GUARD_ENABLED (false), GUARD_PHRASE (`do it`) |
+| `language` | voice_client | SUPPORTED_LANGUAGES (`en`, `pl`), DEFAULT_LANGUAGE (`en`) |
+| `transcription` | voice_client | TRANSCRIPTION_MODEL (`whisper-turbo-parakeet-combo`), VOCABULARY_PROMPT |
+| `vad` | voice_client | The Silero model |
+| `feedback` | voice_client | The Piper voice of each language, NARRATION_INTERVAL (15 s), STATUS_COOLDOWN (10 s) |
+| `logging` | voice_client | The level of each component of both components: LOG_LEVEL (INFO). It selects the lines that go to the log channel. |
+| `models` | voice_client | Each model: a Hugging Face repository with a fixed revision and an optional list of its files, or a list of file URLs with SHA-256 |
+| `credentials` | voice_client | VAULT, VAULTKEEPER, and the vault entry and the environment variable of each secret of voice_client. The local file gives VAULT and the vault entries. |
+| The implementation selects it | voice_client | SEGMENTER_PROVIDER (`silero`), AUDIO_SERVICE_URL (`http://127.0.0.1:38445`), OWNER_IDENTITY (empty), OWNER_FILTER_ENABLED (false), AGENT (`claude`), CLIENT_ID (`voice_code`), WORKSPACE (`voice_code_workspace`), AGENT_MODEL (`default`), BROKER_URL (`https://localhost:38443`) |
 
-### 8.5 Vault entries
+### 8.5 Secrets
 
-The vault is the repository `vault-voice_code` (VAULT). It holds only the secrets of the voice client.
+The voice client gets its secrets with `secrets_proxy`, a copy of the reference code of maya-agent-kit. The source is selected one time, at the start:
 
-| Entry | Secrets | Used by |
-| --- | --- | --- |
-| `Discord bot voice_code 01` | `token` | Voice client |
-| `Agent Broker API 01` | `username`, `password`: a copy of the login of the Agent Broker | Voice client |
-| `Hugging Face nespambox@gmail.com` | `token` | `downloader` |
+- VAULT and VAULTKEEPER are set: each secret comes from the daemon vaultkeeper of the host, through its socket. A missing or refused secret stops the start. There is no fallback.
+- VAULT is empty: each secret comes from its environment variable. The env file `gustaw_voice_code.env` of the configuration folder gives the variables (section 9.2).
 
-- The clone on the host enrols one time: `enrol`, then `approve-enrol` in a trusted clone. Its key file is `vaults/vault-voice_code/clone.[name].key`. In the container, the key file is plain, because a container has no OS keyring. Only the account of the container (UID 1000) can read it.
-- The Compose file mounts the vault folder of the host into the container, with write access: the vault tool writes its access log there.
-- The container needs no GitHub credential for the code: `update.sh` pulls on the host. See [clone-keys.md](https://github.com/npstash/maya-agent-kit/blob/main/tools/auth/docs/clone-keys.md).
+| Secret | Vault key | Environment variable | Used by |
+| --- | --- | --- | --- |
+| Discord bot token | `token` | `GUSTAW_VOICE_CODE_DISCORD_BOT_TOKEN` | discord_bot |
+| Login of the Agent Broker | `username`, `password` | `GUSTAW_VOICE_CODE_BROKER_USERNAME`, `GUSTAW_VOICE_CODE_BROKER_PASSWORD` | voice_client |
+| Hugging Face token | `token` | `GUSTAW_VOICE_CODE_HF_TOKEN` | `downloader` of voice_client |
+
+- The vault `vault-gustaw_voice_code` holds only the secrets of gustaw_voice_code. vaultkeeper reads it; the process uses no vault directly. It shares no entry with another system. The login of the Agent Broker is a copy of the login in the vault of the Agent Broker.
+- The project names no vault and no vault entry. The local file of the host gives them (section 8.4).
+- `vaultkeeper-grants.override.yaml` of the deployment project grants each vault entry.
+- The container has no vault and no vault tool.
 
 ### 8.6 Local files
 
-All local files are in the gitignored `.local_assets/` of each component. This folder is the state folder: the Compose file mounts it into the container. It stays when the image or the container changes.
+The process keeps its files in the XDG folders of the process user, below the app folder `gustaw_voice_code`. The files stay when the image or the container changes.
 
-| File | Component | Content |
+| File | Folder on the host | Content |
 | --- | --- | --- |
-| `config/local.yaml` | client | The local configuration values (section 8.4) |
-| `logs/` | client | Log files with all levels (LOG_FILE_SIZE (5 MB), LOG_FILE_COUNT (5 files)) |
-| `models/` | client | The model files of the downloader, one folder for each model |
-| The state file; the implementation selects the name | client | JSON: the current agent and the session ID of each agent (section 8.1) |
-| `build/` | client | The build context of the last image (section 9.4) |
+| `local.yaml` | `${HOST_CONFIG_HOME}/gustaw_voice_code/` | The local configuration values (section 8.4) |
+| `gustaw_voice_code.env` | `${HOST_CONFIG_HOME}/gustaw_voice_code/` | Optional. The secrets of a host without a vault (section 8.5) |
+| The certificate of the Agent Broker | `${HOST_CONFIG_HOME}/gustaw_voice_code/` | The file of `server.ca_file`. The deployment project of the host gives it. |
+| `logs/` | `${HOST_STATE_HOME}/gustaw_voice_code/` | Log files with all levels (LOG_FILE_SIZE (5 MB), LOG_FILE_COUNT (5 files)) |
+| The state file; the implementation selects the name | `${HOST_STATE_HOME}/gustaw_voice_code/` | JSON: the current agent and the session ID of each agent (section 8.1) |
+| `models/` | `${HOST_CACHE_HOME}/gustaw_voice_code/` | The model files of the downloader, one folder for each model |
 
 ## 9. Deployment
 
 - Deployment and configuration: [INSTRUCTIONS.md](../INSTRUCTIONS.md).
+- The deployment follows the rule docker-deployment of the workspace. The service name is `gustaw_voice_code`.
 - The changes to the OS of the target machine and how to undo them: [deployment/nuc15_changes.md](../deployment/nuc15_changes.md).
 
 ### 9.1 Target machine
 
 ```mermaid
 flowchart TD
-    subgraph N["nuc15 — Ubuntu Server 26.04 LTS"]
-        U["update.sh<br/><i>host, run by the owner</i>"]
-        subgraph CL["clone: projects/voice_code, maya, vaults/vault-voice_code, Agent Broker"]
-            CF["compose.yaml"]
+    subgraph N["Target host — Ubuntu Server 26.04 LTS"]
+        DP["deploy.sh<br/><i>deployment project, run by the owner</i>"]
+        subgraph CL["clone of gustaw_voice_code"]
+            UP["update.sh, prepare.sh"]
         end
         subgraph DK["Docker, host network, restart policy unless-stopped"]
-            VC["Voice client container"]
+            VC["gustaw_voice_code container"]
             AB["Agent Broker container<br/><i>other project</i>"]
             AS["Audio service container<br/><i>other project</i>"]
         end
-        U -->|pull, build, up| CF
-        CF --> VC
+        K["vaultkeeper<br/><i>host daemon, other project</i>"]
+        DP -->|update.sh --no-up, sync-config.sh, up| UP
+        UP -->|build, deploy folder| VC
         VC -->|HTTPS| AB
         VC -->|HTTP| AS
+        VC -->|secrets, Unix socket| K
     end
 ```
 
 | Item | Value |
 | --- | --- |
-| Name | `nuc15`, LAN address 192.168.100.209 (Wi-Fi) |
 | Model | ASUS NUC 15 Pro+ |
 | CPU | Intel Core Ultra 5 225H, 14 cores (4 P, 8 E, 2 LP E), AVX2, AVX-VNNI |
 | GPU | Intel Arc 130T (integrated, 7 Xe cores). It uses the main memory: no own memory. |
 | NPU | Intel AI Boost (NPU 3720). |
 | Memory | 32 GB (30 GB usable) |
 | OS | Ubuntu Server 26.04.1 LTS, kernel 7.0 |
-| Host software | Docker Engine with Compose and buildx, git. The NAS of the machine is not part of the system. |
+| Host software | Docker Engine with Compose and buildx, git, the daemon vaultkeeper of gustaw_vaultkeeper. The NAS of the machine is not part of the system. |
 
 ### 9.2 Processes and network
 
-- Docker Compose defines the voice client with the restart policy `unless-stopped`. Docker starts it again after an end and at boot, unless the owner stopped it.
-- The image holds the code. `update.sh` on the host pulls, builds and runs `docker compose up -d` (section 7.4). A restart of the container does not update the code.
-- The container uses the network of the host.
+- `compose.yaml` of gustaw_voice_code defines the container `gustaw_voice_code` with the restart policy `unless-stopped`. Docker starts it again after an end and at boot, unless the owner stopped it. The compose file has `image:` and no `build:`. It holds no value of a host.
+- The image holds the code. A restart of the container does not update the code (section 7.4).
+- The container uses the network of the host. It has no GPU device.
 - The voice client connects to the Agent Broker at BROKER_URL (`https://localhost:38443`). It connects to the audio service at AUDIO_SERVICE_URL (`http://127.0.0.1:38445`). The firewall of the host is off.
-- The container runs as UID and GID 1000, the account of the owner on the host. It has no GPU device files.
-- The voice client trusts the certificate of the Agent Broker from the folder of the Agent Broker ([API of the Agent Broker][broker], section 9). It checks the certificate and the host name.
+- The container runs as the service user `gustaw`: `SERVICE_USER` of `config/service.env` in the folder of gustaw_voice_code in the deployment project. Without it, the container runs as the user of `prepare.sh`. The process never runs as root.
+- The container has a read-only rootfs and `no-new-privileges`. vaultkeeper refuses a caller without them. HOME is the `tmpfs` `/home/gustaw_voice_code` of the process user. `/tmp` is a `tmpfs` of the process user too.
+- The voice client trusts the certificate of the Agent Broker from `server.ca_file` of the local configuration. It checks the certificate and the host name.
 - Connections to public services (Discord, Hugging Face) use the certificate check of the OS through `truststore`.
 - A future phone app is a client of the Agent Broker.
+
+| Mount (host → container) | Access |
+| --- | --- |
+| `${HOST_CONFIG_HOME}/gustaw_voice_code/` → `/home/gustaw_voice_code/.config/voice_code/` | Read-write: the menus write `local.yaml` |
+| `${HOST_STATE_HOME}/gustaw_voice_code/` → `/home/gustaw_voice_code/.local/state/voice_code/` | Read-write |
+| `${HOST_CACHE_HOME}/gustaw_voice_code/` → `/home/gustaw_voice_code/.cache/voice_code/` | Read-write |
+| `/run/gustaw` → `/run/gustaw` | Read-only. `compose.override.yaml` of the host adds it. |
+
+The host folders are the XDG folders of the process user. The secrets of a host without a vault come from `gustaw_voice_code.env` of the configuration folder (`env_file`, optional, mode 640).
 
 ### 9.3 Dependencies
 
@@ -636,33 +713,26 @@ flowchart TD
 | `soxr`, `numpy` | Voice client | Resampling |
 | Client library of the Agent Broker | Voice client | Broker client and session client. From the folder of the Agent Broker that `dependencies.txt` gives. |
 | `messages.schema.json` of the Agent Broker | Voice client | The message schema. From the folder of the Agent Broker. |
+| vaultkeeper (gustaw_vaultkeeper) | Voice client | Secrets: `get` |
+| `secrets_proxy` (copy of maya-agent-kit) | Voice client | The source of the secrets |
 | `aiohttp` | Voice client | HTTP client and server, SSE |
 | `ruamel.yaml` | Voice client | Configuration |
-| `cryptography` | Voice client | Vault |
 | `jsonschema` | Voice client | Check of the messages |
 | `truststore` | Voice client | Certificate check of the OS |
 | `pytest` | Voice client | Tests |
-| Ubuntu packages | Voice client | `python3`, `python3-venv`, `ca-certificates`, `git` |
-| Ubuntu packages, voice client image | Voice client | `libopus0`. No Intel GPU runtime. |
+| Ubuntu packages | Voice client | `python3`, `python3-venv`, `ca-certificates`, `git`, `libopus0`. No Intel GPU runtime. |
 | Docker Engine, Compose, buildx | Host | Image and container |
 
 - The voice client has two requirement files. `requirements.txt` holds the server layer and the command-line mode. `requirements-audio.txt` holds Discord and the model libraries. The test path installs only `requirements.txt` and `requirements-dev.txt`.
-- voice_code finds the Agent Broker through `dependencies.txt` (rule submodule-dependencies of maya-agent-kit).
+- gustaw_voice_code finds the Agent Broker through `dependencies.txt` (rule submodule-dependencies of maya-agent-kit).
 
 ### 9.4 Images
 
-- `update.sh` builds the image from the clone of the host (`docker compose build`). The build context is `.local_assets/build/` of the component. It holds `git archive` of the current commit of voice_code and of `maya/tools/auth`. It also holds the client library, the schema and the certificate of the Agent Broker. Thus the image holds only committed code.
-- The image has the layout of the workspace: `/workspace/projects/voice_code/`, `/workspace/maya/tools/auth/`, `/workspace/vaults/vault-voice_code/` (mounted). The voice client finds `maya-agent-kit`, the vault and the Agent Broker with `dependencies.txt` of voice_code, in the clone and in the image (rule submodule-dependencies of maya-agent-kit). Open: a generic folder for the paths ([#9](https://github.com/npstash/voice_code/issues/9)).
-- The Agent Broker files are in the image at `/workspace/projects/gustaw/gustaw_agent_broker/` (workspace layout). The build context holds only the needed files, from `git archive HEAD` of the broker clone.
-- Base image: `ubuntu:26.04`. Python 3.14 of Ubuntu; a venv with the pinned requirements.
-- The Compose file is `compose.yaml` in the voice_code folder. It names the image, the container, the restart policy, the mounts and the network.
-- The vault has no fixed path: `update.sh` finds the vault folder with `dependencies.txt` and gives it to Compose.
-
-| Mount (host → container) | Container |
-| --- | --- |
-| `components/discord_voice_code/.local_assets/` → the same path in `/workspace` | Voice client |
-| The folder of VAULT on the host → `/workspace/vaults/vault-voice_code` | Voice client |
-
+- The image is `gustaw_voice_code:<commit>` and `gustaw_voice_code:latest`. The image of the last build stays as `gustaw_voice_code:previous` for a rollback.
+- `update.sh` builds the image from the committed code: `git archive` of the current commit of gustaw_voice_code, and the client library and the schema from `git archive HEAD` of the Agent Broker clone. The image holds no secret, no vault and no part of maya-agent-kit.
+- The code is in `/opt/gustaw_voice_code` of the image. The files of the Agent Broker are beside it, in `/opt/gustaw_agent_broker`. `dependencies.txt` finds them in the image.
+- The `Dockerfile` names the base image `ubuntu:26.04` by tag in `BASE_IMAGE`. `update.sh` pulls the tag and builds from its digest. Each build upgrades the apt packages from the live Ubuntu archive. Python 3.14 of Ubuntu; a venv with the pinned requirements.
+- `prepare.sh` makes the host folders and the deploy folder `${HOME}/containers/gustaw_voice_code/` with `compose.yaml` and `.env`. It copies the grants files of the deployment project into the deploy folder.
 
 ## 10. Architecture decisions
 
@@ -681,14 +751,15 @@ The open issues are in the [GitHub issues](https://github.com/npstash/voice_code
 | Name | Default | Unit | Configuration key | Meaning |
 | --- | --- | --- | --- | --- |
 | SEGMENTER_PROVIDER | `silero` | — | client; the implementation selects it | Segmenter provider |
-| DENOISER_PROVIDER | `none` | — | client; the implementation selects it | Denoiser provider |
 | AUDIO_SERVICE_URL | `http://127.0.0.1:38445` | — | client; the implementation selects it | Address of the audio service |
 | OWNER_IDENTITY | empty | — | client; the implementation selects it | Speaker identity of the owner in the results of the audio service; empty means no check |
 | OWNER_FILTER_ENABLED | false | — | client; the implementation selects it | Owner check on or off; on needs OWNER_IDENTITY too |
 | AGENT | `claude` | — | client; the implementation selects it | Default agent |
 | CLIENT_ID | `voice_code` | — | client; the implementation selects it | Client ID at the Agent Broker |
 | WORKSPACE | `voice_code_workspace` | — | client; the implementation selects it | Workspace of a new session, for each agent |
+| AGENT_MODEL | `default` | — | client; the implementation selects it | Model of a new session, for each agent; `default` means the DEFAULT_MODEL of the agent |
 | BROKER_URL | `https://localhost:38443` | — | client; the implementation selects it | Address of the Agent Broker |
+| VAULTKEEPER | empty | — | client `credentials.vaultkeeper` | The socket of the daemon vaultkeeper, e.g. `/run/gustaw/vaultkeeper.sock`. With VAULT: the secrets come from vaultkeeper |
 | VAD_FRAME | 32 | ms | — | Frame length of Silero VAD at 16 kHz (512 samples) |
 | VAD_THRESHOLD | 0.5 | — | client `segmenter.vad_threshold` | Minimum speech probability of a speech frame: 0.1 to 0.9 |
 | EXTRA_APT_PACKAGES | (none) | — | host `.env` file: `EXTRA_APT_PACKAGES` | More Ubuntu packages for the server image |

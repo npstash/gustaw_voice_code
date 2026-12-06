@@ -13,10 +13,10 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Quality attribute:** Performance
 - **Source of stimulus:** The user
 - **Stimulus:** Ends a spoken command of SAMPLE_SPEECH_SHORT (10 s) or SAMPLE_SPEECH_LENGTH (30 s) of speech. The voice client detects the end of the utterance.
-- **Environment:** Normal operation on the target machine. The audio service runs and its models are loaded. The denoiser, the owner check and the guard as in the configuration.
+- **Environment:** Normal operation on the target machine. The audio service runs and its models are loaded. The owner check and the guard as in the configuration.
 - **Artifact:** Voice client: audio layer and server layer; the audio service
-- **Response:** The voice client applies the denoiser and sends the utterance to the audio service with the preferences that TRANSCRIPTION_SWITCH (10 s) selects (REQ-023). It applies the owner check and the guard, and sends the command to the Agent Broker.
-- **Response measure:** Time from the detection of the end of the utterance to the send of the command ≤ SPEECH_TO_COMMAND_MAX (2 s), for both lengths. The time includes the call to the audio service. The silence before the detection, SILENCE_TIMEOUT (2500 ms), does not count.
+- **Response:** The voice client sends the utterance to the audio service with TRANSCRIPTION_MODEL (`whisper-turbo-parakeet-combo`) (REQ-023). It applies the owner check and the guard, and sends the command to the Agent Broker.
+- **Response measure:** Time from the detection of the end of the utterance to the send of the command ≤ SPEECH_TO_COMMAND_MAX (2 s) for SAMPLE_SPEECH_SHORT (10 s), and ≤ SPEECH_TO_COMMAND_LONG_MAX (3 s) for SAMPLE_SPEECH_LENGTH (30 s). The time includes the call to the audio service. The silence before the detection, SILENCE_TIMEOUT (2500 ms), does not count.
 - **Related ADR:** [ADR-20261027-move_to_nuc15](adr/ADR-20261027-move_to_nuc15.md), [ADR-20261115-service_split](adr/ADR-20261115-service_split.md)
 - **Verification (test):** `test_qas_001_speech_to_command` (target machine), with sample speech of SAMPLE_SPEECH_SHORT (10 s) and SAMPLE_SPEECH_LENGTH (30 s).
 
@@ -148,7 +148,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 
 | ID | Attribute | Measure | ADR | Test |
 | :-: | :-: | :-: | :-: | :-: |
-| QAS-001 | Performance | ≤ SPEECH_TO_COMMAND_MAX (2 s) | ADR-20261027-move_to_nuc15, ADR-20261115-service_split | target machine |
+| QAS-001 | Performance | ≤ SPEECH_TO_COMMAND_MAX (2 s) for 10 s, ≤ SPEECH_TO_COMMAND_LONG_MAX (3 s) for 30 s | ADR-20261027-move_to_nuc15, ADR-20261115-service_split | target machine |
 | QAS-002 | Performance | ≤ REPLY_TO_SPEECH_MAX (0.5 s) | ADR-20261027-move_to_nuc15 | target machine |
 | QAS-003 | Performance | ≤ EVENT_PUSH_MAX (0.5 s) | — | **MISSING** ([#6](https://github.com/npstash/voice_code/issues/6)) |
 | QAS-004 | Reliability | 1 run | ADR-20261003-server_client_split | yes |
@@ -164,7 +164,8 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 
 | Name | Default | Unit | Configuration key | Meaning |
 | --- | --- | --- | --- | --- |
-| SPEECH_TO_COMMAND_MAX | 2 | s | — | Maximum time from the end of an utterance to the send of the command |
+| SPEECH_TO_COMMAND_MAX | 2 | s | — | Maximum time from the end of an utterance to the send of the command, for SAMPLE_SPEECH_SHORT |
+| SPEECH_TO_COMMAND_LONG_MAX | 3 | s | — | Maximum time from the end of an utterance to the send of the command, for SAMPLE_SPEECH_LENGTH |
 | SAMPLE_SPEECH_LENGTH | 30 | s | — | Speech in the long test utterance of QAS-001 |
 | SAMPLE_SPEECH_SHORT | 10 | s | — | Speech in the short test utterance of QAS-001 |
 | REPLY_TO_SPEECH_MAX | 0.5 | s | — | Maximum time from the receipt of a reply to the start of speech |

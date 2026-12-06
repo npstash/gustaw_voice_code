@@ -243,3 +243,19 @@
 - 20261117-13 Nestor 4c2ed2b33bf5 The move of the Claude server is step 3 of the implementation, before the agent client of the voice client
 - 20261204-01 Nestor 4522ba446deb Open issues are kept in the GitHub issues of the repository, not in sdd/TODO.md
 - 20261205-01 Nestor 5226e69094b2 The base image of the voice client floats: the launcher pulls the tag and builds from its digest, and each build upgrades the apt packages from the live archive
+- 20261206-01 Nestor a1242eebce93 The voice client sends each clip with the configuration ID or alias TRANSCRIPTION_MODEL, priority true and audio_preprocessing true; it does not select the model by the length of the clip; this replaces 20261115-03 and 20261115-04
+- 20261206-02 Nestor a1242eebce93 A new session gets the model AGENT_MODEL of the agent; the value default gives the DEFAULT_MODEL of the agent from the Agent Broker; the voice client sends no effort and no tool policy
+- 20261206-03 Nestor a1242eebce93 The voice client gets its secrets from the daemon vaultkeeper of the host; the container has no vault and no vault tool; the project names no vault and no vault entry, the local configuration of the host names them
+- 20261206-04 Nestor a1242eebce93 voice_code has its own vault with only the secrets of the voice client; it shares no entry with another system; the login of the Agent Broker is a copy
+- 20261206-05 Nestor a1242eebce93 The deployment follows the rule docker-deployment with the service name voice_code and the service user gustaw; the container has no GPU device
+- 20261206-06 Nestor a1242eebce93 QAS-001 allows 3 s for 30 s of speech and keeps 2 s for 10 s
+- 20261206-07 Opus-5.5 a1242eebce93 With no vault configured, the voice client gets its secrets from environment variables through secrets_proxy
+- 20261206-08 Nestor a1242eebce93 Voice Code becomes the project gustaw_voice_code of the group gustaw and follows the rules of the gustaw projects; the repository, the service, the image and the container are gustaw_voice_code, and the vault is vault-gustaw_voice_code; this replaces the service name of 20261206-05
+- 20261206-09 Nestor a1242eebce93 The project has the components voice_client and discord_bot in one container and one process; discord_bot depends on voice_client and voice_client does not depend on discord_bot
+- 20261206-10 Nestor a1242eebce93 voice_client has an API with no Discord dependency for each of its functions; discord_bot connects Discord to this API and holds no function of the voice client
+- 20261206-11 Nestor a1242eebce93 The component common is removed; config, logs, gitinfo, jsontypes, dependencies and the secrets code move into voice_client; the client library of the Agent Broker replaces messages, sse and tls
+- 20261206-12 Nestor a1242eebce93 voice_client takes a finished utterance as 16 kHz mono PCM and gives the speech and the sounds as mono PCM with their sample rate; the front end converts its own audio formats
+- 20261206-13 Nestor a1242eebce93 The front end ends each utterance; the segmenter of voice_client is a helper that the front end calls; discord_bot ends an utterance at the end of the segmenter or at the end of the Discord frames and plays sound 2
+- 20261206-14 Nestor a1242eebce93 The voice client has no denoiser; a removal of noise belongs to the audio service; this replaces 20261115-06 and 20261115-07
+- 20261206-15 Nestor a1242eebce93 The copy of the login of the Agent Broker in the vault of gustaw_voice_code has the entry name of the copies of the other clients; the TLS key of the old Claude server is deleted
+- 20261206-16 Nestor a1242eebce93 Each component has a committed default configuration file with its own sections; one local file of the host holds the local values of both components

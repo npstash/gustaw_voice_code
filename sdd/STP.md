@@ -106,7 +106,7 @@ None.
 | --- | --- | --- |
 | `components/common/tests/test_common.py::test_vault_secrets_with_a_real_vault` | Makes a real vault with the vault tool of maya-agent-kit, adds one system with two secrets, enrols a clone key, and opens the secrets through the code of the voice client. Expected: both secret values come back; an entry that does not exist gives SecretError. | REQ-104 |
 | **MISSING:** an integration test of the agent client with the real Agent Broker (marks `target`, `target_broker`) | Creates a session of the current agent, sends a command and reads the session stream. Expected: the state comes first, then the reply to the command with its language. | REQ-025, REQ-142 |
-| **MISSING:** an integration test of the transcriber with the real audio service (marks `target`, `target_audio`) | Sends a clip of known speech with the preferences of its length. Expected: the text of the speech and its language come back. | REQ-020, REQ-023 |
+| **MISSING:** an integration test of the transcriber with the real audio service (marks `target`, `target_audio`) | Sends a clip of known speech with TRANSCRIPTION_MODEL. Expected: the text of the speech and its language come back. | REQ-020, REQ-023 |
 
 ## 5. QAS tests
 

@@ -71,7 +71,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-020 — Transcription by the audio service
 
-- **Basic Flow:** The voice client shall get the text of each utterance from the audio service at AUDIO_SERVICE_URL (`http://127.0.0.1:38445`), on the local machine. It shall send the utterance as WAV, 16 kHz mono, with the model `auto`. It shall load no speech recognition model.
+- **Basic Flow:** The voice client shall get the text of each utterance from the audio service at AUDIO_SERVICE_URL (`http://127.0.0.1:38445`), on the local machine. It shall send the utterance as WAV, 16 kHz mono, with the model TRANSCRIPTION_MODEL (`whisper-turbo-parakeet-combo`). It shall load no speech recognition model.
 - **Alternative Flow:** The audio service answers `429` → the voice client tries again until DELIVERY_TIMEOUT (30 s) ends. It waits the time of the header `Retry-After` before each try.
 - **Exception Flow:** The audio service is not reachable or answers with an error → the voice client speaks the message "error", drops the utterance and logs an ERROR.
 
@@ -81,7 +81,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-023 — Model of an utterance
 
-- **Basic Flow:** The voice client shall send the preferences `quality,performance` for an utterance of up to TRANSCRIPTION_SWITCH (10 s). It shall send `performance,quality` for a longer utterance. Thus the audio service selects the accurate model for a short utterance and the fast model for a long one. Both are performance requests.
+- **Basic Flow:** The voice client shall send each utterance with the model TRANSCRIPTION_MODEL (`whisper-turbo-parakeet-combo`), as a priority request, with the audio preprocessing of the audio service. It shall not select the model by the length of the utterance.
 
 #### REQ-143 — Owner check
 
@@ -95,13 +95,9 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
   - The identity is another identity → the voice client drops the command with no spoken message and logs it at INFO.
   - The result says that the identification is not possible, or the identity is missing → the voice client rejects the command and says so.
 
-#### REQ-144 — Denoiser
-
-- **Basic Flow:** The voice client shall give each finished utterance to the denoiser that DENOISER_PROVIDER (`none`) selects. Then it shall send the utterance to the audio service. The denoiser gets a clip and returns a clip. The provider `none` returns the clip with no change.
-
 #### REQ-145 — Segmenter provider
 
-- **Basic Flow:** The voice client shall find the utterances with the segmenter that SEGMENTER_PROVIDER (`silero`) selects. The segmenter shall work on the audio that is not denoised.
+- **Basic Flow:** The voice client shall find the utterances with the segmenter that SEGMENTER_PROVIDER (`silero`) selects.
 
 #### REQ-021 — Guard phrase
 
@@ -272,7 +268,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-074 — Manual update
 
-- **Basic Flow:** The system shall apply new code only when the owner runs `update.sh` on the host. `update.sh` pulls the repository, builds the image and runs `docker compose up -d`. A restart of the container does not update the code. A push to the branch does not restart the container.
+- **Basic Flow:** The system shall apply new code only when the owner runs `deploy.sh` of the deployment project of the host. `deploy.sh` runs `update.sh` of voice_code, which pulls the repository and builds the image, and then runs `docker compose up -d`. A restart of the container does not update the code. A push to the branch does not restart the container.
 - **Alternative Flow:** A configuration file or a secret changes → the change applies at the next start of the container.
 
 #### REQ-076 — Dependency versions
@@ -376,7 +372,8 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-104 — Secrets
 
-- **Basic Flow:** The system shall keep no secrets in the configuration files. The files give the names of vault entries. The system shall get each secret only from the vault of the project, VAULT, with no fallback.
+- **Basic Flow:** The system shall keep no secrets in the configuration files. The local file of the host gives the vault and the names of the vault entries. The system shall get each secret from the vault of voice_code, VAULT (empty), through the daemon vaultkeeper of the host, with no fallback.
+- **Alternative Flow:** VAULT is empty → the system gets each secret from its environment variable.
 
 ## 5. AI agent
 
@@ -408,7 +405,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 - **Trigger:** The voice client starts, or the current agent changes.
 - **Basic Flow:** The voice client shall use the session ID that its state folder holds for the current agent. It shall send all commands to this session. It shall keep one session ID for each agent. A change to another session of the same agent is out of scope.
 - **Alternative Flow:**
-  - The state folder holds no session ID for the agent, or the session is gone → the voice client creates a session. The session is gone when the Agent Broker answers `404` for the session stream or for a command. The session gets the client ID CLIENT_ID (`voice_code`) and the workspace WORKSPACE (`voice_code_workspace`). The voice client stores the new session ID for the agent. After a `404` for a command, the voice client drops that command and says so. It does not send the command to the new session.
+  - The state folder holds no session ID for the agent, or the session is gone → the voice client creates a session. The session is gone when the Agent Broker answers `404` for the session stream or for a command. The session gets the client ID CLIENT_ID (`voice_code`), the workspace WORKSPACE (`voice_code_workspace`) and the model AGENT_MODEL (`default`). With `default`, the voice client sends the default model of the agent. The voice client stores the new session ID for the agent. After a `404` for a command, the voice client drops that command and says so. It does not send the command to the new session.
   - The new session uses the default value of WORKSPACE (`voice_code_workspace`) → the voice client sends `force`. For another value, it does not send `force`.
 
 ---
@@ -487,7 +484,7 @@ Principles:
 | MIN_UTTERANCE | 500 | ms | client `segmenter.min_utterance_ms` | Minimum speech in an utterance |
 | PRE_SPEECH_AUDIO | 300 | ms | — | Audio kept before the first speech |
 | POST_SPEECH_AUDIO | 150 | ms | client `segmenter.post_speech_ms` | Audio kept after the last speech |
-| TRANSCRIPTION_SWITCH | 10 | s | client `transcription.switch_s` | Longest utterance with the preferences `quality,performance` |
+| TRANSCRIPTION_MODEL | `whisper-turbo-parakeet-combo` | — | client `transcription.model` | Configuration ID or alias of the audio service for each utterance |
 | VOCABULARY_PROMPT | `Claude, Claude Code, Cloud, Cowork, GitHub, GitHub Actions, README, commit, push, force push, pull request, branch, main, merge, rebase, pytest, traceback, fixture, Docker, Python, YAML, JSON, API, SDK.` | — | client `transcription.vocabulary_prompt` | Words that the audio service gets as the prompt of each utterance |
 | GUARD_ENABLED | false | — | client `guard.enabled` | Guard on or off |
 | GUARD_PHRASE | `do it` | — | client `guard.phrase` | The phrase that must end a spoken command |
@@ -506,4 +503,4 @@ Principles:
 | LOG_FILE_SIZE | 5 | MB | — | Size of a log file before a new file starts |
 | LOG_FILE_COUNT | 5 | files | — | Old log files kept |
 | HEARTBEAT | 60 | s | client `watchdog.heartbeat_s` | Interval of the health line |
-| VAULT | `vault-voice_code` | — | client `credentials.vault` | The name of the vault of the project. `dependencies.txt` gives its folder (rule submodule-dependencies of maya-agent-kit) |
+| VAULT | empty | — | client `credentials.vault` | The name of the vault of voice_code. The local configuration of the host gives it. Empty: the secrets come from the environment |
