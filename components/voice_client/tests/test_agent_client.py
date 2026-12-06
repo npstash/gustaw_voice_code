@@ -252,6 +252,52 @@ def test_change_of_agent(tmp_path: Path) -> None:
     run(tmp_path, scenario, AgentSettings(models={"opencode": "sonnet"}))
 
 
+def test_stored_agent_is_the_current_agent_at_the_start(tmp_path: Path) -> None:
+    async def scenario(setup: Setup) -> None:
+        setup.state_path.parent.mkdir(parents=True)
+        setup.state_path.write_text(json.dumps({"agent": "opencode", "sessions": {}}), encoding="utf-8")
+        client = await started(setup)
+        assert client.agent == "opencode"
+        assert setup.broker.requests[0].path != "" and any("/agents/opencode/sessions" in r.path
+                                                          for r in setup.broker.requests)
+
+    run(tmp_path, scenario)
+
+
+def test_old_session_stays_for_the_reply_then_closes(tmp_path: Path) -> None:
+    async def scenario(setup: Setup) -> None:
+        client = await started(setup)
+        assert client.session is not None
+        old = client.session.session_id
+        command_id = await client.send_command("long task", "voice")
+        await client.wait_state(lambda s: s == SessionState.WORKING, WAIT_S)
+        await client.select_agent("opencode")
+        await client.wait_state(lambda s: s is not None, WAIT_S)
+        await asyncio.sleep(0.2)
+        assert setup.broker.open_streams(old) == 1           # the old agent still works
+        setup.broker.sessions[old]["state"] = "idle"
+        setup.broker.push(old, "reply", {"agent": "claude", "session": old, "command_id": command_id,
+                                         "message": "finished", "language": "en"})
+        setup.broker.push(old, "state", {"agent": "claude", "session": old, "state": "idle"})
+        await until(lambda: setup.broker.open_streams(old) == 0)
+        replies = [e for e in setup.events if isinstance(e, ReplyEvent)]
+        assert [(r.agent, r.message) for r in replies] == [("claude", "finished")]
+        assert client.agent == "opencode" and client.state == SessionState.IDLE
+
+    run(tmp_path, scenario)
+
+
+def test_old_idle_session_closes_at_once(tmp_path: Path) -> None:
+    async def scenario(setup: Setup) -> None:
+        client = await started(setup)
+        assert client.session is not None
+        old = client.session.session_id
+        await client.select_agent("opencode")
+        await until(lambda: setup.broker.open_streams(old) == 0)
+
+    run(tmp_path, scenario)
+
+
 def test_workspace_that_is_not_the_default_gets_no_force(tmp_path: Path) -> None:
     async def scenario(setup: Setup) -> None:
         client = await started(setup)

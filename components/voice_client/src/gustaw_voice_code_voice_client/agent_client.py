@@ -170,6 +170,8 @@ class AgentClient:
         self._tasks: list[asyncio.Task[None]] = []
         self._session_task: asyncio.Task[None] | None = None
         self._session_lock = asyncio.Lock()
+        # An old session client after a change of agent: set when its agent works no more.
+        self._old_done: dict[int, asyncio.Event] = {}
 
     @classmethod
     def http(cls, url: str, username: str, password: str, client_id: str, cert_file: Path, state_path: Path,
@@ -292,6 +294,9 @@ class AgentClient:
                     await self._set_state(event.state)
                 self._log_event(event)
                 await _call(self.on_event, event)
+                done = self._old_done.get(id(session))
+                if done is not None and isinstance(event, StateEvent) and event.state != SessionState.WORKING:
+                    done.set()      # the old session expects no more events
         except asyncio.CancelledError:
             raise
         except SessionGoneError:
@@ -361,10 +366,15 @@ class AgentClient:
 
     async def _close_old(self, session: SessionClient, task: asyncio.Task[None] | None,
                          state: SessionState | None) -> None:
-        """The old session client stays while its agent works: the reply of the open command comes on it."""
+        """The old session client stays while its agent works: the reply of the open command comes on it.
+
+        It closes when its agent reports a state other than working, or after OLD_SESSION_WAIT_S.
+        """
         if state == SessionState.WORKING and task is not None:
-            with contextlib.suppress(asyncio.TimeoutError, asyncio.CancelledError):
-                await asyncio.wait_for(asyncio.shield(task), OLD_SESSION_WAIT_S)
+            done = self._old_done.setdefault(id(session), asyncio.Event())
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(done.wait(), OLD_SESSION_WAIT_S)
+            self._old_done.pop(id(session), None)
         if task is not None:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
