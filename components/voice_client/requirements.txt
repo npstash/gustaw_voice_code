@@ -1,2 +1,5 @@
 # The pins are in pyproject.toml.
+# The client library of the Agent Broker: an editable install. The path is relative to this
+# component: the workspace layout, also in the image.
+-e ../../../gustaw_agent_broker/components/client
 -e .

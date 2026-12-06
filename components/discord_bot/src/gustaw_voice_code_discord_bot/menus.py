@@ -9,19 +9,19 @@ import json
 from collections.abc import Awaitable, Callable
 from typing import Protocol
 
+from gustaw_agent_broker_client import AgentInfo, AgentResult, ConfigSetResult, ConfigValue, SessionState
 from gustaw_voice_code_voice_client import config as cfg
 from gustaw_voice_code_voice_client import logs
-from gustaw_voice_code_voice_client.jsontypes import JsonObject, JsonValue
-
-from gustaw_voice_code_voice_client.server_client import ServerError
+from gustaw_voice_code_voice_client.agent_client import AgentClientError
+from gustaw_voice_code_voice_client.jsontypes import JsonValue
 
 MAIN = [
     "Status",
-    "Start Claude",
-    "Stop Claude",
-    "Restart Claude",
+    "Start agent",
+    "Stop agent",
+    "Restart agent",
     "Restart bot",
-    "Restart server",
+    "Agent",
     "Log levels",
     "Edit configuration",
     "Server configuration",
@@ -33,31 +33,30 @@ MAIN = [
 BACK = "0\\. Back"
 
 
-class ServerApi(Protocol):
-    """What the menus use of the server. ServerClient implements it."""
+class AgentApi(Protocol):
+    """What the menus use of the agents. The agent client of voice_client implements it."""
+
+    agent: str
+    connected: bool
+    state: SessionState | None
 
     @property
-    def connected(self) -> bool: ...
+    def session_id(self) -> str | None: ...
 
-    async def status(self) -> JsonObject: ...
+    async def agents(self) -> list[AgentInfo]: ...
 
-    async def session(self, action: str) -> JsonObject: ...
+    async def control(self, action: str) -> AgentResult: ...
 
-    async def restart_server(self) -> JsonObject: ...
+    async def select_agent(self, name: str) -> None: ...
 
-    async def config(self) -> list[JsonObject]: ...
+    async def config(self) -> list[ConfigValue]: ...
 
-    async def set_config(self, key: str, value: JsonValue) -> JsonObject: ...
+    async def set_config(self, key: str, value: JsonValue) -> ConfigSetResult: ...
 
 
-def _pairs(values: list[JsonObject]) -> list[tuple[str, JsonValue]]:
-    """(key, value) of each configuration value that the server lists."""
-    out: list[tuple[str, JsonValue]] = []
-    for v in values:
-        key = v.get("key")
-        if isinstance(key, str) and "value" in v:
-            out.append((key, v["value"]))
-    return out
+def _pairs(values: list[ConfigValue]) -> list[tuple[str, JsonValue]]:
+    """(key, value) of each configuration value of the agent."""
+    return [(v.key, v.value) for v in values]
 
 
 def _show(value: JsonValue) -> str:
@@ -70,7 +69,7 @@ class CommandChannel:
     def __init__(
         self,
         conf: cfg.ConfigFile,
-        server: ServerApi,
+        server: AgentApi,
         components: tuple[str, ...],
         bot_status: Callable[[], list[str]],
         restart_bot: Callable[[], object],
@@ -86,6 +85,7 @@ class CommandChannel:
         self.restart_bot = restart_bot
         self.menu = "main"
         self._server_keys: list[tuple[str, JsonValue]] = []
+        self._agents: list[AgentInfo] = []
         self._server_levels: dict[str, str] | None = None   # None: the server did not answer
 
     # --- lists ----------------------------------------------------------------------
@@ -101,7 +101,7 @@ class CommandChannel:
             server = "not available"
         else:
             server = ", ".join(f"{c} {v}" for c, v in self._server_levels.items()) or "none"
-        lines.append(f"{len(self.components) + 2}. all server components ({server})")
+        lines.append(f"{len(self.components) + 2}. all server components of {self.server.agent} ({server})")
         lines.append("Send <number> <level>, for example: 1 debug. Levels: error, warning, info, debug. "
                      "The bot levels apply to the log channel. The log files get all levels.")
         return lines
@@ -121,7 +121,18 @@ class CommandChannel:
         lines.append("Send <number> <new value>. For a list, separate the items with commas.")
         return lines
 
+    def _agents_list(self) -> list[str]:
+        lines = [BACK]
+        for i, a in enumerate(self._agents, 1):
+            current = " (current)" if a.name == self.server.agent else ""
+            lines.append(f"{i}. {a.name}{current}: container {a.container_state}, agent {a.agent_state}, "
+                         f"version {a.version}")
+        lines.append("Send <number> <name>, for example: 1 claude.")
+        return lines
+
     def _commands(self) -> list[str]:
+        if self.menu == "agents":
+            return self._agents_list()
         if self.menu == "levels":
             return self._levels_list()
         if self.menu == "config":
@@ -153,8 +164,10 @@ class CommandChannel:
                 return self._output(self._config(number, rest))
             if self.menu == "server":
                 return self._output(await self._server_config(number, rest))
-        except ServerError as exc:
-            return self._output([f"Server: {exc}"])
+            if self.menu == "agents":
+                return self._output(await self._select(number, rest.strip()))
+        except AgentClientError as exc:
+            return self._output([f"Agent Broker: {exc}"])
         return self._output([])
 
     async def _main(self, number: int) -> list[str]:
@@ -162,14 +175,15 @@ class CommandChannel:
             return await self._status()
         if number in (2, 3, 4):
             action = {2: "start", 3: "stop", 4: "restart"}[number]
-            result = await self.server.session(action)
-            return [f"Claude session: {result['session_state']}"]
+            result = await self.server.control(action)
+            return [f"Agent {result.agent}: container {result.container_state}"]
         if number == 5:
             self.restart_bot()
             return ["The bot restarts."]
         if number == 6:
-            await self.server.restart_server()
-            return ["The server restarts."]
+            self._agents = await self.server.agents()
+            self.menu = "agents"
+            return []
         if number == 7:
             await self._read_server_levels()
             self.menu = "levels"
@@ -185,21 +199,37 @@ class CommandChannel:
 
     async def _status(self) -> list[str]:
         lines = ["Bot:"] + [f"  {line}" for line in self.bot_status()]
-        lines.append("Server:")
-        lines.append(f"  connection: {'connected' if self.server.connected else 'not connected'}")
+        lines.append(f"Agent {self.server.agent}:")
+        lines.append(f"  session: ID {self.server.session_id or 'none'}, "
+                     f"state {self.server.state or 'unknown'}, "
+                     f"stream {'connected' if self.server.connected else 'not connected'}")
         try:
-            status = await self.server.status()
-        except ServerError as exc:
+            info = next((a for a in await self.server.agents() if a.name == self.server.agent), None)
+        except AgentClientError as exc:
             lines.append(f"  status not available: {exc}")
             return lines
+        if info is None:
+            lines.append("  the Agent Broker has no such agent")
+            return lines
         lines += [
-            f"  uptime: {status['uptime_s']} s",
-            f"  git commit: {status['git_commit']}",
-            f"  Claude session: {status['session_state']}, ID {status['session_id']}",
-            f"  current command: {status['current_command'] or 'none'}",
-            f"  reply language: {status['language']}",
+            f"  container: {info.container_state}",
+            f"  agent: {info.agent_state}",
+            f"  version: {info.version}",
         ]
         return lines
+
+    async def _select(self, number: int, name: str) -> list[str]:
+        if number == 0:
+            self.menu = "main"
+            return []
+        if not 1 <= number <= len(self._agents):
+            return [f"There is no entry {number}."]
+        name = name or self._agents[number - 1].name
+        if name not in {a.name for a in self._agents}:
+            return [f"There is no agent {name}."]
+        await self.server.select_agent(name)
+        self.menu = "main"
+        return [f"The current agent is {name}."]
 
     async def _read_server_levels(self) -> None:
         prefix = "logging.levels."
@@ -279,5 +309,5 @@ class CommandChannel:
             return [f"{key}: {exc}"]
         result = await self.server.set_config(key, value)
         self._server_keys = _pairs(await self.server.config())
-        when = "applies now" if result["applied"] == "now" else "applies at restart"
-        return [f"{key} = {_show(result['value'])}: {when}."]
+        when = "applies now" if result.applied == "now" else "applies at restart"
+        return [f"{key} = {_show(result.value)}: {when}."]

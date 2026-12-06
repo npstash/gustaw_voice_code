@@ -166,11 +166,19 @@ class ConfigFile:
         self.unknown_keys: list[str] = []
         if self.local_path is not None:
             self.local = _load(self.local_path) if self.local_path.is_file() else CommentedMap()
+            maps: set[str] = set()
             for key, _ in leaves(self.local):
                 try:
                     node, last = self._parent(key)
                 except KeyError:
-                    self.unknown_keys.append(key)
+                    owner = self._empty_map_owner(key)
+                    if owner is None:
+                        self.unknown_keys.append(key)
+                    elif owner not in maps:
+                        # A key whose default is an empty mapping takes the whole local mapping.
+                        maps.add(owner)
+                        parent, name = self._parent(owner)
+                        parent[name] = copy.deepcopy(self._local_node(owner))
                     continue
                 if isinstance(node[last], Mapping) and node[last]:
                     self.unknown_keys.append(key)
@@ -180,6 +188,19 @@ class ConfigFile:
                 logging.getLogger("voice_code.config").warning(
                     "%s: the key %s is not a configuration key; the value is not used", self.local_path, key)
         self.validate_all()
+
+    def _empty_map_owner(self, key: str) -> str | None:
+        """The first parent key of ``key`` whose default value is an empty mapping, or None."""
+        parts = key.split(".")
+        for end in range(1, len(parts)):
+            owner = ".".join(parts[:end])
+            try:
+                node, last = self._parent(owner)
+            except KeyError:
+                return None
+            if isinstance(node[last], Mapping) and not node[last]:
+                return owner
+        return None
 
     def _local_node(self, key: str) -> object:
         node: object = self.local

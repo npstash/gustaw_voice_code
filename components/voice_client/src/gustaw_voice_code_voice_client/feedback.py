@@ -22,24 +22,26 @@ MESSAGES = {
         "incomplete": "The input was incomplete. Say it again.",
         "no_command": "I did not get a command.",
         "unreachable": "Server not reachable.",
-        "stopped": "Claude is stopped.",
-        "busy": "Claude is busy.",
+        "stopped": "The agent is stopped.",
+        "busy": "The agent is busy.",
         "refused": "The server refused the command.",
         "retrying": "Please wait, retrying.",
         "delivery_failed": "Command delivery failed.",
-        "empty_reply": "Claude gave no answer.",
+        "session_gone": "The session was gone. Say the command again.",
+        "empty_reply": "The agent gave no answer.",
         "error": "Error.",
     },
     "pl": {
         "incomplete": "Polecenie było niepełne. Powtórz je.",
         "no_command": "Nie rozpoznałem polecenia.",
         "unreachable": "Serwer jest niedostępny.",
-        "stopped": "Claude jest zatrzymany.",
-        "busy": "Claude jest zajęty.",
+        "stopped": "Agent jest zatrzymany.",
+        "busy": "Agent jest zajęty.",
         "refused": "Serwer odrzucił polecenie.",
         "retrying": "Proszę czekać, ponawiam.",
         "delivery_failed": "Nie udało się dostarczyć polecenia.",
-        "empty_reply": "Claude nie dał odpowiedzi.",
+        "session_gone": "Sesji już nie było. Powtórz polecenie.",
+        "empty_reply": "Agent nie dał odpowiedzi.",
         "error": "Błąd.",
     },
 }
@@ -58,7 +60,7 @@ def sentences(text: str) -> list[str]:
 
 
 class Feedback:
-    """Serialize all spoken output. Speak status cues while Claude works."""
+    """Serialize all spoken output. Speak status cues while the agent works."""
 
     def __init__(self, play: Callable[[bytes], Awaitable[None]],
                  speak: Callable[[str, str], Awaitable[bytes]],
@@ -161,7 +163,7 @@ class Feedback:
             self._cueing = False
 
     async def on_demand(self) -> bool:
-        """You spoke while Claude works: speak the latest status at once, with a cooldown.
+        """You spoke while the agent works: speak the latest status at once, with a cooldown.
 
         The cue resets the automatic timer. Return True if a cue played.
         """

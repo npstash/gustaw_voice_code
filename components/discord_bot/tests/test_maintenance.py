@@ -7,6 +7,7 @@ import hashlib
 import socket
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
@@ -16,12 +17,12 @@ from gustaw_voice_code_voice_client import downloader, settings
 from gustaw_voice_code_discord_bot import logchannel
 from gustaw_voice_code_discord_bot.menus import CommandChannel
 from gustaw_voice_code_voice_client.plan import ModelPlan
-from gustaw_voice_code_voice_client.server_client import ServerClient
-from gustaw_voice_code_voice_client import logs, tls
+from gustaw_voice_code_voice_client.agent_client import AgentClient, AgentSettings
+from gustaw_voice_code_voice_client import logs
 from gustaw_voice_code_voice_client.config import ConfigFile
-from gustaw_voice_code_voice_client.jsontypes import JsonObject, JsonValue
+from gustaw_voice_code_voice_client.jsontypes import JsonObject
 
-from fake_server import PASSWORD, USER, FakeServer
+from broker_fake import PASSWORD, USERNAME, FakeBroker, make_tls_files
 
 
 @pytest.fixture(autouse=True)
@@ -38,13 +39,20 @@ def copy_config(tmp_path: Path) -> ConfigFile:
 
 # --- command channel ------------------------------------------------------------------
 
+async def started_client(tmp_path: Path, broker: FakeBroker) -> AgentClient:
+    client = AgentClient.http(broker.url, USERNAME, PASSWORD, "voice_code", broker.tls.cert,
+                              tmp_path / "state" / "agents.json", "claude", AgentSettings, reconnect_s=0.2)
+    await client.start()
+    await client.wait_state(lambda s: s is not None, 5)
+    return client
+
+
 def test_menus(tmp_path: Path) -> None:
-    async def scenario() -> tuple[dict[str, str], list[int], ConfigFile, dict[str, JsonValue]]:
-        server = FakeServer(tmp_path)
-        await server.start()
-        client = ServerClient(server.url, tls.client_context(server.cert), USER, PASSWORD, reconnect_s=lambda: 0.2)
-        await client.start()
-        await client.wait_connected(5)
+    async def scenario() -> tuple[dict[str, str], list[int], ConfigFile, FakeBroker, str]:
+        broker = FakeBroker(make_tls_files(tmp_path / "tls"))
+        broker.config["claude"] = {"listen.port": 38443, "logging.levels.api": "INFO"}
+        await broker.start()
+        client = await started_client(tmp_path, broker)
         conf = copy_config(tmp_path)
         restarts: list[int] = []
         menu = CommandChannel(conf, client, settings.COMPONENTS, lambda: ["state: Listening"],
@@ -75,32 +83,35 @@ def test_menus(tmp_path: Path) -> None:
             out["set_transcription_level"] = await menu.handle(f"{level} error")
             await menu.handle("0")
             out["server"] = await menu.handle("9")
-            port = [k for k, _ in server.config.items()].index("listen.port") + 1
+            port = [k for k, _ in broker.config["claude"].items()].index("listen.port") + 1
             out["server_set"] = await menu.handle(f"{port} 9000")
             out["server_bad"] = await menu.handle(f"{port} x")
             await menu.handle("0")
+            out["agents"] = await menu.handle("6")
+            out["no_agent"] = await menu.handle("2 nothing")
+            out["select"] = await menu.handle("2 opencode")
             out["restart_bot"] = await menu.handle("5")
-            out["restart_server"] = await menu.handle("6")
             out["unknown"] = await menu.handle("42")
-            return out, restarts, conf, server.config
+            return out, restarts, conf, broker, client.agent
         finally:
             await client.close()
-            await server.stop()
+            await broker.stop()
 
-    out, restarts, conf, server_config = asyncio.run(scenario())
-    main_list = "1. Status\n2. Start Claude"
-    for key in ("hello", "status", "stop", "start", "back", "restart_bot", "unknown"):
+    out, restarts, conf, broker, agent = asyncio.run(scenario())
+    main_list = "1. Status\n2. Start agent\n3. Stop agent\n4. Restart agent\n5. Restart bot\n6. Agent"
+    for key in ("hello", "status", "stop", "start", "back", "restart_bot", "unknown", "select"):
         assert main_list in out[key], key
     assert out["hello"].startswith("Send a number from the list.")
     assert "Bot:\n  state: Listening" in out["status"]
-    assert "git commit: 0123456789ab" in out["status"] and "connection: connected" in out["status"]
-    assert out["stop"].startswith("Claude session: stopped")
-    assert out["start"].startswith("Claude session: idle")
+    assert "Agent claude:\n  session: ID ses_1, state idle, stream connected" in out["status"]
+    assert "container: running" in out["status"] and "version: 1.0" in out["status"]
+    assert out["stop"].startswith("Agent claude: container exited")
+    assert out["start"].startswith("Agent claude: container running")
     assert "8. all bot components" in out["levels"]
-    assert "9. all server components (api INFO)" in out["levels"]
+    assert "9. all server components of claude (api INFO)" in out["levels"]
     assert out["set_level"].startswith("Log level DEBUG: bot watchdog.")
     assert out["server_levels"].startswith("Log level DEBUG: server api.")
-    assert "9. all server components (api DEBUG)" in out["server_levels"]
+    assert "9. all server components of claude (api DEBUG)" in out["server_levels"]
     assert "the level must be one of" in out["bad_level"]
     assert out["all"].startswith("Log level WARNING:")
     assert logs.levels_now(["segmenter"]) == {"segmenter": "WARNING"}
@@ -117,24 +128,27 @@ def test_menus(tmp_path: Path) -> None:
     assert logs.levels_now(["transcription"]) == {"transcription": "ERROR"}
     assert "listen.port = 38443" in out["server"]
     assert out["server_set"].startswith("listen.port = 9000: applies at restart.")
-    assert server_config["listen.port"] == 9000
-    assert server_config["logging.levels.api"] == "DEBUG"
+    assert broker.config["claude"]["listen.port"] == 9000
+    assert broker.config["claude"]["logging.levels.api"] == "DEBUG"
     assert out["server_bad"].startswith("listen.port: 'x' is not an integer")
+    assert "1. claude (current): container running, agent ok, version 1.0" in out["agents"]
+    assert "2. opencode: container exited" in out["agents"]
+    assert out["no_agent"].startswith("There is no agent nothing.")
+    assert out["select"].startswith("The current agent is opencode.") and agent == "opencode"
     assert restarts == [3]
-    assert out["restart_server"].startswith("The server restarts.")
     assert out["unknown"].startswith("There is no command 42.")
     saved = (tmp_path / "config.yaml").read_text(encoding="utf-8")
     assert "# safety limit" in saved and "watchdog: WARNING" in saved
 
 
-def test_status_when_server_is_down(tmp_path: Path) -> None:
+def test_status_when_the_broker_is_down(tmp_path: Path) -> None:
     async def scenario() -> tuple[str, str]:
-        server = FakeServer(tmp_path)
-        await server.start()
-        url, cert = server.url, server.cert
-        await server.stop()
-        client = ServerClient(url, tls.client_context(cert), USER, PASSWORD, reconnect_s=lambda: 5,
-                              request_timeout_s=2)
+        broker = FakeBroker(make_tls_files(tmp_path / "tls"))
+        await broker.start()
+        url, cert = broker.url, broker.tls.cert
+        await broker.stop()
+        client = AgentClient.http(url, USERNAME, PASSWORD, "voice_code", cert, tmp_path / "state" / "agents.json",
+                                  "claude", AgentSettings, reconnect_s=5)
         await client.start()
         menu = CommandChannel(copy_config(tmp_path), client, settings.COMPONENTS, lambda: [], lambda: None)
         try:
@@ -143,8 +157,8 @@ def test_status_when_server_is_down(tmp_path: Path) -> None:
             await client.close()
 
     status, start = asyncio.run(scenario())
-    assert "connection: not connected" in status and "status not available" in status
-    assert start.startswith("Server: the server is not reachable")
+    assert "session: ID none, state unknown, stream not connected" in status and "status not available" in status
+    assert start.startswith("Agent Broker: ")
 
 
 # --- log channel ------------------------------------------------------------------------
@@ -378,7 +392,8 @@ def test_back_is_first_and_escaped(tmp_path: Path) -> None:
 
     async def scenario() -> tuple[str, str]:
         conf = copy_config(tmp_path)
-        menu = menus.CommandChannel(conf, cast(menus.ServerApi, None), settings.COMPONENTS, lambda: [], lambda: None)
+        agent = cast(menus.AgentApi, SimpleNamespace(agent="claude"))
+        menu = menus.CommandChannel(conf, agent, settings.COMPONENTS, lambda: [], lambda: None)
         out = await menu.handle("7")
         lines = out.splitlines()
         back_at = lines.index("Menu:") + 1

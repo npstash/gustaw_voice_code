@@ -1,17 +1,13 @@
-import asyncio
-import json
 import logging
-import re
 import ssl
-import uuid
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 
 from gustaw_voice_code_voice_client import config as cfg
 from gustaw_voice_code_voice_client.jsontypes import JsonValue
-from gustaw_voice_code_voice_client import logs, messages, sse, tls, vault, gitinfo
+from gustaw_voice_code_voice_client import logs, tls, vault, gitinfo
 
 
 # --- configuration -----------------------------------------------------------
@@ -243,148 +239,6 @@ def test_level_applies_only_to_level_handlers() -> None:
 
 
 # --- messages -----------------------------------------------------------------
-
-def test_messages_validate() -> None:
-    cid = str(uuid.uuid4())
-    messages.validate("CommandRequest", {"id": cid, "text": "hi", "mode": "voice"})
-    messages.validate("CommandRequest", {"id": cid, "text": "hi"})
-    with pytest.raises(messages.MessageError):
-        messages.validate("CommandRequest", {"id": "not-a-uuid", "text": "hi"})
-    with pytest.raises(messages.MessageError):
-        messages.validate("CommandRequest", {"id": cid, "text": ""})
-    with pytest.raises(messages.MessageError):
-        messages.validate("CommandRequest", {"id": cid, "text": "x", "extra": 1})
-    assert messages.error_body("busy", "working") == {"error": "busy", "message": "working"}
-
-
-def test_schema_loads_from_the_broker_folder() -> None:
-    """The schema is the file of the Agent Broker that dependencies.txt finds. No copy exists."""
-    from gustaw_voice_code_voice_client import dependencies
-    try:
-        broker = dependencies.find(messages.BROKER, Path(__file__).resolve().parents[1])
-    except dependencies.DependencyError as exc:
-        pytest.fail(f"the Agent Broker is missing; run setup.sh: {exc}")
-    assert messages.schema_file() == broker / messages.SCHEMA_PATH
-    assert messages.schema() == json.loads((broker / messages.SCHEMA_PATH).read_text(encoding="utf-8"))
-    assert not (Path(messages.__file__).parent / "messages.schema.json").exists()
-
-
-def test_missing_broker_error_names_setup_sh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from gustaw_voice_code_voice_client import dependencies
-    (tmp_path / "dependencies.txt").write_text("[gustaw_agent_broker]\n../nothing\n", encoding="utf-8")
-    real = dependencies.roots
-    monkeypatch.setattr(dependencies, "roots", lambda start=None: (r for r in real(start) if r == tmp_path))
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(messages, "__file__", str(tmp_path / "messages.py"))
-    with pytest.raises(messages.SchemaNotFoundError, match="setup.sh"):
-        messages.schema_file()
-
-
-def test_schema_file_missing_in_the_broker_folder_names_setup_sh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from gustaw_voice_code_voice_client import dependencies
-    (tmp_path / "dependencies.txt").write_text("[gustaw_agent_broker]\n./broker\n", encoding="utf-8")
-    (tmp_path / "broker").mkdir()
-    (tmp_path / "broker" / "README.md").write_text("x", encoding="utf-8")
-    real = dependencies.roots
-    monkeypatch.setattr(dependencies, "roots", lambda start=None: (r for r in real(start) if r == tmp_path))
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(messages, "__file__", str(tmp_path / "messages.py"))
-    with pytest.raises(messages.SchemaNotFoundError, match=r"messages\.schema\.json is missing") as info:
-        messages.schema_file()
-    assert "setup.sh" in str(info.value)
-
-
-def test_set_start_gives_the_first_folder_of_the_search(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A part gives the folder of its project. The module folder and the current folder find nothing here."""
-    from gustaw_voice_code_voice_client import dependencies
-    project = tmp_path / "project"
-    file = tmp_path / "broker" / messages.SCHEMA_PATH
-    file.parent.mkdir(parents=True)
-    file.write_text(json.dumps({"$schema": "https://json-schema.org/draft/2020-12/schema",
-                                "$defs": {"Word": {"type": "string"}}}), encoding="utf-8")
-    project.mkdir()
-    (project / "dependencies.txt").write_text("[gustaw_agent_broker]\n../broker\n", encoding="utf-8")
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    real = dependencies.roots
-    monkeypatch.setattr(dependencies, "roots", lambda start=None: (r for r in real(start) if r == project))
-    monkeypatch.chdir(elsewhere)
-    monkeypatch.setattr(messages, "__file__", str(elsewhere / "messages.py"))
-    monkeypatch.setattr(messages, "_start", None)
-    try:
-        with pytest.raises(messages.SchemaNotFoundError):
-            messages.schema_file()
-        messages.set_start(project)
-        assert messages.schema_file() == file
-        assert messages.validate("Word", "a") == "a"          # the caches use the new file
-        with pytest.raises(messages.MessageError):
-            messages.validate("Word", 1)
-    finally:
-        messages.schema.cache_clear()
-        messages._validator.cache_clear()
-
-
-def test_date_time_format_is_checked() -> None:
-    """jsonschema does not check date-time without an extra package. Session uses UtcDateTime."""
-    session: dict[str, JsonValue] = {
-        "id": "s1", "agent": "claude", "client": None, "workspace": "x", "workspace_path": "/workspaces/x",
-        "state": "idle", "title": None, "created_at": "2026-11-16T10:00:00Z",
-        "last_modified": "2026-11-16T10:00:00.123456+00:00"}
-    messages.validate("Session", session)
-    for bad in ("2026-13-40T10:00:00Z", "yesterdayZ", "2026-11-16 10:00Z", "2026-02-30T10:00:00Z",
-                "2026-11-16T24:00:00Z", "2026-11-16T10:00:00Z\n", "2026-11-16T12:00:00+02:00", "2026-11-16T10:00:00"):
-        with pytest.raises(messages.MessageError, match="created_at"):
-            messages.validate("Session", {**session, "created_at": bad})
-        with pytest.raises(messages.MessageError, match="last_modified"):
-            messages.validate("Session", {**session, "last_modified": bad})
-    assert messages.is_date_time("2016-12-31T23:59:60Z") and messages.is_date_time("2026-11-16t10:00:00z")
-    assert messages.is_date_time(1)   # the check applies only to a string
-
-
-def test_agent_api_events_validate() -> None:
-    cid = str(uuid.uuid4())
-    assert messages.event_message_name("reply") == "AgentApiReplyEvent"
-    messages.validate_event("state", {"session": "s1", "state": "idle"})
-    messages.validate_event("status", {"session": "s1", "kind": "activity", "text": "Reading"})
-    messages.validate_event("reply", {"session": "s1", "command_id": cid, "message": "ok", "language": "pl"})
-    messages.validate_event("notice", {"kind": "lifecycle", "command_id": None, "text": "Claude server stops."})
-    messages.validate_event("notice", {"session": "s1", "kind": "command_dropped", "command_id": cid, "text": "x"})
-    messages.validate_event("log", {"component": "api", "level": "INFO", "time": "2026-11-16T10:00:00Z", "message": "m"})
-    with pytest.raises(messages.MessageError):    # a failed command needs a session
-        messages.validate_event("notice", {"kind": "command_failed", "command_id": cid, "text": "x"})
-    with pytest.raises(messages.MessageError):    # the server sends session
-        messages.validate_event("state", {"state": "idle"})
-    with pytest.raises(messages.MessageError):
-        messages.validate_event("status", {"session": "s1", "kind": "other", "text": "x"})
-    with pytest.raises(messages.MessageError):
-        messages.validate_event("bogus", {})
-
-
-# --- SSE ----------------------------------------------------------------------
-
-def test_sse_round_trip() -> None:
-    data = sse.encode("reply", {"message": "zażółć"}) + sse.COMMENT + sse.encode("state", {"state": "idle"})
-    decoder = sse.Decoder()
-    text = data.decode("utf-8")
-    events: list[tuple[str, JsonValue]] = []
-    for i in range(0, len(text), 7):   # split inside lines
-        events += decoder.feed(text[i:i + 7])
-    assert events == [("reply", {"message": "zażółć"}), ("state", {"state": "idle"})]
-
-
-def test_sse_split_in_multibyte_characters() -> None:
-    data = sse.encode("reply", {"message": "zażółć gęślą jaźń"})
-
-    class Content:
-        async def iter_any(self) -> AsyncIterator[bytes]:
-            for i in range(0, len(data), 3):
-                yield data[i:i + 3]
-
-    async def collect() -> list[tuple[str, JsonValue]]:
-        return [e async for e in sse.read_events(Content())]
-
-    assert asyncio.run(collect()) == [("reply", {"message": "zażółć gęślą jaźń"})]
-
 
 # --- facts --------------------------------------------------------------------
 

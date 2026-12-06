@@ -16,8 +16,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from gustaw_voice_code_voice_client import config as cfg
+from gustaw_agent_broker_client import LogEvent, NoticeEvent, ReplyEvent, SessionState, StateEvent, StatusEvent
 from gustaw_voice_code_voice_client import gitinfo, logs, tls, vault
-from gustaw_voice_code_voice_client.jsontypes import JsonObject, text_of
 
 from gustaw_voice_code_voice_client import downloader, guard, settings, sounds
 from gustaw_voice_code_voice_client.engines import PiperVoices, SileroVad, Transcriber, VoiceSynthesizer, WhisperTranscriber
@@ -26,7 +26,7 @@ from gustaw_voice_code_voice_client.feedback import Feedback, message
 from .logchannel import ChannelLogHandler, pack
 from .menus import CommandChannel
 from gustaw_voice_code_voice_client.segmenter import FRAME_BYTES, Segmenter, Utterance
-from gustaw_voice_code_voice_client.server_client import DeliveryFailed, ServerClient
+from gustaw_voice_code_voice_client.agent_client import AgentClient, DeliveryFailed, Event
 
 if TYPE_CHECKING:   # the audio and Discord libraries load when the bot starts
     from discord import Member, Message, VoiceChannel, VoiceClient, VoiceState
@@ -81,10 +81,12 @@ class VoiceBot:
         self.exit_code = 0
         self._restart_pending = False
 
-        self.server = ServerClient(
-            self.values.get_str("server.url"), tls.client_context(settings.ca_file(self.values.get_str("server.ca_file"))),
-            secrets.get("server_user"), secrets.get("server_password"),
-            reconnect_s=lambda: self.values.get_float("server.reconnect_s"),
+        self.server = AgentClient.http(
+            self.values.get_str("server.url"), secrets.get("broker_username"), secrets.get("broker_password"),
+            self.values.get_str("server.client_id"), settings.ca_file(self.values.get_str("server.ca_file")),
+            settings.STATE_FILE, self.values.get_str("agents.default"),
+            lambda: settings.agent_settings(self.values.get_str, self.values.get),
+            reconnect_s=self.values.get_float("server.reconnect_s"),
             on_event=self._server_event, on_connection=self._server_connection)
         self.feedback = Feedback(self._play, self._synthesize,
                                  lambda: self.values.get_float("feedback.narration_interval_s"),
@@ -96,7 +98,7 @@ class VoiceBot:
 
         self._segmenters: dict[int, Segmenter] = {}
         self._downmixers: dict[int, Downmixer] = {}
-        self._work_vad: dict[int, VadStream] = {}       # speech while Claude works: one VAD stream for each speaker
+        self._work_vad: dict[int, VadStream] = {}       # speech while the agent works: one VAD stream for each speaker
         self._work_audio: dict[int, bytes] = {}
         self._jobs: asyncio.Queue[Job] = asyncio.Queue()
         self._pipeline_busy = False
@@ -362,10 +364,11 @@ class VoiceBot:
 
     async def _server_connection(self, connected: bool) -> None:
         if connected:
-            log_watchdog.info("Server connected")
+            log_watchdog.info("Agent %s connected", self.server.agent)
             self._unreachable_spoken = False
             return
-        log_watchdog.warning("Server not connected; connect again every %s s", self.values.get("server.reconnect_s"))
+        log_watchdog.warning("Agent %s not connected; connect again every %s s", self.server.agent,
+                             self.values.get("server.reconnect_s"))
         self._server_working = False
         self.feedback.working(False)
         self._update_state()
@@ -375,37 +378,43 @@ class VoiceBot:
             if not self._delivering:
                 asyncio.get_running_loop().create_task(self.feedback.say_key("unreachable"))
 
-    async def _server_event(self, event: str, body: JsonObject) -> None:
-        if event == "state":
-            working = body["state"] == "working"
-            self._server_working = working
-            self.feedback.working(working)
-            self._update_state()
-        elif event == "status":
-            self.feedback.on_status(body)
-        elif event == "reply":
-            asyncio.get_running_loop().create_task(self._speak_reply(body))
-            asyncio.get_running_loop().create_task(self._post_reply(body))
-        elif event == "log":
-            self._server_log(body)
-        elif event == "notice":
-            asyncio.get_running_loop().create_task(self._speak(text_of(body, "text")))
-            if self._current and body.get("command_id") == self._current[0] and body["kind"] in END_NOTICES:
+    async def _server_event(self, event: Event) -> None:
+        current = event.agent == self.server.agent
+        if isinstance(event, StateEvent):
+            if current:
+                working = event.state == SessionState.WORKING
+                self._server_working = working
+                self.feedback.working(working)
+                self._update_state()
+        elif isinstance(event, StatusEvent):
+            if current:
+                self.feedback.on_status({"kind": event.kind.value, "text": event.text})
+        elif isinstance(event, ReplyEvent):
+            asyncio.get_running_loop().create_task(self._speak_reply(event))
+            asyncio.get_running_loop().create_task(self._post_reply(event))
+        elif isinstance(event, LogEvent):
+            self._server_log(event)
+        elif isinstance(event, NoticeEvent):
+            # A notice of the broker stream about another agent is not spoken.
+            if current or event.session is not None:
+                asyncio.get_running_loop().create_task(self._speak(event.text))
+            if self._current and event.command_id == self._current[0] and event.kind in END_NOTICES:
                 self._current = None
 
-    def _server_log(self, body: JsonObject) -> None:
-        """A server log line: to the log channel only, not to the bot log file.
+    def _server_log(self, event: LogEvent) -> None:
+        """A log line of an agent: to the log channel only, not to the bot log file.
 
-        An ERROR line is also a status for the status cues. Other levels are never spoken.
+        The component of the line is the name of the agent. An ERROR line of the current agent is
+        also a status for the status cues. Other levels are never spoken.
         """
-        level = text_of(body, "level")
+        level = event.level.value
         record = logging.makeLogRecord({
             "name": "voice_code.server", "levelno": logs.level_number(level),
-            "levelname": level, "msg": f'{text_of(body, "component")}: {text_of(body, "message")}'})
-        record.component = "server"
+            "levelname": level, "msg": f"{event.component}: {event.message}"})
+        record.component = event.agent
         self.channel_log.emit(record)
-        if level == "ERROR":
-            self.feedback.on_status({"kind": "error", "text": text_of(body, "message")})
+        if level == "ERROR" and event.agent == self.server.agent:
+            self.feedback.on_status({"kind": "error", "text": event.message})
 
     async def _speak(self, text: str, language: str | None = None) -> None:
         self._speaking += 1
@@ -416,27 +425,27 @@ class VoiceBot:
             self._speaking -= 1
             self._update_state()
 
-    async def _speak_reply(self, body: JsonObject) -> None:
+    async def _speak_reply(self, event: ReplyEvent) -> None:
         self._speaking += 1
         self._update_state()
         try:
-            language = text_of(body, "language")
+            language = event.language
             if language in self.voices.languages():
                 self._set_language(language)
-            text = text_of(body, "message") or message("empty_reply", language)
+            text = event.message or message("empty_reply", language)
             await self.feedback.say(text, language)
-            if self._current and body.get("command_id") == self._current[0]:
+            if self._current and event.command_id == self._current[0]:
                 self._current = None
         finally:
             self._speaking -= 1
             self._update_state()
 
-    async def _post_reply(self, body: JsonObject) -> None:
+    async def _post_reply(self, event: ReplyEvent) -> None:
         """Write the reply into the text channel.
 
         Do this also when the bot is not in the voice channel.
         """
-        text = text_of(body, "message") or message("empty_reply", text_of(body, "language"))
+        text = event.message or message("empty_reply", event.language)
         try:
             channel = await self._channel("discord.text_channel_id")
             if channel is None:
@@ -610,7 +619,7 @@ class VoiceBot:
                 return
             # Accept typed commands in each state. They wait in the queue.
             log_server.info("Typed command: %s", text)
-            if self.server.state == "working":
+            if self.server.state == SessionState.WORKING:
                 await self._set_hourglass(msg, True)
             self._pipeline_busy = True
             self._update_state()

@@ -259,3 +259,7 @@
 - 20261206-14 Nestor a1242eebce93 The voice client has no denoiser; a removal of noise belongs to the audio service; this replaces 20261115-06 and 20261115-07
 - 20261206-15 Nestor a1242eebce93 The copy of the login of the Agent Broker in the vault of gustaw_voice_code has the entry name of the copies of the other clients; the TLS key of the old Claude server is deleted
 - 20261206-16 Nestor a1242eebce93 Each component has a committed default configuration file with its own sections; one local file of the host holds the local values of both components
+- 20261206-17 Opus-5.5 d3a7732464b8 The voice client speaks a notice of the broker stream only for the current agent; the state and the status events of another agent do not change the bot
+- 20261206-18 Opus-5.5 d3a7732464b8 After a change of agent, the old session client waits for the reply of a running command for at most 600 s, then closes
+- 20261206-19 Opus-5.5 d3a7732464b8 After a 404 for a command, the voice client speaks the message session_gone and command delivery failed
+- 20261206-20 Opus-5.5 d3a7732464b8 Only the stream of the session of the current agent sets the connection state of the voice client; the close of a session client is no lost connection

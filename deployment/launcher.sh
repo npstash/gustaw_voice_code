@@ -67,8 +67,8 @@ build() {
         "$context/workspace/projects/gustaw/gustaw_agent_broker"
     git -C "$project" archive HEAD | tar -x -C "$context/workspace/projects/gustaw/gustaw_voice_code" || return 1
     git -C "$maya_agent_kit" archive HEAD tools/auth | tar -x -C "$context/workspace/maya" || return 1
-    # Only the schema file of the Agent Broker (gustaw_voice_code_voice_client.messages reads it).
-    git -C "$broker" archive HEAD components/client/src/gustaw_agent_broker_client/messages.schema.json \
+    # The client library of the Agent Broker, with its message schema.
+    git -C "$broker" archive HEAD components/client \
         | tar -x -C "$context/workspace/projects/gustaw/gustaw_agent_broker" || return 1
     # One fixed time for all files: Docker then reuses the layers of files that did not change.
     find "$context" -exec touch -h -d @0 {} +

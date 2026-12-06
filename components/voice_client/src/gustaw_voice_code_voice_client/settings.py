@@ -1,10 +1,12 @@
 """The configuration of the voice client."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 
 from gustaw_voice_code_voice_client import config as cfg
+from gustaw_voice_code_voice_client.agent_client import AgentSettings
 from gustaw_voice_code_voice_client.jsontypes import JsonValue
 from gustaw_voice_code_voice_client.vault import resolve_path
 
@@ -15,6 +17,7 @@ LOCAL_CONFIG = LOCAL_DIR / "config" / "local.yaml"
 LOG_FILE = LOCAL_DIR / "logs" / "voice_client.log"
 MODELS_DIR = LOCAL_DIR / "models"
 OV_CACHE_DIR = LOCAL_DIR / "ov_cache"
+STATE_FILE = LOCAL_DIR / "state" / "agents.json"
 COMPONENTS = ("watchdog", "voice_capture", "segmenter", "transcription",
               "server_client", "feedback", "downloader")
 LANGUAGES = ("en", "pl")
@@ -72,6 +75,25 @@ def _text(value: JsonValue) -> None:
         raise cfg.ConfigError("give a text")
 
 
+def _name(value: JsonValue) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise cfg.ConfigError("give a name")
+
+
+def _names_map(value: JsonValue) -> None:
+    if not isinstance(value, dict) or not all(isinstance(v, str) and v.strip() for v in value.values()):
+        raise cfg.ConfigError("give a mapping of agent names to texts, e.g. {opencode: x}")
+
+
+def agent_settings(get_str: Callable[[str], str], get: Callable[[str], JsonValue]) -> AgentSettings:
+    """The settings of a new session from the configuration."""
+    def names(key: str) -> dict[str, str]:
+        value = get(key)
+        return {str(k): str(v) for k, v in value.items()} if isinstance(value, dict) else {}
+    return AgentSettings(get_str("agents.workspace"), get_str("agents.model"),
+                         names("agents.workspaces"), names("agents.models"))
+
+
 VALIDATORS: dict[str, cfg.Validator] = {
     "discord.guild_id": _discord_id,
     "discord.voice_channel_id": _discord_id,
@@ -83,6 +105,12 @@ VALIDATORS: dict[str, cfg.Validator] = {
     "server.url": lambda v: None,
     "server.ca_file": _empty_or_existing_file,
     "server.reconnect_s": cfg.number_range(1),
+    "server.client_id": _name,
+    "agents.default": _name,
+    "agents.workspace": _name,
+    "agents.model": _name,
+    "agents.workspaces": _names_map,
+    "agents.models": _names_map,
     "segmenter.vad_threshold": cfg.number_range(0.1, 0.9),
     "segmenter.silence_timeout_ms": cfg.number_range(100),
     "segmenter.post_speech_ms": cfg.number_range(0, 2000),
@@ -106,7 +134,7 @@ VALIDATORS: dict[str, cfg.Validator] = {
     **{f"logging.levels.{c}": cfg.log_level for c in COMPONENTS},
     "credentials.vault": lambda v: None,
     **{f"credentials.secrets.{n}": cfg.secret_ref
-       for n in ("discord_bot_token", "server_user", "server_password", "hf_token")},
+       for n in ("discord_bot_token", "broker_username", "broker_password", "hf_token")},
 }
 
 MODEL_KEYS = ("transcription.models.accurate", "transcription.models.fast", "vad.model",

@@ -1,1 +1,1 @@
-"""Code that the Claude server and the voice client both use."""
+"""The voice client of gustaw_voice_code. It has no Discord dependency."""

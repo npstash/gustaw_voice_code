@@ -157,7 +157,7 @@ flowchart TD
 | `sounds` | Makes sounds 1, 2 and 3 in code. |
 | `plan` | Gives the model folders and files of each stage and language (REQ-006, REQ-077). |
 | `downloader` | Downloads the model files from Hugging Face repositories at fixed revisions, or from URLs. Marks each completed download (REQ-077). |
-| agent client | The broker client and the session client of the Agent Broker. The current agent and the session of each agent (REQ-140 to REQ-142). Commands and their delivery (REQ-027). The streams (QAS-004, QAS-007). |
+| `agent_client` | The broker client and the session client of the Agent Broker. The current agent and the session of each agent (REQ-140 to REQ-142). Commands and their delivery (REQ-027). The streams (QAS-004, QAS-007). |
 | `cli` | The command-line mode (UI-04). A front end with text only. |
 | `settings` | The configuration keys of voice_client: validators, keys that apply at once (section 8.4). |
 | `config` | Reads the default values and the local values (YAML) and merges them. Writes changes only to the local file and keeps its comments. Checks the types and the validators. |
@@ -373,7 +373,7 @@ The API of voice_client is the only entry of a front end. It has no Discord depe
 | `feedback` | Say a text sentence by sentence or a message key; a sound; status cues | pipeline |
 | `sounds` | PCM of sounds 1, 2 and 3 | API, `feedback` |
 | `plan` | Model names and files of each language | API, `downloader` |
-| agent client | Current agent, change of agent, session of the current agent, send a command, wait for a state, configuration of an agent; event callback | pipeline, API, `cli` |
+| `agent_client` | Current agent, change of agent, session of the current agent, send a command, wait for a state, configuration of an agent; event callback | pipeline, API, `cli` |
 | `downloader` | Fetch the model files | API |
 | `capture` | Audio sink and audio source for Pycord | `bot` |
 | `audio` | Downmix, resample, conversion for Discord | `capture`, `bot` |
@@ -553,7 +553,7 @@ sequenceDiagram
 | Session IDs | state file | One session ID for each agent |
 | Session clients | memory | The session client of the current agent; for a short time after a change of agent, also the old one |
 
-The state file is one JSON file in the state folder (section 8.6). The implementation selects its name ([#11](https://github.com/npstash/gustaw_voice_code/issues/11)).
+The state file is the JSON file `state/agents.json` in the state folder (section 8.6): the current agent (`agent`, null for AGENT) and the session ID of each agent (`sessions`).
 
 ### 8.2 Message schemas
 
@@ -579,6 +579,7 @@ Notice kinds of the session stream that the voice client handles:
 | `refused` | The server refused the command. | Serwer odrzucił polecenie. |
 | `retrying` | Please wait, retrying. | Proszę czekać, ponawiam. |
 | `delivery_failed` | Command delivery failed. | Nie udało się dostarczyć polecenia. |
+| `session_gone` | The session was gone. Say the command again. | Sesji już nie było. Powtórz polecenie. |
 | `empty_reply` | The agent gave no answer. | Agent nie dał odpowiedzi. |
 | `error` | Error. | Błąd. |
 
@@ -609,7 +610,9 @@ At start, the process merges the default files of both components. The local val
 | `logging` | voice_client | The level of each component of both components: LOG_LEVEL (INFO). It selects the lines that go to the log channel. |
 | `models` | voice_client | Each model: a Hugging Face repository with a fixed revision and an optional list of its files, or a list of file URLs with SHA-256 |
 | `credentials` | voice_client | VAULT, VAULTKEEPER, and the vault entry and the environment variable of each secret of voice_client. The local file gives VAULT and the vault entries. |
-| The implementation selects it | voice_client | SEGMENTER_PROVIDER (`silero`), AUDIO_SERVICE_URL (`http://127.0.0.1:38445`), OWNER_IDENTITY (empty), OWNER_FILTER_ENABLED (false), AGENT (`claude`), CLIENT_ID (`voice_code`), WORKSPACE (`voice_code_workspace`), AGENT_MODEL (`default`), BROKER_URL (`https://localhost:38443`) |
+| `server` | voice_client | BROKER_URL (`https://localhost:38443`), the certificate of the Agent Broker, the reconnect interval, CLIENT_ID (`voice_code`) |
+| `agents` | voice_client | AGENT (`claude`), WORKSPACE (`voice_code_workspace`), AGENT_MODEL (`default`), and a mapping of agent names to the workspace or the model of an agent that differs |
+| The implementation selects it | voice_client | SEGMENTER_PROVIDER (`silero`), AUDIO_SERVICE_URL (`http://127.0.0.1:38445`), OWNER_IDENTITY (empty), OWNER_FILTER_ENABLED (false) |
 
 ### 8.5 Secrets
 
@@ -639,7 +642,7 @@ The process keeps its files in the XDG folders of the process user, below the ap
 | `gustaw_voice_code.env` | `${HOST_CONFIG_HOME}/gustaw_voice_code/` | Optional. The secrets of a host without a vault (section 8.5) |
 | The certificate of the Agent Broker | `${HOST_CONFIG_HOME}/gustaw_voice_code/` | The file of `server.ca_file`. The deployment project of the host gives it. |
 | `logs/` | `${HOST_STATE_HOME}/gustaw_voice_code/` | Log files with all levels (LOG_FILE_SIZE (5 MB), LOG_FILE_COUNT (5 files)) |
-| The state file; the implementation selects the name | `${HOST_STATE_HOME}/gustaw_voice_code/` | JSON: the current agent and the session ID of each agent (section 8.1) |
+| `state/agents.json` | `${HOST_STATE_HOME}/gustaw_voice_code/` | JSON: the current agent and the session ID of each agent (section 8.1) |
 | `models/` | `${HOST_CACHE_HOME}/gustaw_voice_code/` | The model files of the downloader, one folder for each model |
 
 ## 9. Deployment
@@ -754,11 +757,11 @@ The open issues are in the [GitHub issues](https://github.com/npstash/gustaw_voi
 | AUDIO_SERVICE_URL | `http://127.0.0.1:38445` | — | client; the implementation selects it | Address of the audio service |
 | OWNER_IDENTITY | empty | — | client; the implementation selects it | Speaker identity of the owner in the results of the audio service; empty means no check |
 | OWNER_FILTER_ENABLED | false | — | client; the implementation selects it | Owner check on or off; on needs OWNER_IDENTITY too |
-| AGENT | `claude` | — | client; the implementation selects it | Default agent |
-| CLIENT_ID | `voice_code` | — | client; the implementation selects it | Client ID at the Agent Broker |
-| WORKSPACE | `voice_code_workspace` | — | client; the implementation selects it | Workspace of a new session, for each agent |
-| AGENT_MODEL | `default` | — | client; the implementation selects it | Model of a new session, for each agent; `default` means the DEFAULT_MODEL of the agent |
-| BROKER_URL | `https://localhost:38443` | — | client; the implementation selects it | Address of the Agent Broker |
+| AGENT | `claude` | — | client `agents.default` | Default agent |
+| CLIENT_ID | `voice_code` | — | client `server.client_id` | Client ID at the Agent Broker |
+| WORKSPACE | `voice_code_workspace` | — | client `agents.workspace`; for one agent `agents.workspaces` | Workspace of a new session, for each agent |
+| AGENT_MODEL | `default` | — | client `agents.model`; for one agent `agents.models` | Model of a new session, for each agent; `default` means the DEFAULT_MODEL of the agent |
+| BROKER_URL | `https://localhost:38443` | — | client `server.url` | Address of the Agent Broker |
 | VAULTKEEPER | empty | — | client `credentials.vaultkeeper` | The socket of the daemon vaultkeeper, e.g. `/run/gustaw/vaultkeeper.sock`. With VAULT: the secrets come from vaultkeeper |
 | VAD_FRAME | 32 | ms | — | Frame length of Silero VAD at 16 kHz (512 samples) |
 | VAD_THRESHOLD | 0.5 | — | client `segmenter.vad_threshold` | Minimum speech probability of a speech frame: 0.1 to 0.9 |

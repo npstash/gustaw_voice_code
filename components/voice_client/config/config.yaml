@@ -13,10 +13,18 @@ discord:
   allowed_user_ids: ["245090435301638146"]
   typed_mode: text             # the mode of typed commands: text or voice
 
-server:
-  url: https://127.0.0.1:38443
+server:                        # the Agent Broker
+  url: https://localhost:38443 # BROKER_URL
   ca_file: ""                  # the certificate of the Agent Broker; give it in local.yaml of each machine
   reconnect_s: 5
+  client_id: voice_code        # CLIENT_ID
+
+agents:
+  default: claude              # AGENT: the agent when the state file names none
+  workspace: voice_code_workspace   # WORKSPACE of a new session
+  model: default               # AGENT_MODEL of a new session; default: the default model of the agent
+  workspaces: {}               # the workspace of an agent that differs, e.g. {opencode: other_workspace}
+  models: {}                   # the model of an agent that differs, e.g. {opencode: provider/model}
 
 segmenter:
   vad_threshold: 0.5           # minimum speech probability of a frame, 0.1-0.9
@@ -94,6 +102,6 @@ credentials:
   vault: vault-gustaw_voice_code            # the name of the vault; dependencies.txt finds it
   secrets:
     discord_bot_token: {entry: "Discord bot voice_code 01", key: token}
-    server_user: {entry: "Agent Broker API 01", key: username}
-    server_password: {entry: "Agent Broker API 01", key: password}
+    broker_username: {entry: "Agent Broker API 01", key: username}
+    broker_password: {entry: "Agent Broker API 01", key: password}
     hf_token: {entry: "Hugging Face nespambox@gmail.com", key: token}

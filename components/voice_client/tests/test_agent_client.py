@@ -1,0 +1,334 @@
+"""CI tests of the agent client and the command-line mode, with the verified fake of the Agent Broker."""
+import asyncio
+import json
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from pathlib import Path
+
+import pytest
+
+from broker_fake import PASSWORD, USERNAME, FakeBroker, make_tls_files
+from gustaw_agent_broker_client import LogEvent, ReplyEvent, SessionState
+from gustaw_voice_code_voice_client import cli, logs, settings
+from gustaw_voice_code_voice_client.agent_client import (AgentClient, AgentClientError, AgentSettings, DeliveryFailed,
+                                                        Event)
+from gustaw_voice_code_voice_client.jsontypes import JsonObject
+from gustaw_voice_code_voice_client.vault import FakeSecrets
+
+WAIT_S = 5.0
+
+
+@pytest.fixture(autouse=True)
+def no_logs() -> Iterator[None]:
+    logs.setup({}, None, settings.COMPONENTS)
+    yield
+
+
+class Setup:
+    def __init__(self, tmp_path: Path, agent_settings: AgentSettings | None = None):
+        self.tmp_path = tmp_path
+        self.broker = FakeBroker(make_tls_files(tmp_path / "tls"))
+        self.state_path = tmp_path / "state" / "agents.json"
+        self.events: list[Event] = []
+        self.connections: list[bool] = []
+        self.agent_settings = agent_settings or AgentSettings()
+        self.client: AgentClient | None = None
+
+    def make_client(self) -> AgentClient:
+        self.client = AgentClient.http(
+            self.broker.url, USERNAME, PASSWORD, "voice_code", self.broker.tls.cert, self.state_path, "claude",
+            lambda: self.agent_settings, reconnect_s=0.2,
+            on_event=self.events.append, on_connection=self.connections.append)
+        return self.client
+
+    def creates(self) -> list[JsonObject]:
+        return [r.body for r in self.broker.requests
+                if r.method == "POST" and r.path.endswith("/sessions") and isinstance(r.body, dict)]
+
+    def commands(self) -> list[JsonObject]:
+        return [r.body for r in self.broker.requests
+                if r.method == "POST" and r.path.endswith("/commands") and isinstance(r.body, dict)]
+
+    def stored(self) -> JsonObject:
+        data = json.loads(self.state_path.read_text(encoding="utf-8"))
+        assert isinstance(data, dict)
+        return data
+
+
+async def until(check: Callable[[], bool], timeout: float = WAIT_S) -> None:
+    async def wait() -> None:
+        while not check():
+            await asyncio.sleep(0.02)
+    await asyncio.wait_for(wait(), timeout)
+
+
+def run(tmp_path: Path, scenario: Callable[[Setup], Awaitable[None]],
+        agent_settings: AgentSettings | None = None) -> Setup:
+    setup = Setup(tmp_path, agent_settings)
+
+    async def main() -> None:
+        await setup.broker.start()
+        try:
+            await scenario(setup)
+        finally:
+            if setup.client is not None:
+                await setup.client.close()
+            await setup.broker.stop()
+
+    asyncio.run(main())
+    return setup
+
+
+async def started(setup: Setup) -> AgentClient:
+    """Start the client and wait for the first state of its session."""
+    client = setup.make_client()
+    await client.start()
+    await client.wait_state(lambda s: s is not None, WAIT_S)
+    return client
+
+
+def test_first_start_creates_a_session_with_the_default_model(tmp_path: Path) -> None:
+    async def scenario(setup: Setup) -> None:
+        client = await started(setup)
+        assert client.agent == "claude" and client.state == SessionState.IDLE and client.connected
+        assert setup.creates() == [{"client": "voice_code", "workspace": "voice_code_workspace", "force": True,
+                                    "model": "opus"}]
+        assert client.session is not None
+        assert setup.stored() == {"agent": None, "sessions": {"claude": client.session.session_id}}
+
+    run(tmp_path, scenario)
+
+
+def test_stored_session_is_used(tmp_path: Path) -> None:
+    async def scenario(setup: Setup) -> None:
+        session_id = setup.broker.add_session("claude", "voice_code", "voice_code_workspace")
+        setup.state_path.parent.mkdir(parents=True)
+        setup.state_path.write_text(json.dumps({"agent": "claude", "sessions": {"claude": session_id}}),
+                                    encoding="utf-8")
+        client = await started(setup)
+        assert client.session is not None and client.session.session_id == session_id
+        assert setup.creates() == []
+
+    run(tmp_path, scenario)
+
+
+def test_gone_session_is_replaced_by_a_new_session(tmp_path: Path) -> None:
+    async def scenario(setup: Setup) -> None:
+        setup.state_path.parent.mkdir(parents=True)
+        setup.state_path.write_text(json.dumps({"agent": "claude", "sessions": {"claude": "ses_gone"}}),
+                                    encoding="utf-8")
+        client = await started(setup)
+        assert client.session is not None and client.session.session_id != "ses_gone"
+        assert len(setup.creates()) == 1
+        assert setup.stored()["sessions"] == {"claude": client.session.session_id}
+
+    run(tmp_path, scenario)
+
+
+def test_command_delivery_and_reply(tmp_path: Path) -> None:
+    async def scenario(setup: Setup) -> None:
+        client = await started(setup)
+        assert client.session is not None
+        session_id = client.session.session_id
+        command_id = await client.send_command("run the tests", "voice")
+        assert setup.commands() == [{"id": command_id, "text": "run the tests", "mode": "voice"}]
+        await client.wait_state(lambda s: s == SessionState.WORKING, WAIT_S)
+        setup.broker.sessions[session_id]["state"] = "idle"
+        setup.broker.push(session_id, "reply", {"agent": "claude", "session": session_id, "command_id": command_id,
+                                                "message": "All tests pass.", "language": "en"})
+        setup.broker.push(session_id, "state", {"agent": "claude", "session": session_id, "state": "idle"})
+        await client.wait_state(lambda s: s == SessionState.IDLE, WAIT_S)
+        await until(lambda: any(isinstance(e, ReplyEvent) for e in setup.events))
+        reply = next(e for e in setup.events if isinstance(e, ReplyEvent))
+        assert (reply.command_id, reply.message) == (command_id, "All tests pass.")
+
+    run(tmp_path, scenario)
+
+
+def test_typed_command_waits_in_the_queue_while_the_agent_is_busy(tmp_path: Path) -> None:
+    async def scenario(setup: Setup) -> None:
+        client = await started(setup)
+        assert client.session is not None
+        session_id = client.session.session_id
+        setup.broker.sessions[session_id]["state"] = "working"
+        setup.broker.push(session_id, "state", {"agent": "claude", "session": session_id, "state": "working"})
+        await client.wait_state(lambda s: s == SessionState.WORKING, WAIT_S)
+        queued: list[bool] = []
+        send = asyncio.create_task(client.send_command("next", "text", on_queued=queued.append, timeout_s=0.5))
+        await until(lambda: queued == [True])
+        await asyncio.sleep(0.8)       # longer than the delivery timeout: a busy agent does not count
+        assert not send.done() and setup.commands() == []
+        setup.broker.sessions[session_id]["state"] = "idle"
+        setup.broker.push(session_id, "state", {"agent": "claude", "session": session_id, "state": "idle"})
+        command_id = await asyncio.wait_for(send, WAIT_S)
+        assert queued == [True, False] and [c["id"] for c in setup.commands()] == [command_id]
+
+    run(tmp_path, scenario)
+
+
+def test_delivery_to_an_unreachable_agent_gives_notices_then_fails(tmp_path: Path) -> None:
+    async def scenario(setup: Setup) -> None:
+        setup.broker.stream_status = 503
+        client = setup.make_client()
+        await client.start()
+        waits: list[str] = []
+        with pytest.raises(DeliveryFailed) as failed:
+            await client.send_command("x", "voice", on_wait=waits.append, timeout_s=0.7, notice_s=0.2)
+        assert failed.value.reason == "unreachable"
+        assert waits and set(waits) == {"unreachable"} and setup.commands() == []
+
+    run(tmp_path, scenario)
+
+
+def test_agent_unavailable_is_unreachable_then_the_same_command_goes(tmp_path: Path) -> None:
+    async def scenario(setup: Setup) -> None:
+        client = await started(setup)
+        setup.broker.fail_next = (503, "agent_unavailable")
+        command_id = await client.send_command("x", "voice", timeout_s=WAIT_S)
+        # The first try got 503; the retry sends the same command with the same ID.
+        assert setup.commands() == [{"id": command_id, "text": "x", "mode": "voice"}] * 2
+
+    run(tmp_path, scenario)
+
+
+def test_404_for_a_command_drops_it_and_starts_a_new_session(tmp_path: Path) -> None:
+    async def scenario(setup: Setup) -> None:
+        client = await started(setup)
+        assert client.session is not None
+        old = client.session.session_id
+        del setup.broker.sessions[old]          # the stream stays open: the client still sees idle
+        with pytest.raises(DeliveryFailed) as failed:
+            await client.send_command("x", "voice", timeout_s=WAIT_S)
+        assert failed.value.reason == "session_gone"
+        await client.wait_state(lambda s: s == SessionState.IDLE, WAIT_S)
+        assert client.session is not None and client.session.session_id != old
+        # Only the try that got 404: the command does not go to the new session.
+        assert len(setup.creates()) == 2 and len(setup.commands()) == 1
+        assert setup.stored()["sessions"] == {"claude": client.session.session_id}
+
+    run(tmp_path, scenario)
+
+
+def test_other_error_refuses_the_command(tmp_path: Path) -> None:
+    async def scenario(setup: Setup) -> None:
+        client = await started(setup)
+        setup.broker.fail_next = (400, "bad_request")
+        with pytest.raises(DeliveryFailed) as failed:
+            await client.send_command("x", "voice", timeout_s=WAIT_S)
+        assert failed.value.reason == "refused"
+
+    run(tmp_path, scenario)
+
+
+def test_change_of_agent(tmp_path: Path) -> None:
+    async def scenario(setup: Setup) -> None:
+        client = await started(setup)
+        with pytest.raises(AgentClientError, match="no agent nothing"):
+            await client.select_agent("nothing")
+        assert client.agent == "claude"
+        await client.select_agent("opencode")
+        await client.wait_state(lambda s: s is not None, WAIT_S)
+        assert client.agent == "opencode"
+        assert setup.creates()[-1] == {"client": "voice_code", "workspace": "voice_code_workspace", "force": True,
+                                       "model": "sonnet"}
+        stored = setup.stored()
+        assert stored["agent"] == "opencode"
+        assert isinstance(stored["sessions"], dict) and set(stored["sessions"]) == {"claude", "opencode"}
+
+    run(tmp_path, scenario, AgentSettings(models={"opencode": "sonnet"}))
+
+
+def test_workspace_that_is_not_the_default_gets_no_force(tmp_path: Path) -> None:
+    async def scenario(setup: Setup) -> None:
+        client = await started(setup)
+        assert client.agent == "claude"
+        assert setup.creates() == [{"client": "voice_code", "workspace": "x", "force": False, "model": "opus"}]
+
+    run(tmp_path, scenario, AgentSettings(workspace="x"))
+
+
+def test_control_and_configuration_act_on_the_current_agent(tmp_path: Path) -> None:
+    async def scenario(setup: Setup) -> None:
+        client = await started(setup)
+        info = await client.agent_info()
+        assert info is not None and info.name == "claude"
+        result = await client.control("stop")
+        assert result.agent == "claude" and setup.broker.agents["claude"] == "exited"
+        values = await client.config()
+        assert {v.key for v in values} == {"claude.model", "log.level"}
+        changed = await client.set_config("log.level", "DEBUG")
+        assert changed.value == "DEBUG" and setup.broker.config["claude"]["log.level"] == "DEBUG"
+        with pytest.raises(ValueError):
+            await client.control("delete")
+
+    run(tmp_path, scenario)
+
+
+def test_broker_log_event_goes_to_the_caller_and_not_to_the_log(tmp_path: Path) -> None:
+    records: list[logging.LogRecord] = []
+
+    class Collector(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    async def scenario(setup: Setup) -> None:
+        await started(setup)
+        await until(lambda: setup.broker.broker_connects > 0)
+        await asyncio.sleep(0.1)
+        handler = Collector()
+        logging.getLogger(logs.ROOT).addHandler(handler)
+        try:
+            setup.broker.push_broker("log", {"agent": "claude", "component": "api", "level": "ERROR",
+                                             "time": "2026-12-06T10:00:00Z", "message": "it failed"})
+            await until(lambda: any(isinstance(e, LogEvent) for e in setup.events))
+        finally:
+            logging.getLogger(logs.ROOT).removeHandler(handler)
+        assert not [r for r in records if "it failed" in r.getMessage()]
+
+    run(tmp_path, scenario)
+
+
+async def lines_of(*items: str) -> AsyncIterator[str]:
+    for item in items:
+        yield item + "\n"
+
+
+def test_cli_conversation(tmp_path: Path) -> None:
+    out: list[str] = []
+    err: list[str] = []
+    codes: list[int] = []
+
+    async def scenario(setup: Setup) -> None:
+        client = setup.make_client()
+
+        async def agent() -> None:
+            """Answer each command: a reply, then the state idle."""
+            answered = 0
+            while True:
+                await asyncio.sleep(0.02)
+                commands = setup.commands()
+                if len(commands) > answered and client.session is not None:
+                    session_id = client.session.session_id
+                    command = commands[answered]
+                    answered += 1
+                    setup.broker.sessions[session_id]["state"] = "idle"
+                    setup.broker.push(session_id, "reply", {
+                        "agent": "claude", "session": session_id, "command_id": command["id"],
+                        "message": f"done: {command['text']}", "language": "en"})
+                    setup.broker.push(session_id, "state", {"agent": "claude", "session": session_id,
+                                                            "state": "idle"})
+
+        task = asyncio.create_task(agent())
+        conf = settings.load(local_path=None)
+        try:
+            codes.append(await cli.run(conf, FakeSecrets({}), lines_of("first", "", "second"), out.append,
+                                       err.append, command_timeout_s=WAIT_S, client=client))
+        finally:
+            task.cancel()
+        setup.client = None     # cli.run closed it
+
+    run(tmp_path, scenario)
+    assert codes == [0] and err == []
+    replies = [json.loads(line.partition(" ")[2])["message"] for line in out if line.startswith("reply ")]
+    assert replies == ["done: first", "done: second"]
+    assert out[0].startswith("state ")
