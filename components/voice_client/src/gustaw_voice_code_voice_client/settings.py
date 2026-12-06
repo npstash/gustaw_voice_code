@@ -1,7 +1,7 @@
 """The configuration of the voice client."""
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 
@@ -25,29 +25,16 @@ LANGUAGES = ("en", "pl")
 # A change of these keys from the configuration menu applies at once.
 # The bot reads all other keys from StartValues: a change applies only after Restart bot.
 LIVE_PREFIXES = (
-    "discord.text_channel_id",
-    "discord.command_channel_id",
-    "discord.allowed_user_ids",
-    "discord.typed_mode",
     "server.reconnect_s",
     "guard.",
     "feedback.narration_interval_s",
     "feedback.status_cooldown_s",
-    "watchdog.",
     "logging.levels.",
 )
 
 
 def applies_at_restart(key: str) -> bool:
     return not any(key == p or key.startswith(p) for p in LIVE_PREFIXES)
-
-
-def _user_ids(value: JsonValue) -> None:
-    if not isinstance(value, list) or not value:
-        raise cfg.ConfigError('give a list of user IDs, or "*"')
-    for item in value:
-        if str(item) != "*" and not str(item).isdigit():
-            raise cfg.ConfigError(f"'{item}' is not a user ID")
 
 
 def _model_name(value: JsonValue) -> None:
@@ -63,11 +50,6 @@ def _existing_file(value: JsonValue) -> None:
 def _empty_or_existing_file(value: JsonValue) -> None:
     if value != "":
         _existing_file(value)
-
-
-def _discord_id(value: JsonValue) -> None:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise cfg.ConfigError("give a Discord ID (a number)")
 
 
 def _text(value: JsonValue) -> None:
@@ -95,13 +77,6 @@ def agent_settings(get_str: Callable[[str], str], get: Callable[[str], JsonValue
 
 
 VALIDATORS: dict[str, cfg.Validator] = {
-    "discord.guild_id": _discord_id,
-    "discord.voice_channel_id": _discord_id,
-    "discord.text_channel_id": _discord_id,
-    "discord.log_channel_id": _discord_id,
-    "discord.command_channel_id": _discord_id,
-    "discord.allowed_user_ids": _user_ids,
-    "discord.typed_mode": cfg.one_of("text", "voice"),
     "server.url": lambda v: None,
     "server.ca_file": _empty_or_existing_file,
     "server.reconnect_s": cfg.number_range(1),
@@ -129,21 +104,25 @@ VALIDATORS: dict[str, cfg.Validator] = {
     "feedback.voices.pl": _model_name,
     "feedback.narration_interval_s": cfg.number_range(1),
     "feedback.status_cooldown_s": cfg.number_range(0),
-    "watchdog.heartbeat_s": cfg.number_range(1),
-    "watchdog.voice_rejoin_s": cfg.number_range(1),
     **{f"logging.levels.{c}": cfg.log_level for c in COMPONENTS},
     "credentials.vault": lambda v: None,
     **{f"credentials.secrets.{n}": cfg.secret_ref
-       for n in ("discord_bot_token", "broker_username", "broker_password", "hf_token")},
+       for n in ("broker_username", "broker_password", "hf_token")},
 }
 
 MODEL_KEYS = ("transcription.models.accurate", "transcription.models.fast", "vad.model",
               "feedback.voices.en", "feedback.voices.pl")
 
 
-def load(path: Path = CONFIG_FILE, local_path: Path | None = LOCAL_CONFIG) -> cfg.ConfigFile:
-    """Load the default values and the local values of this machine."""
-    conf = cfg.ConfigFile(path, VALIDATORS, local_path=local_path)
+def load(path: Path = CONFIG_FILE, local_path: Path | None = LOCAL_CONFIG, extra_paths: Sequence[Path] = (),
+         extra_validators: Mapping[str, cfg.Validator] | None = None) -> cfg.ConfigFile:
+    """Load the default values and the local values of this machine.
+
+    ``extra_paths`` are the files of default values of a front end, with ``extra_validators``. One
+    local file holds the local values of all files.
+    """
+    conf = cfg.ConfigFile(path, {**VALIDATORS, **(extra_validators or {})}, local_path=local_path,
+                          extra_paths=extra_paths)
     check_models(conf)
     return conf
 
@@ -176,8 +155,3 @@ def ca_file(value: str) -> Path:
     if not value:
         raise cfg.ConfigError(f"server.ca_file is empty: give the certificate of the Agent Broker in {LOCAL_CONFIG}")
     return resolve(value)
-
-
-def user_allowed(conf_value: list[JsonValue], user_id: int | str) -> bool:
-    values = [str(v) for v in conf_value]
-    return "*" in values or str(user_id) in values

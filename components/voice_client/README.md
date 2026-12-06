@@ -13,7 +13,8 @@ The component discord_bot installs this component in its venv and in its image.
 | `src/gustaw_voice_code_voice_client/segmenter.py` | The end of an utterance. |
 | `src/gustaw_voice_code_voice_client/guard.py` | The guard phrase. |
 | `src/gustaw_voice_code_voice_client/engines.py` | Whisper (OpenVINO), Piper and Silero VAD. |
-| `src/gustaw_voice_code_voice_client/audio.py` | Downmix and resampling. |
+| `src/gustaw_voice_code_voice_client/client.py` | The API: `VoiceClient` and the protocol `FrontEnd` of a front end; the pipeline; the start of a process. |
+| `src/gustaw_voice_code_voice_client/pcm.py` | The audio type of the API: mono 16-bit PCM with its sample rate. |
 | `src/gustaw_voice_code_voice_client/feedback.py`, `sounds.py` | Spoken output, status cues and sounds. |
 | `src/gustaw_voice_code_voice_client/downloader.py`, `plan.py` | The model downloader and the model files of each language. |
 | `src/gustaw_voice_code_voice_client/settings.py`, `config/config.yaml` | The configuration keys and their default values. |
@@ -23,11 +24,12 @@ The component discord_bot installs this component in its venv and in its image.
 | `src/gustaw_voice_code_voice_client/tls.py` | The TLS context for public services (Discord, Hugging Face), with the certificate check of the OS. |
 | `src/gustaw_voice_code_voice_client/gitinfo.py`, `dependencies.py` | The version and the uptime; the lookup of the shareable submodules. |
 | `tests/broker_fake.py` | The verified fake of the Agent Broker from the folder of the Agent Broker, and an agent that answers each command. |
+| `tests/test_client_flow.py` | The flow of the voice client through its API, with a fake front end. |
 | `tests/test_target.py`, `tests/fixtures/audio/` | The tests on the target machine and their samples. |
 
 ## Configuration
 
-The default values are in `config/config.yaml`. Put the values of the machine into `.local_assets/config/local.yaml` of this component ([DESIGN.md](../../sdd/DESIGN.md), section 8.4). The process reads the files only at start.
+The default values of voice_client are in `config/config.yaml`. A front end adds its own default file, e.g. discord_bot. Put the values of the machine into `.local_assets/config/local.yaml` of this component ([DESIGN.md](../../sdd/DESIGN.md), section 8.4). The process reads the files only at start.
 
 ## Run
 

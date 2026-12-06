@@ -39,6 +39,8 @@ DEFAULT_MODEL = "default"                    # AGENT_MODEL: the DEFAULT_MODEL of
 # The reason of a wait for each session state that the client knows.
 STATE_REASONS: dict[SessionState | None, str] = {
     None: "unreachable", SessionState.STOPPED: "stopped", SessionState.WORKING: "busy"}
+# A command goes out in these states. In stopped, the Agent Broker tries the session again with the command.
+SEND_STATES = (SessionState.IDLE, SessionState.STOPPED)
 
 type Event = SessionEvent | BrokerEvent
 type EventHandler = Callable[[Event], Awaitable[None] | None]
@@ -382,7 +384,7 @@ class AgentClient:
     ) -> str:
         """Send one command to the current session. Return its ID.
 
-        Send only when the session reports idle. Try again until ``timeout_s`` ends. A retry
+        Send only when the session reports idle or stopped. Try again until ``timeout_s`` ends. A retry
         sends the same command with the same ID. ``on_wait(reason)`` is called every
         ``notice_s`` while the command waits. At the end of ``timeout_s``, raise DeliveryFailed
         with the last reason. A 404 for the command raises DeliveryFailed("session_gone"): the
@@ -459,20 +461,22 @@ class AgentClient:
                     progress["reason"] = "unreachable"
                     await asyncio.sleep(RETRY_PAUSE_S)
                     continue
-            if self.state != SessionState.IDLE:
+            if self.state not in SEND_STATES:
                 progress["reason"] = STATE_REASONS.get(self.state, "busy")
                 if stop_on_busy and progress["reason"] == "busy":
                     return "busy"
                 with contextlib.suppress(asyncio.TimeoutError):
-                    await self.wait_state(lambda s: s == SessionState.IDLE, RETRY_PAUSE_S)
+                    await self.wait_state(lambda s: s in SEND_STATES, RETRY_PAUSE_S)
                 continue
             result = await self._post(command_id, text, mode, progress)
             if result == "sent" or (result == "busy" and stop_on_busy):
                 return result
             if result == "busy":
                 with contextlib.suppress(asyncio.TimeoutError):
-                    await self.wait_state(lambda s: s != SessionState.IDLE, RETRY_PAUSE_S)
+                    await self.wait_state(lambda s: s not in SEND_STATES, RETRY_PAUSE_S)
             else:
+                if self.state == SessionState.STOPPED:
+                    progress["reason"] = "stopped"
                 await asyncio.sleep(RETRY_PAUSE_S)
 
     async def _deliver_queued(self, command_id: str, text: str, mode: str, progress: dict[str, str]) -> str:
@@ -481,14 +485,14 @@ class AgentClient:
             if self.state == SessionState.WORKING:
                 await self.wait_state(lambda s: s != SessionState.WORKING)
                 continue
-            if self.state != SessionState.IDLE:
+            if self.state not in SEND_STATES:
                 progress["reason"] = STATE_REASONS.get(self.state, "busy")
                 return "other"
             result = await self._post(command_id, text, mode, progress)
             if result != "busy":
                 return "sent" if result == "sent" else "other"
             with contextlib.suppress(asyncio.TimeoutError):
-                await self.wait_state(lambda s: s != SessionState.IDLE, RETRY_PAUSE_S)
+                await self.wait_state(lambda s: s not in SEND_STATES, RETRY_PAUSE_S)
 
     # --- the current agent -----------------------------------------------------------------
 

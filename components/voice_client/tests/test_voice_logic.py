@@ -8,6 +8,7 @@ import pytest
 
 from gustaw_voice_code_voice_client import guard
 from gustaw_voice_code_voice_client.feedback import Feedback, sentences
+from gustaw_voice_code_voice_client.pcm import Pcm
 from gustaw_voice_code_voice_client.segmenter import FRAME_BYTES, Segmenter, Utterance
 
 pytestmark = pytest.mark.voice
@@ -130,12 +131,12 @@ class Recorder:
         self.played: list[str | tuple[str, str]] = []
         self.clock = 0.0
 
-    async def play(self, pcm: bytes) -> None:
-        self.played.append(pcm.decode())
+    async def play(self, pcm: Pcm) -> None:
+        self.played.append(pcm.data.decode())
         await asyncio.sleep(0.01)
 
-    async def speak(self, text: str, language: str) -> bytes:
-        return f"{language}:{text}".encode()
+    async def speak(self, text: str, language: str) -> Pcm:
+        return Pcm(f"{language}:{text}".encode(), 22050)
 
 
 def make_feedback(rec: Recorder, interval: float = 0.1, cooldown: float = 0.05) -> Feedback:
@@ -186,10 +187,10 @@ def test_reply_waits_for_the_cue() -> None:
     async def scenario() -> list[str | tuple[str, str]]:
         rec = Recorder()
 
-        async def slow_play(pcm: bytes) -> None:
-            rec.played.append(("start", pcm.decode()))
+        async def slow_play(pcm: Pcm) -> None:
+            rec.played.append(("start", pcm.data.decode()))
             await asyncio.sleep(0.05)
-            rec.played.append(("end", pcm.decode()))
+            rec.played.append(("end", pcm.data.decode()))
 
         fb = Feedback(slow_play, rec.speak, lambda: 0.02, lambda: 0)
         fb.working(True)
@@ -207,15 +208,15 @@ def test_text_is_spoken_sentence_by_sentence_and_the_next_is_made_while_one_play
     async def scenario() -> list[tuple[str, str]]:
         events: list[tuple[str, str]] = []
 
-        async def play(pcm: bytes) -> None:
-            events.append(("play", pcm.decode()))
+        async def play(pcm: Pcm) -> None:
+            events.append(("play", pcm.data.decode()))
             await asyncio.sleep(0.05)
-            events.append(("played", pcm.decode()))
+            events.append(("played", pcm.data.decode()))
 
-        async def speak(text: str, language: str) -> bytes:
+        async def speak(text: str, language: str) -> Pcm:
             events.append(("make", text))
             await asyncio.sleep(0.01)
-            return text.encode()
+            return Pcm(text.encode(), 22050)
 
         fb = Feedback(play, speak, lambda: 10, lambda: 0)
         await fb.say("One. Two. Three.", "en")

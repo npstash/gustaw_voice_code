@@ -15,11 +15,12 @@ from aiohttp import web
 
 from gustaw_voice_code_voice_client import downloader, settings
 from gustaw_voice_code_discord_bot import logchannel
+from gustaw_voice_code_discord_bot import settings as bot_settings
 from gustaw_voice_code_discord_bot.menus import CommandChannel
 from gustaw_voice_code_voice_client.plan import ModelPlan
 from gustaw_voice_code_voice_client.agent_client import AgentClient, AgentSettings
 from gustaw_voice_code_voice_client import logs
-from gustaw_voice_code_voice_client.config import ConfigFile
+from gustaw_voice_code_voice_client.config import ConfigError, ConfigFile
 from gustaw_voice_code_voice_client.jsontypes import JsonObject
 
 from broker_fake import PASSWORD, USERNAME, FakeBroker, make_tls_files
@@ -32,9 +33,10 @@ def levels() -> Iterator[None]:
 
 
 def copy_config(tmp_path: Path) -> ConfigFile:
-    path = tmp_path / "config.yaml"
+    path, bot_path = tmp_path / "config.yaml", tmp_path / "bot.yaml"
     path.write_text(settings.CONFIG_FILE.read_text(encoding="utf-8"), encoding="utf-8")
-    return settings.load(path, None)
+    bot_path.write_text(bot_settings.CONFIG_FILE.read_text(encoding="utf-8"), encoding="utf-8")
+    return bot_settings.load(path, None, bot_path)
 
 
 # --- command channel ------------------------------------------------------------------
@@ -56,7 +58,7 @@ def test_menus(tmp_path: Path) -> None:
         conf = copy_config(tmp_path)
         restarts: list[int] = []
         menu = CommandChannel(conf, client, settings.COMPONENTS, lambda: ["state: Listening"],
-                              lambda: restarts.append(3), settings.applies_at_restart, settings.check_models)
+                              lambda: restarts.append(3), bot_settings.applies_at_restart, settings.check_models)
         out: dict[str, str] = {}
         try:
             out["hello"] = await menu.handle("hello")
@@ -402,3 +404,32 @@ def test_back_is_first_and_escaped(tmp_path: Path) -> None:
     first, after_back = asyncio.run(scenario())
     assert first == "0\\. Back"
     assert "Commands:" in after_back
+
+
+# --- configuration ------------------------------------------------------------------------
+
+def test_both_default_files_and_one_local_file(tmp_path: Path) -> None:
+    local = tmp_path / "local.yaml"
+    local.write_text("discord:\n  typed_mode: voice\nguard:\n  enabled: true\n", encoding="utf-8")
+    conf = bot_settings.load(local_path=local)
+    assert conf.get("discord.typed_mode") == "voice" and conf.get("guard.enabled") is True
+    assert conf.get("server.client_id") == "voice_code" and conf.get("watchdog.heartbeat_s") == 60
+    assert conf.get("discord.bot_token") == {"entry": "Discord bot voice_code 01", "key": "token"}
+    conf.set("watchdog.voice_rejoin_s", 20)
+    text = local.read_text(encoding="utf-8")
+    assert "voice_rejoin_s: 20" in text and "typed_mode: voice" in text
+    assert bot_settings.applies_at_restart("discord.guild_id") and not bot_settings.applies_at_restart("watchdog.x")
+    assert not bot_settings.applies_at_restart("guard.enabled") and bot_settings.applies_at_restart("server.url")
+
+
+def test_a_section_in_both_default_files_stops_the_load(tmp_path: Path) -> None:
+    bot_path = tmp_path / "bot.yaml"
+    bot_path.write_text(bot_settings.CONFIG_FILE.read_text(encoding="utf-8") + "guard:\n  enabled: true\n",
+                        encoding="utf-8")
+    with pytest.raises(ConfigError, match="the section guard is also in"):
+        bot_settings.load(local_path=None, bot_path=bot_path)
+
+
+def test_user_allowed() -> None:
+    assert bot_settings.user_allowed(["1", "2"], 2) and not bot_settings.user_allowed(["1"], 2)
+    assert bot_settings.user_allowed(["*"], 99)

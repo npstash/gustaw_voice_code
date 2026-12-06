@@ -263,3 +263,7 @@
 - 20261206-18 Opus-5.5 d3a7732464b8 After a change of agent, the old session client waits for the reply of a running command for at most 600 s, then closes
 - 20261206-19 Opus-5.5 d3a7732464b8 After a 404 for a command, the voice client speaks the message session_gone and command delivery failed
 - 20261206-20 Opus-5.5 d3a7732464b8 Only the stream of the session of the current agent sets the connection state of the voice client; the close of a session client is no lost connection
+- 20261206-21 Nestor 2920571d2e2f The voice client sends a command also when the session reports stopped; the Agent Broker then tries the session again with the command
+- 20261206-22 Opus-5.5 2920571d2e2f The API of voice_client is the class VoiceClient with the protocol FrontEnd: the front end plays mono PCM with its sample rate and gets the replies, the states and the log lines of the agents
+- 20261206-23 Opus-5.5 2920571d2e2f A typed command gives the front end its acceptance and its wait in the queue of the busy agent; the front end shows them
+- 20261206-24 Opus-5.5 2920571d2e2f The process merges the default file of each component; a section in two default files stops the start; the vault reference of the Discord bot token is the key discord.bot_token

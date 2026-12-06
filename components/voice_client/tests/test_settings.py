@@ -28,8 +28,7 @@ def test_committed_configuration_loads() -> None:
     agents = settings.agent_settings(conf.get_str, conf.get)
     assert conf.get_str("agents.default") == "claude"
     assert (agents.workspace_of("claude"), agents.model_of("claude")) == ("voice_code_workspace", "default")
-    assert settings.user_allowed(["1", "2"], 2) and not settings.user_allowed(["1"], 2)
-    assert settings.user_allowed(["*"], 99)
+    assert "discord" not in {key.split(".")[0] for key, _ in conf.items()}
 
 
 def test_agent_settings_of_each_agent(tmp_path: Path) -> None:

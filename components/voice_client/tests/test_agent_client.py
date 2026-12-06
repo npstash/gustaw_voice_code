@@ -166,6 +166,20 @@ def test_typed_command_waits_in_the_queue_while_the_agent_is_busy(tmp_path: Path
     run(tmp_path, scenario)
 
 
+def test_command_goes_to_a_stopped_session(tmp_path: Path) -> None:
+    async def scenario(setup: Setup) -> None:
+        client = await started(setup)
+        assert client.session is not None
+        session_id = client.session.session_id
+        setup.broker.sessions[session_id]["state"] = "stopped"
+        setup.broker.push(session_id, "state", {"agent": "claude", "session": session_id, "state": "stopped"})
+        await client.wait_state(lambda s: s == SessionState.STOPPED, WAIT_S)
+        command_id = await client.send_command("start again", "voice", timeout_s=WAIT_S)
+        assert setup.commands() == [{"id": command_id, "text": "start again", "mode": "voice"}]
+
+    run(tmp_path, scenario)
+
+
 def test_delivery_to_an_unreachable_agent_gives_notices_then_fails(tmp_path: Path) -> None:
     async def scenario(setup: Setup) -> None:
         setup.broker.stream_status = 503

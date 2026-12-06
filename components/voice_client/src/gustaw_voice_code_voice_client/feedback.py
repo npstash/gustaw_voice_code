@@ -1,6 +1,6 @@
 """Spoken output and status cues.
 
-``play(pcm)`` plays 48 kHz stereo PCM and returns when it ends.
+``play(pcm)`` plays mono PCM with its sample rate (``Pcm``) and returns when it ends.
 ``speak(text, language)`` makes the PCM of one sentence.
 A text is spoken sentence by sentence: the speech of the next sentence is made
 while the sentence before plays.
@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable
 
 from gustaw_voice_code_voice_client import logs
 from gustaw_voice_code_voice_client.jsontypes import JsonObject
+from gustaw_voice_code_voice_client.pcm import Pcm
 
 log = logs.get("feedback")
 
@@ -62,8 +63,8 @@ def sentences(text: str) -> list[str]:
 class Feedback:
     """Serialize all spoken output. Speak status cues while the agent works."""
 
-    def __init__(self, play: Callable[[bytes], Awaitable[None]],
-                 speak: Callable[[str, str], Awaitable[bytes]],
+    def __init__(self, play: Callable[[Pcm], Awaitable[None]],
+                 speak: Callable[[str, str], Awaitable[Pcm]],
                  interval_s: Callable[[], float], cooldown_s: Callable[[], float],
                  clock: Callable[[], float] = time.monotonic):
         self._play = play
@@ -96,7 +97,7 @@ class Feedback:
         async with self._output:
             log.debug("Spoken (%s): %s", language, text)
             for following in [*parts[1:], None]:
-                upcoming: asyncio.Future[bytes] | None = (
+                upcoming: asyncio.Future[Pcm] | None = (
                     asyncio.ensure_future(self._speak(following, language)) if following is not None else None)
                 try:
                     await self._play(pcm)
@@ -107,7 +108,7 @@ class Feedback:
                 if upcoming is not None:
                     pcm = await upcoming
 
-    async def sound(self, pcm: bytes) -> None:
+    async def sound(self, pcm: Pcm) -> None:
         async with self._output:
             await self._play(pcm)
 

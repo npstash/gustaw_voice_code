@@ -12,7 +12,7 @@ The Discord bot: a component of the project [gustaw_voice_code](../../README.md)
 
 ## Configuration
 
-The configuration is in the component voice_client ([README](../voice_client/README.md)). The bot needs these entries of `vaults/vault-gustaw_voice_code`: `Discord bot voice_code 01`, `Agent Broker API 01` and `Hugging Face nespambox@gmail.com`.
+The default values of the sections `discord` and `watchdog` are in `config/config.yaml`. The process merges them with the default file of voice_client ([README](../voice_client/README.md)). One local file holds the local values of both. The bot needs these entries of `vaults/vault-gustaw_voice_code`: `Discord bot voice_code 01`, `Agent Broker API 01` and `Hugging Face nespambox@gmail.com`.
 
 In the Discord Developer Portal, turn on the Message Content intent of the bot.
 
@@ -27,7 +27,9 @@ In the Discord Developer Portal, turn on the Message Content intent of the bot.
 
 | File | Contents |
 | --- | --- |
-| `src/gustaw_voice_code_discord_bot/bot.py` | The bot: states, pipeline, channels, watchdog. |
+| `src/gustaw_voice_code_discord_bot/bot.py` | The bot: the front end of voice_client in Discord; the channels, the reactions, the voice presence, the end of an utterance, the watchdog. |
+| `src/gustaw_voice_code_discord_bot/audio.py` | The Discord audio: 48 kHz stereo to 16 kHz mono, and mono PCM to 48 kHz stereo. |
+| `src/gustaw_voice_code_discord_bot/settings.py`, `config/config.yaml` | The configuration keys of discord_bot and their default values. |
 | `src/gustaw_voice_code_discord_bot/capture.py` | The audio sink and the audio source of Pycord. |
 | `src/gustaw_voice_code_discord_bot/menus.py`, `logchannel.py` | The command channel and the log channel. |
 | `src/gustaw_voice_code_discord_bot/__main__.py` | The start of the process. |

@@ -1,14 +1,16 @@
-"""Audio formats.
+"""The audio formats of Discord.
 
-Discord gives and takes 48 kHz stereo 16-bit PCM. The models use 16 kHz mono.
+Discord gives and takes 48 kHz stereo 16-bit PCM. voice_client takes 16 kHz mono and gives mono
+PCM with its sample rate.
 """
 from __future__ import annotations
 
 import numpy as np
 import soxr
 
+from gustaw_voice_code_voice_client.pcm import MODEL_RATE, Pcm
+
 DISCORD_RATE = 48000
-MODEL_RATE = 16000
 FRAME_BYTES_20MS = DISCORD_RATE // 50 * 2 * 2
 
 
@@ -30,20 +32,16 @@ class Downmixer:
         return bytes(self._stream.resample_chunk(np.zeros(0, dtype=np.int16), last=True).tobytes())
 
 
-def to_discord(samples: np.ndarray, rate: int) -> bytes:
-    """Convert mono float or int16 samples to 48 kHz stereo 16-bit PCM, padded to 20 ms frames."""
-    data = np.asarray(samples)
-    if data.dtype != np.float32:
-        data = data.astype(np.float32) / (32768.0 if np.issubdtype(data.dtype, np.integer) else 1.0)
-    if rate != DISCORD_RATE:
-        data = soxr.resample(data, rate, DISCORD_RATE)
-    pcm = np.clip(data * 32767.0, -32768, 32767).astype(np.int16)
-    stereo: bytes = bytes(np.repeat(pcm, 2).tobytes())
+def to_discord(pcm: Pcm) -> bytes:
+    """Convert mono 16-bit PCM to 48 kHz stereo 16-bit PCM, padded to 20 ms frames."""
+    if not pcm.data:
+        return b""
+    data = np.frombuffer(pcm.data, dtype=np.int16).astype(np.float32) / 32768.0
+    if pcm.rate != DISCORD_RATE:
+        data = soxr.resample(data, pcm.rate, DISCORD_RATE)
+    samples = np.clip(data * 32767.0, -32768, 32767).astype(np.int16)
+    stereo: bytes = bytes(np.repeat(samples, 2).tobytes())
     remainder = len(stereo) % FRAME_BYTES_20MS
     if remainder:
         stereo += b"\x00" * (FRAME_BYTES_20MS - remainder)
     return stereo
-
-
-def pcm16_to_float(pcm: bytes) -> np.ndarray:
-    return np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0

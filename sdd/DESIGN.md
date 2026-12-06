@@ -146,8 +146,8 @@ flowchart TD
 
 | Component | Responsibility |
 | --- | --- |
-| API | The API of voice_client (section 6.2.1). The only entry of a front end. |
-| pipeline | The states Listening, Working and Speaking. The queue of the jobs. The delivery of the commands (REQ-027). The replies and the narration. |
+| API (`client`) | The API of voice_client: the class `VoiceClient` and the protocol `FrontEnd` (section 6.2.1). The only entry of a front end. The start of a process: the configuration, the secrets, the models. |
+| pipeline (`client`) | The states Listening, Working and Speaking. The queue of the jobs. The delivery of the commands (REQ-027). The replies and the narration. |
 | `segmenter` | A helper that a front end calls. A provider, selected by SEGMENTER_PROVIDER (`silero`). Finds the start and the end of each utterance in 16 kHz mono PCM (REQ-015, REQ-016, REQ-145). Cuts the audio after the last speech. One segmenter for each speaker. |
 | transcriber | A provider that sends each utterance to the audio service with HTTP (REQ-020, REQ-022, REQ-023). |
 | owner check | When OWNER_FILTER_ENABLED (false) is true, accepts a spoken command only from OWNER_IDENTITY (empty) (REQ-143). |
@@ -159,7 +159,8 @@ flowchart TD
 | `downloader` | Downloads the model files from Hugging Face repositories at fixed revisions, or from URLs. Marks each completed download (REQ-077). |
 | `agent_client` | The broker client and the session client of the Agent Broker. The current agent and the session of each agent (REQ-140 to REQ-142). Commands and their delivery (REQ-027). The streams (QAS-004, QAS-007). |
 | `cli` | The command-line mode (UI-04). A front end with text only. |
-| `settings` | The configuration keys of voice_client: validators, keys that apply at once (section 8.4). |
+| `settings` | The configuration keys of voice_client: validators, keys that apply at once (section 8.4). Loads the default file of voice_client and the default files of a front end. |
+| `pcm` | The audio type of the API: mono 16-bit PCM with its sample rate. |
 | `config` | Reads the default values and the local values (YAML) and merges them. Writes changes only to the local file and keeps its comments. Checks the types and the validators. |
 | secrets | Gets the secrets through `secrets_proxy`: from vaultkeeper, or from environment variables (section 8.5). Fake secrets for tests. |
 | `logs` | Log lines with time, level, component and message. The log file gets all levels. One level for each component selects the lines that go out. Log file rotation. |
@@ -223,7 +224,7 @@ flowchart TD
 | `menus` | The command channel and its menus (UI-02). The change of agent (REQ-141). Each action calls the API of voice_client. |
 | `logchannel` | Sends the log lines of the process and the `log` events of the agents to the log channel. The component of an agent line is the name of the agent. Merges similar lines. Drops the lowest level when too many lines wait (REQ-087). |
 | `install_pycord` | Installs Pycord from the archive of the pinned commit, with a patch. |
-| `settings` | The configuration keys of discord_bot: validators, keys that apply at once (section 8.4). |
+| `settings` | The configuration keys of discord_bot: validators, keys that apply at once, the allowed users, the vault reference of the bot token (section 8.4). |
 | `__main__` | Starts the process: loads the configuration and the secrets, makes the voice client, runs the bot. |
 
 End of an utterance:

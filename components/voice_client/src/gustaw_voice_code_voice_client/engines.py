@@ -20,7 +20,7 @@ if TYPE_CHECKING:   # the libraries load when an engine loads
 
 from gustaw_voice_code_voice_client import logs
 
-from . import audio
+from .pcm import Pcm, from_float, to_float
 
 transcription_log = logs.get("transcription")
 feedback_log = logs.get("feedback")
@@ -46,7 +46,7 @@ class VoiceSynthesizer(Protocol):
 
     def languages(self) -> set[str]: ...
 
-    def speak(self, text: str, language: str) -> bytes: ...
+    def speak(self, text: str, language: str) -> Pcm: ...
 
 
 class WhisperTranscriber:
@@ -82,7 +82,7 @@ class WhisperTranscriber:
 
     def transcribe(self, pcm16k: bytes) -> tuple[str, str | None]:
         """Return the text and the detected language (an ISO 639-1 code, or None)."""
-        samples = audio.pcm16_to_float(pcm16k)
+        samples = to_float(pcm16k)
         kind = self.model_for(len(samples) / VAD_RATE)
         pipe = self._pipes[kind]
         with self._lock:
@@ -118,16 +118,16 @@ class PiperVoices:
     def languages(self) -> set[str]:
         return set(self._voices)
 
-    def speak(self, text: str, language: str) -> bytes:
-        """Return 48 kHz stereo PCM for the text (one sentence)."""
+    def speak(self, text: str, language: str) -> Pcm:
+        """Return mono PCM at the rate of the voice for the text (one sentence)."""
         with self._lock:
             voice = self._voices[language]
             chunks = list(voice.synthesize(text))
         if not chunks:
-            return b""
+            return Pcm(b"", 16000)
         rate = chunks[0].sample_rate
         samples = np.concatenate([c.audio_float_array for c in chunks]).astype(np.float32)
-        return audio.to_discord(samples, rate)
+        return from_float(samples, rate)
 
 
 class SileroVad:

@@ -1,18 +1,10 @@
-# Default configuration of the voice client.
+# Default configuration of the component voice_client.
+# A front end adds its own file of default values, e.g. config/config.yaml of discord_bot.
 # Do not change this file for one machine. Put the values of the machine into
 # .local_assets/config/local.yaml: only the keys that differ. The menus write that file.
 # Relative paths start at the folder of the voice client.
 # The bot reads the files only at start. A menu change applies at once or after Restart bot.
 # The files hold no secrets. They hold the names of vault entries.
-discord:
-  guild_id: 630768654807728158
-  voice_channel_id: 1557105709378703360
-  text_channel_id: 1557830589049208925   # typed commands and replies
-  log_channel_id: 1557105529812287539
-  command_channel_id: 1557105577581092944
-  allowed_user_ids: ["245090435301638146"]
-  typed_mode: text             # the mode of typed commands: text or voice
-
 server:                        # the Agent Broker
   url: https://localhost:38443 # BROKER_URL
   ca_file: ""                  # the certificate of the Agent Broker; give it in local.yaml of each machine
@@ -58,10 +50,6 @@ feedback:
   narration_interval_s: 15
   status_cooldown_s: 10
 
-watchdog:
-  heartbeat_s: 60
-  voice_rejoin_s: 10
-
 logging:
   levels:
     watchdog: INFO
@@ -101,7 +89,6 @@ models:
 credentials:
   vault: vault-gustaw_voice_code            # the name of the vault; dependencies.txt finds it
   secrets:
-    discord_bot_token: {entry: "Discord bot voice_code 01", key: token}
     broker_username: {entry: "Agent Broker API 01", key: username}
     broker_password: {entry: "Agent Broker API 01", key: password}
     hf_token: {entry: "Hugging Face nespambox@gmail.com", key: token}

@@ -1,11 +1,12 @@
-"""The flow of the bot without Discord and without models: fakes for the models, the fake Agent Broker.
+"""The Discord front end without Discord and without models: fakes for the models, the fake Agent Broker.
 
+The flow of the voice client itself is in the tests of voice_client (test_client_flow.py).
 CI does not run these tests. They need the audio requirements.
 Run them with: run.sh test -m voice
 """
 import asyncio
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,16 +16,16 @@ pytestmark = pytest.mark.voice
 pytest.importorskip("discord")
 pytest.importorskip("soxr")
 
-from gustaw_voice_code_voice_client import settings  # noqa: E402
-from gustaw_voice_code_discord_bot import bot as bot_module  # noqa: E402
-from gustaw_voice_code_voice_client.segmenter import Utterance  # noqa: E402
-from gustaw_agent_broker_client import LogEvent, LogLevel, ReplyEvent, SessionState  # noqa: E402
-from gustaw_voice_code_voice_client.agent_client import DeliveryFailed  # noqa: E402
-from gustaw_voice_code_voice_client import logs  # noqa: E402
-from gustaw_voice_code_voice_client.jsontypes import JsonObject, JsonValue  # noqa: E402
-from gustaw_voice_code_voice_client.vault import FakeSecrets  # noqa: E402
-
 from broker_fake import PASSWORD, USERNAME, ScriptedBroker, make_tls_files  # noqa: E402
+from gustaw_agent_broker_client import LogEvent, LogLevel, ReplyEvent, SessionState  # noqa: E402
+from gustaw_voice_code_discord_bot import bot as bot_module  # noqa: E402
+from gustaw_voice_code_discord_bot import settings as bot_settings  # noqa: E402
+from gustaw_voice_code_voice_client import client as client_module  # noqa: E402
+from gustaw_voice_code_voice_client import logs, settings, sounds  # noqa: E402
+from gustaw_voice_code_voice_client.jsontypes import JsonObject, JsonValue  # noqa: E402
+from gustaw_voice_code_voice_client.pcm import Pcm  # noqa: E402
+from gustaw_voice_code_voice_client.segmenter import Utterance  # noqa: E402
+from gustaw_voice_code_voice_client.vault import FakeSecrets  # noqa: E402
 
 VOICE_CHANNEL = 222
 TEXT_CHANNEL = 555
@@ -32,61 +33,43 @@ TEXT_CHANNEL = 555
 
 class FakeVoices:
     def __init__(self) -> None:
-        self.loaded: set[str] = set()
-        self.loads: list[list[str]] = []
+        self.loaded: set[str] = {"en", "pl"}
 
     def load(self, languages_to_paths: Mapping[str, Path]) -> None:
-        self.loaded |= set(languages_to_paths)
-        self.loads.append(sorted(languages_to_paths))
+        pass
 
     def languages(self) -> set[str]:
         return set(self.loaded)
 
-    def speak(self, text: str, language: str) -> bytes:
-        return f"{language}|{text}".encode()
+    def speak(self, text: str, language: str) -> Pcm:
+        return Pcm(f"{language}|{text}".encode(), 22050)
 
 
 class FakeTranscriber:
-    def __init__(self) -> None:
-        self.raw_text = "git push the branch"
-
     def load(self) -> None:
         pass
 
     def transcribe(self, pcm16k: bytes) -> tuple[str, str | None]:
-        return self.raw_text, "en"
+        return "git push the branch", "en"
 
 
 class RigBot(bot_module.VoiceBot):
     """The bot with the fakes of the test."""
 
     posted: list[str]                 # the text that the bot writes into the text channel
-    fake_voices: FakeVoices
-    fake_transcriber: FakeTranscriber
-
-
-def said(spoken: list[str], text: str, language: str = "en") -> bool:
-    """True if the sentences of the text were spoken one after the other."""
-    from gustaw_voice_code_voice_client.feedback import sentences
-
-    parts = [f"{language}|{s}" for s in sentences(text)]
-    return any(spoken[i:i + len(parts)] == parts for i in range(len(spoken)))
+    spoken: list[str]
 
 
 def script(command_id: str, text: str, mode: str) -> list[tuple[str, JsonObject]]:
-    language = "pl" if "polsku" in text else "en"
-    return [("status", {"kind": "activity", "text": "editing a.py"}),
-            ("reply", {"command_id": command_id, "message": f"reply to {text}", "language": language})]
+    return [("reply", {"command_id": command_id, "message": f"reply to {text}", "language": "en"})]
 
 
-async def make(tmp_path: Path, **changes: JsonValue) -> tuple[RigBot, ScriptedBroker, list[str]]:
+async def make(tmp_path: Path, **changes: JsonValue) -> tuple[RigBot, ScriptedBroker]:
     logs.setup({}, None, settings.COMPONENTS)
     server = ScriptedBroker(make_tls_files(tmp_path / "tls"), script=script)
     await server.start()
     settings.STATE_FILE = tmp_path / "state" / "agents.json"     # not the state file of the machine
-    path = tmp_path / "config.yaml"
-    path.write_text(settings.CONFIG_FILE.read_text(encoding="utf-8"), encoding="utf-8")
-    conf = settings.load(path, None)
+    conf = bot_settings.load(local_path=tmp_path / "local.yaml")
     conf.set("server.url", server.url)
     conf.set("server.ca_file", server.tls.cert.as_posix())
     conf.set("discord.voice_channel_id", VOICE_CHANNEL)
@@ -95,142 +78,68 @@ async def make(tmp_path: Path, **changes: JsonValue) -> tuple[RigBot, ScriptedBr
     for key, value in changes.items():
         conf.set(key.replace("__", "."), value)
     bot = RigBot(conf, FakeSecrets({"broker_username": USERNAME, "broker_password": PASSWORD,
-                                                 "discord_bot_token": "x"}))
-    spoken: list[str] = []
-    from gustaw_voice_code_voice_client import sounds
-    names = {sounds.listen_sound(): "<listen>", sounds.work_sound(): "<work>", sounds.sent_sound(): "<sent>"}
+                                    "discord_bot_token": "x"}))
+    bot.spoken = []
+    names = {sounds.listen_sound().data: "<listen>", sounds.work_sound().data: "<work>",
+             sounds.sent_sound().data: "<sent>"}
 
-    async def play(pcm: bytes) -> None:
-        spoken.append(pcm.decode() if pcm[:3] in (b"en|", b"pl|") else names[pcm])
+    async def play(pcm: Pcm) -> None:
+        bot.spoken.append(pcm.data.decode() if pcm.data[:3] in (b"en|", b"pl|") else names[pcm.data])
         await asyncio.sleep(0.005)
 
-    bot.feedback._play = play
-    bot.posted = []        # the text that the bot writes into the text channel
+    setattr(bot, "play", play)
+    bot.posted = []
 
     async def post(text: str, **kwargs: object) -> None:
         bot.posted.append(text)
 
     chat = SimpleNamespace(id=TEXT_CHANNEL, send=post)
-    bot.bot = SimpleNamespace(user=SimpleNamespace(id=999), guilds=[], get_channel={TEXT_CHANNEL: chat}.get)
-    bot.fake_voices = FakeVoices()
-    bot.voices = bot.fake_voices
-    bot.voices.load({"en": Path("en.onnx"), "pl": Path("pl.onnx")})   # all voices at start
-    bot.fake_transcriber = FakeTranscriber()
-    bot.transcriber = bot.fake_transcriber
-    setattr(bot, "load_models", lambda: None)              # no real models in these tests
-    await bot.server.start()
-    await bot.server.wait_state(lambda s: s is not None, 5)
-    bot._tasks.append(asyncio.get_running_loop().create_task(bot._pipeline()))
-    return bot, server, spoken
+    setattr(bot, "bot", SimpleNamespace(user=SimpleNamespace(id=999), guilds=[], get_channel={TEXT_CHANNEL: chat}.get))
+    bot.voice.voices = FakeVoices()
+    bot.voice.transcriber = FakeTranscriber()
+    await bot.voice.start()
+    await bot.voice.agents.wait_state(lambda s: s is not None, 5)
+    return bot, server
 
 
 async def finish(bot: RigBot, server: ScriptedBroker) -> None:
     for task in bot._tasks:
         task.cancel()
-    await bot.server.close()
+    await bot.voice.close()
     await server.stop()
 
 
 async def wait_listening(bot: RigBot, timeout: float = 5.0) -> None:
+    voice = bot.voice
     for _ in range(int(timeout / 0.01)):
-        if bot.state == bot_module.LISTENING and bot._jobs.empty() and not bot._pipeline_busy:
+        if voice.state == client_module.LISTENING and voice._jobs.empty() and not voice._pipeline_busy:
             await asyncio.sleep(0.05)
-            if bot.state == bot_module.LISTENING:
+            if voice.state == client_module.LISTENING:
                 return
         await asyncio.sleep(0.01)
-    raise AssertionError(f"state {bot.state}")
+    raise AssertionError(f"state {voice.state}")
 
 
-def test_spoken_command_is_sent_unchanged_and_the_reply_spoken(tmp_path: Path) -> None:
-    async def scenario() -> tuple[list[JsonObject], list[str], list[str]]:
-        bot, server, spoken = await make(tmp_path)
+def test_end_of_an_utterance_plays_sound_2_and_gives_it_to_the_voice_client(tmp_path: Path) -> None:
+    async def scenario() -> tuple[list[str], list[str]]:
+        bot, server = await make(tmp_path)
         try:
-            bot._utterance(7, Utterance(b"\x00" * 32000, 1000, "pause"))
-            assert bot.state == bot_module.WORKING
+            bot._end("7", Utterance(b"\x00" * 32000, 1000, "pause"))
             await wait_listening(bot)
-            return server.commands, spoken, bot.posted
+            return bot.spoken, [str(c["text"]) for c in server.commands]
         finally:
             await finish(bot, server)
 
-    commands, spoken, posted = asyncio.run(scenario())
-    assert [(c["text"], c["mode"]) for c in commands] == [("git push the branch", "voice")]
-    assert "en|reply to git push the branch" in spoken
+    spoken, commands = asyncio.run(scenario())
+    assert commands == ["git push the branch"]
     assert spoken[0] == "<work>" and spoken[-1] == "<listen>"      # sound 2 first, sound 1 last
-    assert spoken.count("<sent>") == 1 and spoken.index("<sent>") > 0   # sound 3 after the send
-    assert posted == ["reply to git push the branch"]
-
-
-def test_reply_in_another_language_uses_its_voice_without_a_load(tmp_path: Path) -> None:
-    async def scenario() -> tuple[list[str], list[list[str]], str]:
-        bot, server, spoken = await make(tmp_path)
-        try:
-            bot.fake_transcriber.raw_text = "odpowiedz po polsku"
-            bot._utterance(7, Utterance(b"\x00" * 32000, 1000, "pause"))
-            await wait_listening(bot)
-            return spoken, bot.fake_voices.loads, bot.language
-        finally:
-            await finish(bot, server)
-
-    spoken, loads, language = asyncio.run(scenario())
-    assert loads == [["en", "pl"]]             # only the load at start
-    assert language == "pl"
-    assert "pl|reply to odpowiedz po polsku" in spoken
-
-
-def test_guard_discards_incomplete_input(tmp_path: Path) -> None:
-    async def scenario() -> tuple[list[JsonObject], list[str]]:
-        bot, server, spoken = await make(tmp_path, guard__enabled=True)
-        try:
-            bot.fake_transcriber.raw_text = "delete the branch"
-            bot._utterance(7, Utterance(b"\x00" * 32000, 1000, "pause"))
-            await wait_listening(bot)
-            bot.fake_transcriber.raw_text = "delete the branch, do it."
-            bot._utterance(7, Utterance(b"\x00" * 32000, 1000, "pause"))
-            await wait_listening(bot)
-            return server.commands, spoken
-        finally:
-            await finish(bot, server)
-
-    commands, spoken = asyncio.run(scenario())
-    assert said(spoken, "The input was incomplete. Say it again.")
-    assert [c["text"] for c in commands] == ["delete the branch"]
-    assert spoken.count("<sent>") == 1         # no sound 3 for discarded input
-
-
-def test_empty_transcription_sends_nothing(tmp_path: Path) -> None:
-    async def scenario() -> tuple[list[JsonObject], list[str]]:
-        bot, server, spoken = await make(tmp_path)
-        try:
-            bot.fake_transcriber.raw_text = "  "
-            bot._utterance(7, Utterance(b"\x00" * 32000, 1000, "pause"))
-            await wait_listening(bot)
-            return server.commands, spoken
-        finally:
-            await finish(bot, server)
-
-    commands, spoken = asyncio.run(scenario())
-    assert "en|I did not get a command." in spoken and commands == []
-
-
-def test_restart_keys_keep_the_start_value(tmp_path: Path) -> None:
-    """a menu change of a restart key does not change the running bot."""
-    async def scenario() -> tuple[JsonValue, JsonValue, JsonValue]:
-        bot, server, spoken = await make(tmp_path)
-        try:
-            bot.conf.set("segmenter.silence_timeout_ms", 3000, save=False)
-            bot.conf.set("guard.enabled", True, save=False)
-            return (bot.values.get("segmenter.silence_timeout_ms"), bot.values.get("guard.enabled"),
-                    bot.conf.get("segmenter.silence_timeout_ms"))
-        finally:
-            await finish(bot, server)
-
-    assert asyncio.run(scenario()) == (2500, True, 3000)
+    assert "en|reply to git push the branch" in spoken
 
 
 def test_typed_command_waits_with_an_hourglass_while_the_agent_is_busy(tmp_path: Path) -> None:
     """a typed command waits in the queue while the agent works, then goes out."""
     async def scenario() -> tuple[list[JsonObject], list[tuple[str, str, str]], list[str], list[str]]:
-        bot, server, spoken = await make(tmp_path)
+        bot, server = await make(tmp_path)
         try:
             reactions: list[tuple[str, str, str]] = []
 
@@ -244,81 +153,46 @@ def test_typed_command_waits_with_an_hourglass_while_the_agent_is_busy(tmp_path:
                                        add_reaction=add_reaction, remove_reaction=remove_reaction,
                                        channel=SimpleNamespace(id=channel), content=text)
 
-            await bot._on_message(message("run the tests", user=99))       # not allowed
-            await bot._on_message(message("in the voice chat", channel=VOICE_CHANNEL))   # ignored
+            await bot._on_message(message("run the tests", user=99))   # not allowed
+            await bot._on_message(message("in the voice chat", channel=VOICE_CHANNEL))
             await bot._on_message(message("run the tests"))
-            await bot.server.wait_state(lambda s: s == SessionState.WORKING, 5)
-            await bot._on_message(message("while working"))               # waits in the queue
+            await bot.voice.agents.wait_state(lambda s: s == SessionState.WORKING, 5)
+            await bot._on_message(message("while working"))   # waits in the queue
+            await asyncio.wait_for(asyncio.gather(*bot._tasks), 5)
             await wait_listening(bot)
-            return server.commands, reactions, bot.posted, spoken
+            return server.commands, reactions, bot.posted, bot.spoken
         finally:
             await finish(bot, server)
 
     commands, reactions, posted, spoken = asyncio.run(scenario())
-    assert [(c["text"], c["mode"]) for c in commands][-1] == ("while working", "text")
-    assert {c["text"] for c in commands} == {"run the tests", "while working"}
-    thumbs, hourglass = "\N{THUMBS UP SIGN}", bot_module.HOURGLASS
-    assert reactions == [("run the tests", "+", thumbs), ("while working", "+", hourglass),
-                         ("while working", "-", hourglass), ("while working", "+", thumbs)] or \
-        reactions == [("while working", "+", hourglass), ("run the tests", "+", thumbs),
-                      ("while working", "-", hourglass), ("while working", "+", thumbs)]
+    assert [(c["text"], c["mode"]) for c in commands] == [("run the tests", "text"), ("while working", "text")]
+    thumbs, hourglass = bot_module.THUMBS_UP, bot_module.HOURGLASS
+    assert ("while working", "+", hourglass) in reactions and ("while working", "-", hourglass) in reactions
+    assert reactions.index(("while working", "-", hourglass)) < reactions.index(("while working", "+", thumbs))
+    assert ("run the tests", "+", thumbs) in reactions and len(reactions) == 4
     assert posted == ["reply to run the tests", "reply to while working"]   # also without a voice connection
     assert "<sent>" not in spoken                      # sound 3 is only for speech
-    assert not any("busy" in s.lower() for s in spoken if isinstance(s, str))   # no spoken notice in the queue
 
 
-def test_no_reaction_when_the_server_refuses_and_long_replies_are_split(tmp_path: Path) -> None:
-    async def scenario() -> tuple[list[str], list[str], list[str]]:
-        bot, server, spoken = await make(tmp_path)
+def test_long_replies_are_split_and_an_empty_reply_is_named(tmp_path: Path) -> None:
+    async def scenario() -> list[str]:
+        bot, server = await make(tmp_path)
         try:
-            reactions: list[str] = []
-
-            async def add_reaction(emoji: str) -> None:
-                reactions.append(emoji)
-
-            async def refuse(text: str, mode: str, on_wait: Callable[[str], None] | None = None,
-                             on_queued: Callable[[bool], None] | None = None) -> str:
-                if on_wait is not None:
-                    on_wait("busy")
-                raise DeliveryFailed("busy")
-
-            setattr(bot.server, "send_command", refuse)
-            await bot._on_message(SimpleNamespace(author=SimpleNamespace(bot=False, id=7), add_reaction=add_reaction,
-                                                  channel=SimpleNamespace(id=TEXT_CHANNEL), content="status"))
-            await wait_listening(bot)
             await bot._post_reply(ReplyEvent("claude", "s", "c1", "\n".join(["x" * 900] * 5), "en"))
             await bot._post_reply(ReplyEvent("claude", "s", "c2", "", "en"))
-            return reactions, bot.posted, spoken
+            return bot.posted
         finally:
             await finish(bot, server)
 
-    reactions, posted, spoken = asyncio.run(scenario())
-    assert reactions == [] and said(spoken, "The agent is busy. Please wait, retrying.")
-    assert said(spoken, "The agent is busy. Command delivery failed.")
+    posted = asyncio.run(scenario())
     assert [len(p) for p in posted[:3]] == [1801, 1801, 900]
     assert posted[3] == "The agent gave no answer."
 
 
-def test_server_not_reachable_is_spoken_once(tmp_path: Path) -> None:
-    async def scenario() -> list[str]:
-        bot, server, spoken = await make(tmp_path)
-        try:
-            await server.stop()
-            await asyncio.sleep(0.3)
-            await bot._server_connection(False)
-            await asyncio.sleep(0.2)
-            return spoken
-        finally:
-            await finish(bot, server)
-
-    spoken = asyncio.run(scenario())
-    assert spoken.count("en|Server not reachable.") == 1
-
-
-def test_audio_conversion_and_sounds() -> None:
+def test_audio_conversion() -> None:
     import numpy as np
 
-    from gustaw_voice_code_voice_client import audio, sounds
+    from gustaw_voice_code_discord_bot import audio
 
     t = np.arange(48000) / 48000
     tone = (np.sin(2 * np.pi * 440 * t) * 8000).astype(np.int16)
@@ -326,11 +200,11 @@ def test_audio_conversion_and_sounds() -> None:
     mixer = audio.Downmixer()
     out = b"".join(mixer.feed(stereo[i:i + 3840]) for i in range(0, len(stereo), 3840)) + mixer.flush()
     assert abs(len(out) // 2 - 16000) < 100
-    pcm = audio.to_discord(np.zeros(22050, dtype=np.float32), 22050)
+    pcm = audio.to_discord(Pcm(np.zeros(22050, dtype=np.int16).tobytes(), 22050))
     assert len(pcm) % 3840 == 0 and len(pcm) >= 48000 * 4
-    assert len({sounds.listen_sound(), sounds.work_sound(), sounds.sent_sound()}) == 3
-    assert len(sounds.sent_sound()) % 3840 == 0
-    assert len(sounds.listen_sound()) % 3840 == 0
+    for sound in (sounds.listen_sound(), sounds.work_sound(), sounds.sent_sound()):
+        assert len(audio.to_discord(sound)) % 3840 == 0
+    assert audio.to_discord(Pcm(b"", 22050)) == b""
 
 
 class FakeVoiceChannel:
@@ -344,7 +218,7 @@ class FakeVoiceChannel:
 
 def test_voice_presence_joins_for_allowed_users_and_leaves_when_empty(tmp_path: Path) -> None:
     async def scenario() -> list[str]:
-        bot, server, spoken = await make(tmp_path)
+        bot, server = await make(tmp_path)
         actions: list[str] = []
 
         class FakeVc:
@@ -353,7 +227,7 @@ def test_voice_presence_joins_for_allowed_users_and_leaves_when_empty(tmp_path: 
 
         async def join(channel: FakeVoiceChannel) -> bool:
             actions.append("join")
-            bot._vc = FakeVc()
+            setattr(bot, "_vc", FakeVc())
             return True
 
         async def leave(reason: str) -> None:
@@ -362,16 +236,17 @@ def test_voice_presence_joins_for_allowed_users_and_leaves_when_empty(tmp_path: 
 
         setattr(bot, "_join_voice", join)
         setattr(bot, "_leave_voice", leave)
-        bot.bot = SimpleNamespace(user=SimpleNamespace(id=999))
+        setattr(bot, "bot", SimpleNamespace(user=SimpleNamespace(id=999)))
         try:
-            await bot._voice_presence(FakeVoiceChannel([], bots=[999]))        # nobody: stay out
-            await bot._voice_presence(FakeVoiceChannel([8]))                  # user not allowed: stay out
-            await bot._voice_presence(FakeVoiceChannel([7]))                  # allowed user: join
-            await bot._voice_presence(FakeVoiceChannel([7, 8], bots=[999]))   # still users: stay
-            await bot._voice_presence(FakeVoiceChannel([8], bots=[999]))      # a user is left: stay
-            await bot._voice_presence(FakeVoiceChannel([], bots=[999, 5]))    # only bots: leave
+            for channel in (FakeVoiceChannel([], bots=[999]),        # nobody: stay out
+                            FakeVoiceChannel([8]),                   # user not allowed: stay out
+                            FakeVoiceChannel([7]),                   # allowed user: join
+                            FakeVoiceChannel([7, 8], bots=[999]),    # still users: stay
+                            FakeVoiceChannel([8], bots=[999]),       # a user is left: stay
+                            FakeVoiceChannel([], bots=[999, 5])):    # only bots: leave
+                await bot._voice_presence(channel)
             bot.conf.set("discord.allowed_user_ids", ["*"], save=False)
-            await bot._voice_presence(FakeVoiceChannel([8]))                  # wildcard: join
+            await bot._voice_presence(FakeVoiceChannel([8]))   # wildcard: join
             return actions
         finally:
             await finish(bot, server)
@@ -379,10 +254,9 @@ def test_voice_presence_joins_for_allowed_users_and_leaves_when_empty(tmp_path: 
     assert asyncio.run(scenario()) == ["join", "leave", "join"]
 
 
-
 def test_restart_sends_the_reply_then_ends_with_exit_code_3(tmp_path: Path) -> None:
     async def scenario() -> tuple[list[tuple[str, str | None]], int]:
-        bot, server, spoken = await make(tmp_path)
+        bot, server = await make(tmp_path)
         bot.conf.set("discord.command_channel_id", 333, save=False)
         events: list[tuple[str, str | None]] = []
 
@@ -396,7 +270,8 @@ def test_restart_sends_the_reply_then_ends_with_exit_code_3(tmp_path: Path) -> N
             await asyncio.sleep(0)
             raise RuntimeError("Session is closed")
 
-        bot.bot = SimpleNamespace(close=close, start=start, user=None)
+        setattr(bot, "bot", SimpleNamespace(close=close, start=start, user=None))
+        setattr(bot.voice, "load_models", lambda: None)
         msg = SimpleNamespace(author=SimpleNamespace(bot=False, id=7), channel=SimpleNamespace(id=333, send=send),
                               content="5")
         try:
@@ -413,7 +288,7 @@ def test_restart_sends_the_reply_then_ends_with_exit_code_3(tmp_path: Path) -> N
 
 def test_log_lines_go_to_the_log_channel_only(tmp_path: Path) -> None:
     async def scenario() -> dict[int, list[str]]:
-        bot, server, spoken = await make(tmp_path, discord__log_channel_id=444)
+        bot, server = await make(tmp_path, discord__log_channel_id=444)
         sent: dict[int, list[str]] = {444: [], VOICE_CHANNEL: [], TEXT_CHANNEL: []}
 
         def channel(cid: int) -> SimpleNamespace:
@@ -423,12 +298,12 @@ def test_log_lines_go_to_the_log_channel_only(tmp_path: Path) -> None:
                                    guild=SimpleNamespace(get_member=lambda uid: None))
 
         channels = {444: channel(444), VOICE_CHANNEL: channel(VOICE_CHANNEL), TEXT_CHANNEL: channel(TEXT_CHANNEL)}
-        bot.bot = SimpleNamespace(user="Voice Code#1", guilds=[], get_channel=channels.get)
+        setattr(bot, "bot", SimpleNamespace(user="Voice Code#1", guilds=[], get_channel=channels.get))
 
         async def no_start() -> None:
             return None
 
-        setattr(bot.server, "start", no_start)
+        setattr(bot.voice, "start", no_start)
         logs.add_handler(bot.channel_log, by_level=True)
         try:
             await bot._on_ready()
@@ -452,6 +327,26 @@ class _Collector(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         self.records.append(record)
+
+
+def test_agent_log_lines_go_to_the_log_channel_with_the_name_of_the_agent(tmp_path: Path) -> None:
+    async def scenario() -> tuple[list[str], list[logging.LogRecord]]:
+        bot, server = await make(tmp_path)
+        records: list[logging.LogRecord] = []
+        root = logging.getLogger(logs.ROOT)
+        handler = _Collector(records)
+        root.addHandler(handler)
+        try:
+            bot.on_agent_log(LogEvent("claude", "watchdog", LogLevel.WARNING, "t", "slow"))
+            bot.on_agent_log(LogEvent("opencode", "api", LogLevel.ERROR, "t", "it failed"))
+            return [f"{entry.component} {entry.text}" for entry in bot.channel_log._entries], records
+        finally:
+            root.removeHandler(handler)
+            await finish(bot, server)
+
+    lines, records = asyncio.run(scenario())
+    assert lines == ["claude watchdog: slow", "opencode api: it failed"]
+    assert not any(r.name == "voice_code.server" for r in records)
 
 
 def _segmenter_records(frames: list[bytes], min_ms: int) -> list[logging.LogRecord]:
@@ -483,50 +378,3 @@ def test_noise_and_end_of_utterance_are_debug() -> None:
     assert any("Noise discarded" in r.getMessage() for r in noise)
     assert any("End of utterance" in r.getMessage() for r in ends)
     assert all(r.levelno == logging.DEBUG for r in noise + ends)
-
-
-def test_server_log_lines_go_to_the_log_channel_only(tmp_path: Path) -> None:
-    """ERROR lines are status cues; no line goes to the bot log file."""
-    async def scenario() -> tuple[list[str], JsonObject | None, JsonObject | None, list[logging.LogRecord]]:
-        bot, server, spoken = await make(tmp_path)
-        records: list[logging.LogRecord] = []
-        handler = _Collector(records)
-        root = logging.getLogger(logs.ROOT)
-        root.addHandler(handler)
-        try:
-            await bot._server_event(LogEvent("claude", "watchdog", LogLevel.WARNING, "t", "slow"))
-            status_after_warning = bot.feedback.latest_status
-            await bot._server_event(LogEvent("claude", "api", LogLevel.ERROR, "t", "it failed"))
-            lines = [entry.text for entry in bot.channel_log._entries]
-            return lines, status_after_warning, bot.feedback.latest_status, records
-        finally:
-            root.removeHandler(handler)
-            await finish(bot, server)
-
-    lines, after_warning, after_error, records = asyncio.run(scenario())
-    assert [line.split(" claude ")[-1] for line in lines] == ["watchdog: slow", "api: it failed"]
-    assert after_warning is None
-    assert after_error == {"kind": "error", "text": "it failed"}
-    assert not any(r.name == "voice_code.server" for r in records)
-
-
-def test_no_connection_notice_while_a_command_is_in_delivery(tmp_path: Path) -> None:
-    """the command in delivery speaks the reason; the one-time notice does not play."""
-    async def scenario() -> tuple[list[str], list[str]]:
-        bot, server, spoken = await make(tmp_path)
-        try:
-            bot._delivering = 1
-            await bot._server_connection(False)
-            await asyncio.sleep(0.1)
-            during = list(spoken)
-            bot._delivering = 0
-            await bot._server_connection(True)
-            await bot._server_connection(False)
-            await asyncio.sleep(0.1)
-            return during, spoken
-        finally:
-            await finish(bot, server)
-
-    during, spoken = asyncio.run(scenario())
-    assert "en|Server not reachable." not in during
-    assert spoken.count("en|Server not reachable.") == 1

@@ -12,7 +12,7 @@ from __future__ import annotations
 import copy
 import logging
 import os
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from types import EllipsisType
 
@@ -155,13 +155,22 @@ class ConfigFile:
     """
 
     def __init__(self, path: Path | str, validators: Mapping[str, Validator] | None = None,
-                 local_path: Path | str | None = None):
+                 local_path: Path | str | None = None, extra_paths: Sequence[Path | str] = ()):
         self.path = Path(path)
         self.local_path = Path(local_path) if local_path is not None else None
         self.validators = dict(validators or {})
         if not self.path.is_file():
             raise ConfigError(f"configuration file not found: {self.path}")
         self.data = _load(self.path)
+        for extra in extra_paths:
+            # A file of default values of another component: its sections join the sections of this file.
+            if not Path(extra).is_file():
+                raise ConfigError(f"configuration file not found: {extra}")
+            for section, value in _load(Path(extra)).items():
+                if section in self.data:
+                    raise ConfigError(f"{extra}: the section {section} is also in {self.path}")
+                self.data[section] = value
+        self._defaults = copy.deepcopy(self.data)     # the default values of all files, for the local file
         self.local: CommentedMap | None = None
         self.unknown_keys: list[str] = []
         if self.local_path is not None:
@@ -296,7 +305,7 @@ class ConfigFile:
         node = self.local
         if node is None:
             raise ConfigError("there is no local file")
-        default_node = _load(self.path)
+        default_node = self._defaults
         for part in parts[:-1]:
             default_node = default_node[part]
             if part not in node or not isinstance(node[part], Mapping):
