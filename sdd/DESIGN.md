@@ -325,10 +325,9 @@ When a change applies:
 
 | Operation | Description |
 | --- | --- |
-| `run.sh cli` | Host: the command-line mode in the container of the voice client: commands on standard input, events on standard output (UI-04). |
-| `run.sh qas` | Host: the tests on the target machine in the container of the voice client (QAS-001, QAS-002, QAS-014, QAS-015). |
-| `run.sh build` | Host: builds the image one time from the current commit. |
-| `run.sh download` | Host: only the model download (REQ-077), in the container. |
+| `run.sh cli` | Host: the command-line mode in a container of the image of the deploy folder: commands on standard input, events on standard output (UI-04). |
+| `run.sh qas` | Host: the tests on the target machine in a container of the image of the deploy folder (QAS-001, QAS-002, QAS-014, QAS-015). The report goes to the state folder. |
+| `run.sh download` | Host: only the model download (REQ-077), in a container of the image of the deploy folder. |
 | `run.sh test` | Installs the test dependencies in a venv and runs the tests. CI uses it. |
 
 **voice_client and discord_bot: tests.** `run.sh test` of each component runs its tests.

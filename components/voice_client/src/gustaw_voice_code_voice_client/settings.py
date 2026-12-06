@@ -1,6 +1,7 @@
 """The configuration of the voice client."""
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -12,11 +13,21 @@ from gustaw_voice_code_voice_client.vault import resolve_path
 
 PROJECT = Path(__file__).resolve().parents[2]
 CONFIG_FILE = PROJECT / "config" / "config.yaml"
-LOCAL_DIR = PROJECT / ".local_assets"
-LOCAL_CONFIG = LOCAL_DIR / "config" / "local.yaml"
-LOG_FILE = LOCAL_DIR / "logs" / "voice_client.log"
-MODELS_DIR = LOCAL_DIR / "models"
-STATE_FILE = LOCAL_DIR / "state" / "agents.json"
+APP_FOLDER = "gustaw_voice_code"
+
+
+def _xdg(variable: str, default: str) -> Path:
+    """The app folder in an XDG folder of the process user, e.g. ~/.config/gustaw_voice_code."""
+    return Path(os.environ.get(variable) or Path.home() / default) / APP_FOLDER
+
+
+CONFIG_DIR = _xdg("XDG_CONFIG_HOME", ".config")       # local.yaml and the certificate of the Agent Broker
+STATE_DIR = _xdg("XDG_STATE_HOME", ".local/state")    # the logs and the state file
+CACHE_DIR = _xdg("XDG_CACHE_HOME", ".cache")          # the model files
+LOCAL_CONFIG = CONFIG_DIR / "local.yaml"
+LOG_FILE = STATE_DIR / "logs" / "gustaw_voice_code.log"
+MODELS_DIR = CACHE_DIR / "models"
+STATE_FILE = STATE_DIR / "state" / "agents.json"
 COMPONENTS = ("watchdog", "voice_capture", "segmenter", "transcription",
               "server_client", "feedback", "downloader")
 LANGUAGES = ("en", "pl")
@@ -107,7 +118,8 @@ VALIDATORS: dict[str, cfg.Validator] = {
     "feedback.narration_interval_s": cfg.number_range(1),
     "feedback.status_cooldown_s": cfg.number_range(0),
     **{f"logging.levels.{c}": cfg.log_level for c in COMPONENTS},
-    "credentials.vault": lambda v: None,
+    "credentials.vault": _text,
+    "credentials.vaultkeeper": _text,
     **{f"credentials.secrets.{n}": cfg.secret_ref
        for n in ("broker_username", "broker_password", "hf_token")},
 }
@@ -149,7 +161,8 @@ def check_models(conf: cfg.ConfigFile) -> None:
 
 
 def resolve(value: str) -> Path:
-    return resolve_path(PROJECT, value)
+    """A path of the configuration. A relative path starts at the configuration folder."""
+    return resolve_path(CONFIG_DIR, value)
 
 
 def ca_file(value: str) -> Path:

@@ -4,7 +4,7 @@ Voice Code, a project of the group gustaw.
 
 Speak to a coding agent while you drive, and hear the result.
 
-Status: implemented. The move to nuc15 (Ubuntu Server, Docker) is in progress ([#13](https://github.com/npstash/gustaw_voice_code/issues/13)).
+Status: implemented. The deployment follows the rule docker-deployment of the workspace: `deploy.sh` of the deployment project of the host ([INSTRUCTIONS.md](INSTRUCTIONS.md)).
 
 ## SDD
 

@@ -104,8 +104,8 @@ def main() -> int:
     try:
         conf = settings.load()
         settings.ca_file(conf.get_str("server.ca_file"))
-        secrets = vault.from_config(settings.PROJECT, conf.section("credentials")).open(
-            ["broker_username", "broker_password"])
+        secrets = vault.open_secrets(settings.PROJECT, conf.section("credentials"),
+                                     ["broker_username", "broker_password"])
     except (cfg.ConfigError, vault.SecretError) as exc:
         print(f"error {exc}", file=sys.stderr)
         return 1

@@ -81,7 +81,7 @@ class VoiceBot:
         return self.voice.state
 
     def restart(self) -> None:
-        """Restart bot: end with exit code 3. The launcher starts the bot again.
+        """Restart bot: end with exit code 3. Docker starts the container again (restart policy unless-stopped).
 
         The bot closes only after it sent the reply of the command channel (_on_message).
         """
@@ -423,6 +423,6 @@ def main() -> int:
         return asyncio.run(start())
     except KeyboardInterrupt:
         return 0
-    except Exception:  # noqa: BLE001 - write the cause to the log, then let the launcher restart
+    except Exception:  # noqa: BLE001 - write the cause to the log, then let Docker restart
         log_watchdog.exception("The bot stopped with an error")
         return 1

@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# Launcher of gustaw_voice_code.
-#   run.sh                      on the host: the launcher loop (git pull, image build, container run)
-#   run.sh cli                  on the host: the command-line mode in the container
-#   run.sh qas [pytest args]    on the host: the tests on the target machine in the container
-#   run.sh build                on the host: build the image one time
-#   run.sh download             on the host: only the model download, in the container
+# Commands of gustaw_voice_code.
 #   run.sh test [pytest args]   in a venv: install the dev requirements and run the tests (CI)
+#   run.sh cli                  on the host: the command-line mode in the container of the deploy folder
+#   run.sh qas [pytest args]    on the host: the tests on the target machine in the container
+#   run.sh download             on the host: only the model download, in the container
+# The deployment: deploy.sh of the deployment project of the host, or update.sh of the project.
 set -uo pipefail
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$dir"
@@ -32,4 +31,17 @@ if [[ "${1:-}" == "test" ]]; then
     .venv/bin/python -m pip install --quiet -r requirements-dev.txt
     exec .venv/bin/python -m pytest tests "$@"
 fi
-exec "$dir/../../deployment/launcher.sh" discord_bot "$@"
+# The host commands run the image of the deploy folder, with its mounts and its user.
+deploy_dir="${HOME:?HOME is not set}/containers/gustaw_voice_code"
+[[ -f "$deploy_dir/compose.yaml" ]] || { echo "run.sh: no deploy folder $deploy_dir: deploy first" >&2; exit 1; }
+case "${1:-}" in
+    cli) exec docker compose --project-directory "$deploy_dir" run --rm voice_code cli ;;
+    download) exec docker compose --project-directory "$deploy_dir" run --rm voice_code download ;;
+    qas)
+        shift
+        # The rootfs is read-only: the tests write their report into the state folder and their files into /tmp.
+        exec docker compose --project-directory "$deploy_dir" run --rm \
+            --workdir /opt/gustaw_voice_code/components/voice_client --entrypoint python \
+            voice_code -m pytest -m target -p no:cacheprovider --basetemp=/tmp/pytest tests "$@" ;;
+    *) echo "usage: run.sh test|cli|qas|download" >&2; exit 2 ;;
+esac

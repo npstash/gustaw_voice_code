@@ -32,7 +32,7 @@ from gustaw_voice_code_voice_client.segmenter import FRAME_BYTES, Segmenter, Utt
 from gustaw_voice_code_voice_client.transcriber import AudioServiceTranscriber, Transcript  # noqa: E402
 
 AUDIO = Path(__file__).parent / "fixtures" / "audio"
-REPORT = settings.LOCAL_DIR / "qas" / "report.json"
+REPORT = settings.STATE_DIR / "qas" / "report.json"
 RATE = 16000
 
 # The default values of the limits

@@ -1,8 +1,8 @@
 # Default configuration of the component voice_client.
 # A front end adds its own file of default values, e.g. config/config.yaml of discord_bot.
 # Do not change this file for one machine. Put the values of the machine into
-# .local_assets/config/local.yaml: only the keys that differ. The menus write that file.
-# Relative paths start at the folder of the voice client.
+# local.yaml of the configuration folder (~/.config/gustaw_voice_code): only the keys that differ. The menus write
+# that file. Relative paths start at the configuration folder.
 # The bot reads the files only at start. A menu change applies at once or after Restart bot.
 # The files hold no secrets. They hold the names of vault entries.
 server:                        # the Agent Broker
@@ -77,9 +77,12 @@ models:
       - url: https://github.com/snakers4/silero-vad/raw/v6.2/src/silero_vad/data/silero_vad.onnx
         sha256: 1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3
 
+# The secrets. The local file of the host names the vault, the socket of vaultkeeper and each vault entry.
+# Without a vault, each secret comes from its environment variable (env), e.g. of gustaw_voice_code.env.
 credentials:
-  vault: vault-gustaw_voice_code            # the name of the vault; dependencies.txt finds it
+  vault: ""                    # VAULT, e.g. vault-gustaw_voice_code
+  vaultkeeper: ""              # VAULTKEEPER, e.g. /run/gustaw/vaultkeeper.sock; with VAULT: the secrets come from vaultkeeper
   secrets:
-    broker_username: {entry: "Agent Broker API 01", key: username}
-    broker_password: {entry: "Agent Broker API 01", key: password}
-    hf_token: {entry: "Hugging Face nespambox@gmail.com", key: token}
+    broker_username: {entry: "", key: username, env: GUSTAW_VOICE_CODE_BROKER_USERNAME}
+    broker_password: {entry: "", key: password, env: GUSTAW_VOICE_CODE_BROKER_PASSWORD}
+    hf_token: {entry: "", key: token, env: GUSTAW_VOICE_CODE_HF_TOKEN}

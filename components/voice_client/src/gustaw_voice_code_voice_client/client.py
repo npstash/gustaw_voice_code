@@ -426,7 +426,7 @@ def download_main() -> int:
     logs.setup(conf.get_str_map("logging.levels"), settings.LOG_FILE, settings.COMPONENTS)
     logs.add_handler(logging.StreamHandler(sys.stdout))
     try:
-        secrets = vault.from_config(settings.PROJECT, conf.section("credentials")).open(["hf_token"])
+        secrets = vault.open_secrets(settings.PROJECT, conf.section("credentials"), ["hf_token"])
     except vault.SecretError as exc:
         log_watchdog.error("Start failed: %s", exc)
         return 1
@@ -454,7 +454,7 @@ def prepare(load: Callable[[], cfg.ConfigFile] = settings.load,
         refs[name] = conf.get(key)
     credentials["secrets"] = refs
     try:
-        secrets = vault.from_config(settings.PROJECT, credentials).open()
+        secrets = vault.open_secrets(settings.PROJECT, credentials)
     except vault.SecretError as exc:
         log_watchdog.error("Start failed: %s", exc)
         return None

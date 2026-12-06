@@ -268,3 +268,6 @@
 - 20261206-23 Opus-5.5 2920571d2e2f A typed command gives the front end its acceptance and its wait in the queue of the busy agent; the front end shows them
 - 20261206-24 Opus-5.5 2920571d2e2f The process merges the default file of each component; a section in two default files stops the start; the vault reference of the Discord bot token is the key discord.bot_token
 - 20261206-25 Opus-5.5 aafb867a2350 The transcription of one utterance, with the tries after 429, ends at DELIVERY_TIMEOUT; without the header Retry-After the transcriber waits 1 s
+- 20261206-26 Opus-5.5 0b6b96c1ac4c A relative path of the configuration, e.g. server.ca_file, starts at the configuration folder
+- 20261206-27 Opus-5.5 0b6b96c1ac4c An empty value of the vault, of the socket of vaultkeeper or of a vault entry in the configuration means: not given
+- 20261206-28 Opus-5.5 0b6b96c1ac4c run.sh cli, qas and download run in a container of the image of the deploy folder, with its mounts and its user

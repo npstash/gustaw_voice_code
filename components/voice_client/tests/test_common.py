@@ -1,3 +1,4 @@
+import importlib
 import logging
 import ssl
 from collections.abc import Mapping
@@ -6,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from gustaw_voice_code_voice_client import config as cfg
-from gustaw_voice_code_voice_client.jsontypes import JsonValue
+from gustaw_voice_code_voice_client.jsontypes import JsonObject, JsonValue
 from gustaw_voice_code_voice_client import logs, tls, vault, gitinfo
 
 
@@ -125,8 +126,11 @@ def test_log_level_and_secret_ref() -> None:
     with pytest.raises(cfg.ConfigError):
         cfg.log_level("loud")
     cfg.secret_ref({"entry": "a", "key": "b"})
+    cfg.secret_ref({"entry": "", "key": "b", "env": "V"})
     with pytest.raises(cfg.ConfigError):
         cfg.secret_ref({"entry": "a"})
+    with pytest.raises(cfg.ConfigError):
+        cfg.secret_ref({"entry": "a", "key": "b", "other": "c"})
 
 
 # --- secrets ------------------------------------------------------------------
@@ -138,23 +142,40 @@ def test_fake_secrets() -> None:
         secrets.get("b")
 
 
-def test_vault_find_gives_a_secret_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from gustaw_voice_code_voice_client import dependencies
-    real = dependencies.roots   # the search goes up to the roots above; tmp_path can be in a repository
-    monkeypatch.setattr(dependencies, "roots", lambda start=None: (r for r in real(start) if r == tmp_path))
-    (tmp_path / "dependencies.txt").write_text("[maya-agent-kit]\n../nothing\n", encoding="utf-8")
-    with pytest.raises(vault.SecretError, match="maya-agent-kit is not found"):
-        vault.vault_tool(tmp_path)
+def test_open_secrets_from_the_environment_removes_the_variables() -> None:
+    environ = {"V_USER": "u", "V_PW": "p", "OTHER": "x"}
+    credentials: JsonObject = {"vault": "", "vaultkeeper": "", "secrets": {
+        "user": {"entry": "", "key": "username", "env": "V_USER"},
+        "pw": {"entry": "", "key": "password", "env": "V_PW"}}}
+    secrets = vault.open_secrets(Path("."), credentials, environ=environ)
+    assert (secrets.get("user"), secrets.get("pw")) == ("u", "p")
+    assert environ == {"OTHER": "x"}                    # the child processes do not get the secrets
+    with pytest.raises(vault.SecretError):
+        secrets.get("other")
 
 
-def test_from_config_finds_the_vault_by_its_name(tmp_path: Path) -> None:
-    (tmp_path / "p").mkdir()
-    (tmp_path / "p" / "dependencies.txt").write_text("[maya-agent-kit]\n../maya\n[vault-x]\n../vault-x\n", encoding="utf-8")
-    for name in ("maya", "vault-x"):
-        (tmp_path / name).mkdir()
-        (tmp_path / name / "README.md").write_text("x", encoding="utf-8")
-    secrets = vault.from_config(tmp_path / "p" / "c", {"vault": "vault-x", "secrets": {}})
-    assert secrets.vault_home == tmp_path / "vault-x" and secrets.tool_dir == tmp_path / "maya" / "tools" / "auth"
+def test_open_secrets_only_the_given_names() -> None:
+    credentials: JsonObject = {"vault": "", "secrets": {
+        "user": {"entry": "", "key": "username", "env": "V_USER"},
+        "token": {"entry": "", "key": "token", "env": "V_TOKEN"}}}
+    secrets = vault.open_secrets(Path("."), credentials, ["token"], environ={"V_TOKEN": "t"})
+    assert secrets.get("token") == "t"
+    with pytest.raises(vault.SecretError, match="V_TOKEN|V_USER"):
+        vault.open_secrets(Path("."), credentials, environ={"V_TOKEN": "t"})     # V_USER is missing
+
+
+def test_open_secrets_from_vaultkeeper_needs_its_socket(tmp_path: Path) -> None:
+    credentials: JsonObject = {"vault": "vault-x", "vaultkeeper": str(tmp_path / "missing.sock"),
+                               "secrets": {"user": {"entry": "API 01", "key": "username"}}}
+    with pytest.raises(vault.SecretError):
+        vault.open_secrets(tmp_path, credentials)
+
+
+def test_secrets_proxy_is_a_copy_of_the_reference_code() -> None:
+    from gustaw_voice_code_voice_client import dependencies, secrets_proxy
+    maya_agent_kit = dependencies.find("maya-agent-kit", Path(__file__).resolve().parents[1])
+    reference = (maya_agent_kit / "tools" / "auth" / "src" / "secrets_proxy.py").read_text(encoding="utf-8")
+    assert Path(secrets_proxy.__file__).read_text(encoding="utf-8") == reference
 
 
 def test_dependencies_is_a_copy_of_the_reference_code() -> None:
@@ -170,7 +191,10 @@ def test_resolve_path(tmp_path: Path) -> None:
 
 
 def test_vault_secrets_with_a_real_vault(tmp_path: Path) -> None:
-    credstore = vault.load_credstore()
+    from gustaw_voice_code_voice_client import secrets_proxy
+    tool = vault.find("maya-agent-kit", Path(__file__).resolve().parents[1]) / "tools" / "auth"
+    get_credential = secrets_proxy.load_get_credential(tool)
+    credstore = importlib.import_module("credstore")     # load_get_credential put the vault tool on the path
     home = tmp_path / "vault-home"
     home.mkdir()
     store = credstore.Store(home, passphrase="test passphrase")
@@ -179,11 +203,13 @@ def test_vault_secrets_with_a_real_vault(tmp_path: Path) -> None:
     store = credstore.Store(home, passphrase="test passphrase")
     store.set_system("API 01", secrets={"username": "u", "password": "p"})
     store.enrol("test", None)                     # a plain clone key opens the vault from now on
-    secrets = vault.VaultSecrets(home, {"user": {"entry": "API 01", "key": "username"},
-                                         "pw": {"entry": "API 01", "key": "password"}}).open()
+    refs = secrets_proxy.parse_refs({"user": {"entry": "API 01", "key": "username"},
+                                     "pw": {"entry": "API 01", "key": "password"}})
+    secrets = vault.ProxySecrets(secrets_proxy.VaultSecrets(refs, home, get_credential))
     assert secrets.get("user") == "u" and secrets.get("pw") == "p"
     with pytest.raises(vault.SecretError):
-        vault.VaultSecrets(home, {"x": {"entry": "nothing", "key": "k"}}).open()
+        secrets_proxy.VaultSecrets(secrets_proxy.parse_refs({"x": {"entry": "nothing", "key": "k"}}), home,
+                                   get_credential)
 
 
 # --- logging ------------------------------------------------------------------

@@ -412,7 +412,7 @@ def test_both_default_files_and_one_local_file(tmp_path: Path) -> None:
     conf = bot_settings.load(local_path=local)
     assert conf.get("discord.typed_mode") == "voice" and conf.get("guard.enabled") is True
     assert conf.get("server.client_id") == "voice_code" and conf.get("watchdog.heartbeat_s") == 60
-    assert conf.get("discord.bot_token") == {"entry": "Discord bot voice_code 01", "key": "token"}
+    assert conf.get("discord.bot_token") == {"entry": "", "key": "token", "env": "GUSTAW_VOICE_CODE_DISCORD_BOT_TOKEN"}
     conf.set("watchdog.voice_rejoin_s", 20)
     text = local.read_text(encoding="utf-8")
     assert "voice_rejoin_s: 20" in text and "typed_mode: voice" in text

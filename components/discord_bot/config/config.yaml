@@ -10,7 +10,7 @@ discord:
   command_channel_id: 1557105577581092944
   allowed_user_ids: ["245090435301638146"]
   typed_mode: text             # the mode of typed commands: text or voice
-  bot_token: {entry: "Discord bot voice_code 01", key: token}   # the vault entry of the bot token
+  bot_token: {entry: "", key: token, env: GUSTAW_VOICE_CODE_DISCORD_BOT_TOKEN}   # the host names the vault entry
 
 watchdog:
   heartbeat_s: 60
