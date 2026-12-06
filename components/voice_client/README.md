@@ -12,7 +12,8 @@ The component discord_bot installs this component in its venv and in its image.
 | `src/gustaw_voice_code_voice_client/cli.py` | The command-line mode. |
 | `src/gustaw_voice_code_voice_client/segmenter.py` | The end of an utterance. |
 | `src/gustaw_voice_code_voice_client/guard.py` | The guard phrase. |
-| `src/gustaw_voice_code_voice_client/engines.py` | Whisper (OpenVINO), Piper and Silero VAD. |
+| `src/gustaw_voice_code_voice_client/engines.py` | Piper and Silero VAD. |
+| `src/gustaw_voice_code_voice_client/transcriber.py` | The speech to text by the audio service, over HTTP. |
 | `src/gustaw_voice_code_voice_client/client.py` | The API: `VoiceClient` and the protocol `FrontEnd` of a front end; the pipeline; the start of a process. |
 | `src/gustaw_voice_code_voice_client/pcm.py` | The audio type of the API: mono 16-bit PCM with its sample rate. |
 | `src/gustaw_voice_code_voice_client/feedback.py`, `sounds.py` | Spoken output, status cues and sounds. |
