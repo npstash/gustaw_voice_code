@@ -32,7 +32,7 @@ UNIT
 }
 
 declare -A units=(
-    [voice-code-client]="discord_voice_code|Voice Code - voice client (launcher)"
+    [voice-code-client]="discord_bot|Voice Code - voice client (launcher)"
 )
 for name in "${!units[@]}"; do
     IFS="|" read -r part description <<<"${units[$name]}"

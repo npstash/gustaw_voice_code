@@ -1,6 +1,6 @@
-# Docker Compose of Voice Code.
+# Docker Compose of gustaw_voice_code.
 # The launcher (deployment/launcher.sh) builds the image and runs the container; it sets
-# VOICE_CODE_VAULT (the vault folder on the host), HOST_UID, HOST_GID, RENDER_GID and VOICE_CODE_COMMIT*.
+# GUSTAW_VOICE_CODE_VAULT (the vault folder on the host), HOST_UID, HOST_GID, RENDER_GID and GUSTAW_VOICE_CODE_COMMIT*.
 # The Claude server is the project gustaw_claude_server, with its own Compose file.
 name: voice_code
 
@@ -15,21 +15,21 @@ services:
     <<: *part
     image: voice-code-client:latest
     build:
-      context: components/discord_voice_code/.local_assets/build
-      dockerfile: workspace/projects/voice_code/components/discord_voice_code/Dockerfile
+      context: components/discord_bot/.local_assets/build
+      dockerfile: workspace/projects/gustaw/gustaw_voice_code/components/discord_bot/Dockerfile
       args:
         # The launcher pulls the base image and gives its tag with the digest. A build without the launcher fails.
-        BASE_IMAGE: ${VOICE_CODE_BASE_IMAGE:-}
-        BUILD_TIME: ${VOICE_CODE_BUILD_TIME:-unknown}
-        VOICE_CODE_COMMIT: ${VOICE_CODE_COMMIT:-unknown}
-        VOICE_CODE_COMMIT_DATE: ${VOICE_CODE_COMMIT_DATE:-}
-        VOICE_CODE_COMMIT_SUBJECT: ${VOICE_CODE_COMMIT_SUBJECT:-}
+        BASE_IMAGE: ${GUSTAW_VOICE_CODE_BASE_IMAGE:-}
+        BUILD_TIME: ${GUSTAW_VOICE_CODE_BUILD_TIME:-unknown}
+        GUSTAW_VOICE_CODE_COMMIT: ${GUSTAW_VOICE_CODE_COMMIT:-unknown}
+        GUSTAW_VOICE_CODE_COMMIT_DATE: ${GUSTAW_VOICE_CODE_COMMIT_DATE:-}
+        GUSTAW_VOICE_CODE_COMMIT_SUBJECT: ${GUSTAW_VOICE_CODE_COMMIT_SUBJECT:-}
     environment:
-      HOME: /workspace/projects/voice_code/components/discord_voice_code/.local_assets/home
+      HOME: /workspace/projects/gustaw/gustaw_voice_code/components/voice_client/.local_assets/home
     group_add:
       - "${RENDER_GID:-991}"
     devices:
       - /dev/dri:/dev/dri
     volumes:
-      - ./components/discord_voice_code/.local_assets:/workspace/projects/voice_code/components/discord_voice_code/.local_assets
-      - ${VOICE_CODE_VAULT:?run deployment/launcher.sh}:/workspace/vaults/vault-voice_code
+      - ./components/voice_client/.local_assets:/workspace/projects/gustaw/gustaw_voice_code/components/voice_client/.local_assets
+      - ${GUSTAW_VOICE_CODE_VAULT:?run deployment/launcher.sh}:/workspace/vaults/vault-gustaw_voice_code

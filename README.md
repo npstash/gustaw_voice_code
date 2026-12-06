@@ -1,8 +1,10 @@
-# Voice Code
+# gustaw_voice_code
+
+Voice Code, a project of the group gustaw.
 
 Speak to a coding agent while you drive, and hear the result.
 
-Status: implemented. The move to nuc15 (Ubuntu Server, Docker) is in progress ([#13](https://github.com/npstash/voice_code/issues/13)).
+Status: implemented. The move to nuc15 (Ubuntu Server, Docker) is in progress ([#13](https://github.com/npstash/gustaw_voice_code/issues/13)).
 
 ## SDD
 
@@ -13,14 +15,14 @@ The project follows the [SDD workflow](../../maya/tools/sdd-templates/workflow.m
 - Quality attributes: [sdd/QAS.md](sdd/QAS.md)
 - Design: [sdd/DESIGN.md](sdd/DESIGN.md)
 - Decision log: [sdd/ADL.md](sdd/ADL.md), records in [sdd/adr/](sdd/adr/)
-- Open issues: [GitHub issues](https://github.com/npstash/voice_code/issues)
+- Open issues: [GitHub issues](https://github.com/npstash/gustaw_voice_code/issues)
 
 ## Components
 
 | Component | Contents |
 | --- | --- |
-| [components/discord_voice_code](components/discord_voice_code/README.md) | The voice client: the Discord bot and the command-line mode. |
-| [components/common](components/common/README.md) | The library of the voice client. |
+| [components/voice_client](components/voice_client/README.md) | The voice client, with no Discord dependency, and the command-line mode. |
+| [components/discord_bot](components/discord_bot/README.md) | The Discord bot. It uses voice_client. |
 
 ## Run and deploy
 
@@ -29,11 +31,11 @@ The project follows the [SDD workflow](../../maya/tools/sdd-templates/workflow.m
 - Docker: [compose.yaml](compose.yaml). Each process component has a `Dockerfile`.
 - Each component has `run.sh`. See the README of the component.
 
-Voice Code is a submodule of the repository `personal_workspace`. It needs the repositories `maya-agent-kit` and `vault-voice_code` in the layout of [INSTRUCTIONS.md](INSTRUCTIONS.md), section 3.
+gustaw_voice_code is a submodule of the repository `personal_workspace`. It needs the repositories `maya-agent-kit` and `vault-gustaw_voice_code` in the layout of [INSTRUCTIONS.md](INSTRUCTIONS.md), section 3.
 
 ## Tests
 
-- CI (GitHub Actions of the repository voice_code) tests `common` and the server layer of the voice client. It checks out the public repository `maya-agent-kit` in the layout of section 9.4. It uses a fake server and fake secrets (QAS-013).
+- CI (GitHub Actions of the repository gustaw_voice_code) tests voice_client and the menus and the downloader of discord_bot. It checks out the public repository `maya-agent-kit` in the layout of section 9.4. It uses a fake server and fake secrets (QAS-013).
 - The repository of the Agent Broker is private. CI skips the tests that need the files of the Agent Broker: the client library and the schema.
 - Tests of the voice logic have the pytest mark `voice`. CI does not run them.
 - A test that needs an element of the target environment has the pytest mark `target`. `run.sh test` and CI do not run these tests.
@@ -48,5 +50,5 @@ Voice Code is a submodule of the repository `personal_workspace`. It needs the r
 
 - `run.sh qas` runs the tests with the mark `target` of the voice client in its container.
 - `-m target_<element>` selects the tests of one element.
-- The samples of the QAS tests are in `components/discord_voice_code/tests/fixtures/audio/`.
+- The samples of the QAS tests are in `components/discord_bot/tests/fixtures/audio/`.
 - The audio of Discord is tested by hand, with the bot in Discord.

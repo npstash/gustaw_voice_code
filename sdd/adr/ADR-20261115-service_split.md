@@ -204,7 +204,7 @@ The steps of voice_code. Other projects use the same step numbers for their own 
 1. No work in voice_code: the Agent Broker.
 2. The agent API of the Claude server, before its move.
 3. The removal of the Claude server from voice_code.
-3b. The move into the group gustaw: the names of the repository and of the vault on GitHub, the workspace path `projects/gustaw/gustaw_voice_code`, the components voice_client and discord_bot, the removal of `common`, the packages, the environment variables, the vault entries. The names on the host change in step 6.
+3b. The move into the group gustaw: the names of the repository and of the vault on GitHub, the workspace path `projects/gustaw/gustaw_voice_code`, the components voice_client and discord_bot, the removal of `common`, the packages, the environment variables, the vault entries. The names on the host change in step 6. The API of voice_client, the audio conversion in discord_bot and the split of the configuration file come with step 4.
 4. Voice client: the agent client. The system works again with one agent.
 5. Voice client: the transcriber provider of the audio service. Deploy it together with the selection change of the audio service: the audio service has no model `auto`.
 6. Deployment with Compose and the rule docker-deployment; secrets from vaultkeeper; removal of the launcher. A one-time script of the deployment project moves the local files of the host into the XDG folders.

@@ -24,9 +24,9 @@ The account must also be in the group `render` (the GPU device files): `sudo use
 The parts need three repositories. [dependencies.txt](dependencies.txt) gives the folders where the parts look for `maya-agent-kit` and the vault. This is the first layout:
 
 ```
-<root>/projects/voice_code      npstash/voice_code
+<root>/projects/gustaw/gustaw_voice_code      npstash/gustaw_voice_code
 <root>/maya                     npstash/maya-agent-kit
-<root>/vaults/vault-voice_code  npstash/vault-voice_code
+<root>/vaults/vault-gustaw_voice_code  npstash/vault-gustaw_voice_code
 ```
 
 The repository `personal_workspace` has this layout: its submodules are these three repositories. Clone it and run `setup.sh`:
@@ -36,28 +36,28 @@ git clone git@github.com:npstash/personal_workspace.git ~/repos/personal_workspa
 cd ~/repos/personal_workspace && sh setup.sh
 ```
 
-Without `personal_workspace`, clone `maya-agent-kit` and `vault-voice_code` next to `voice_code`, or into it.
+Without `personal_workspace`, clone `maya-agent-kit` and `vault-gustaw_voice_code` next to `voice_code`, or into it.
 The folder of the `maya-agent-kit` clone can be `maya` or `maya-agent-kit`.
 
 ## 4. Vault
 
-The parts get all secrets from `vaults/vault-voice_code`. Its entries are in [sdd/DESIGN.md](sdd/DESIGN.md), section 8.5.
+The parts get all secrets from `vaults/vault-gustaw_voice_code`. Its entries are in [sdd/DESIGN.md](sdd/DESIGN.md), section 8.5.
 
 1. Enrol the clone of the host. In the root folder:
 
    ```bash
-   maya/tools/auth/run.sh --vault-home vaults/vault-voice_code enrol nuc15
+   maya/tools/auth/run.sh --vault-home vaults/vault-gustaw_voice_code enrol nuc15
    ```
 
-   The result is a request. Commit and push `vaults/vault-voice_code/recipients/nuc15.*`.
-2. Approve the request in a trusted clone, then push: `maya/tools/auth/run.sh --vault-home vaults/vault-voice_code approve-enrol nuc15`.
-3. Pull `vaults/vault-voice_code` on the host. The key file `clone.nuc15.key` must be plain, with mode 600: the containers have no OS keyring.
+   The result is a request. Commit and push `vaults/vault-gustaw_voice_code/recipients/nuc15.*`.
+2. Approve the request in a trusted clone, then push: `maya/tools/auth/run.sh --vault-home vaults/vault-gustaw_voice_code approve-enrol nuc15`.
+3. Pull `vaults/vault-gustaw_voice_code` on the host. The key file `clone.nuc15.key` must be plain, with mode 600: the containers have no OS keyring.
 
 In the Discord Developer Portal, turn on the Message Content intent of the bot. Invite the bot to the Discord server: open `https://discord.com/oauth2/authorize?client_id=<application ID>&scope=bot&permissions=3214400` and select the server. The permissions are View Channels, Send Messages, Add Reactions, Read Message History, Connect and Speak. If the channels are private, give the bot access to them.
 
 ## 5. Host settings
 
-Write the file `projects/voice_code/.env`. It is not committed.
+Write the file `projects/gustaw/gustaw_voice_code/.env`. It is not committed.
 
 ```bash
 # RENDER_GID=991              # optional: else the launcher reads the group "render"
@@ -79,14 +79,14 @@ The menus of the command channel write this file too ([sdd/DESIGN.md](sdd/DESIGN
 Build the image and download the models one time first. This does not connect to Discord:
 
 ```bash
-projects/voice_code/components/discord_voice_code/run.sh build
-projects/voice_code/components/discord_voice_code/run.sh download
+projects/gustaw/gustaw_voice_code/components/discord_bot/run.sh build
+projects/gustaw/gustaw_voice_code/components/discord_bot/run.sh download
 ```
 
 Then start the launcher, for example in `tmux`:
 
 ```bash
-projects/voice_code/components/discord_voice_code/run.sh
+projects/gustaw/gustaw_voice_code/components/discord_bot/run.sh
 ```
 
 - The first build of the image takes some minutes.
@@ -103,6 +103,6 @@ The start unit of systemd starts the launcher of the voice client at boot, also 
 
 ## 9. Tests
 
-- Connection to the server, without Discord and without audio ([sdd/SRS.md](sdd/SRS.md), UI-04): `components/discord_voice_code/run.sh cli`. Type a command and push Enter. The tool prints the events of the server.
-- Quality attributes on the target machine (QAS-001, QAS-002, QAS-014, QAS-015): `components/discord_voice_code/run.sh qas`.
+- Connection to the server, without Discord and without audio ([sdd/SRS.md](sdd/SRS.md), UI-04): `components/discord_bot/run.sh cli`. Type a command and push Enter. The tool prints the events of the server.
+- Quality attributes on the target machine (QAS-001, QAS-002, QAS-014, QAS-015): `components/discord_bot/run.sh qas`.
 - You can also type a command in the text channel in Discord ([sdd/SRS.md](sdd/SRS.md), section 2.1).

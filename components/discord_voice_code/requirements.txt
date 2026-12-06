@@ -1,4 +1,0 @@
-# The server layer and the command-line mode. No Discord library, no audio library, no model.
-# The pins of the project common are in ../common/pyproject.toml.
--e ../common
--e .

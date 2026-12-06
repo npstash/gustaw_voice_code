@@ -1,0 +1,8 @@
+# The audio and model libraries of the voice client. Only the image installs this file.
+soxr==1.1.0
+numpy==2.5.4
+openvino==2026.4.1
+openvino-tokenizers==2026.4.1.0
+openvino-genai==2026.4.1.0
+piper-tts==1.8.0
+onnxruntime==1.31.0

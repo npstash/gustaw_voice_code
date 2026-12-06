@@ -553,7 +553,7 @@ sequenceDiagram
 | Session IDs | state file | One session ID for each agent |
 | Session clients | memory | The session client of the current agent; for a short time after a change of agent, also the old one |
 
-The state file is one JSON file in the state folder (section 8.6). The implementation selects its name ([#11](https://github.com/npstash/voice_code/issues/11)).
+The state file is one JSON file in the state folder (section 8.6). The implementation selects its name ([#11](https://github.com/npstash/gustaw_voice_code/issues/11)).
 
 ### 8.2 Message schemas
 
@@ -582,7 +582,7 @@ Notice kinds of the session stream that the voice client handles:
 | `empty_reply` | The agent gave no answer. | Agent nie dał odpowiedzi. |
 | `error` | Error. | Błąd. |
 
-The implementation adds the key and the texts of the message for a command that the owner check rejects (REQ-143, [#16](https://github.com/npstash/voice_code/issues/16)).
+The implementation adds the key and the texts of the message for a command that the owner check rejects (REQ-143, [#16](https://github.com/npstash/gustaw_voice_code/issues/16)).
 
 ### 8.4 Configuration files
 
@@ -744,7 +744,7 @@ The full reasons are in the ADRs and the [ADL](ADL.md).
 
 ## 11. Open issues
 
-The open issues are in the [GitHub issues](https://github.com/npstash/voice_code/issues) of the repository.
+The open issues are in the [GitHub issues](https://github.com/npstash/gustaw_voice_code/issues) of the repository.
 
 ## 12. Default values
 

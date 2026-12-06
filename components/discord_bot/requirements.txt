@@ -1,0 +1,4 @@
+# The server layer and the command-line mode. No Discord library, no audio library, no model.
+# The pins of the component voice_client are in ../voice_client/pyproject.toml.
+-e ../voice_client
+-e .
