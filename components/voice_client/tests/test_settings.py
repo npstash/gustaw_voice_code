@@ -55,8 +55,12 @@ def test_configuration_checks(tmp_path: Path) -> None:
     with pytest.raises(cfg.ConfigError):
         settings.load(path, None)
     path.write_text(settings.CONFIG_FILE.read_text(encoding="utf-8").replace(
-        "    revision: e197310d1fe6d5b40d0ce84c2614a547de21cb62\n", ""), encoding="utf-8")
+        "    revision: 5041a7a49ae5b3a0f30e6837769eb03fdbb231bd\n", "", 1), encoding="utf-8")
     with pytest.raises(cfg.ConfigError, match="no revision"):
+        settings.load(path, None)
+    path.write_text(settings.CONFIG_FILE.read_text(encoding="utf-8").replace(
+        "service_url: http://127.0.0.1:38445", "service_url: 127.0.0.1:38445"), encoding="utf-8")
+    with pytest.raises(cfg.ConfigError, match="transcription.service_url"):
         settings.load(path, None)
 
 

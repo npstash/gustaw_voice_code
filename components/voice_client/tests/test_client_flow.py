@@ -21,6 +21,7 @@ from gustaw_voice_code_voice_client.agent_client import DeliveryFailed  # noqa: 
 from gustaw_voice_code_voice_client.jsontypes import JsonObject, JsonValue  # noqa: E402
 from gustaw_voice_code_voice_client.pcm import Pcm  # noqa: E402
 from gustaw_voice_code_voice_client.segmenter import Utterance  # noqa: E402
+from gustaw_voice_code_voice_client.transcriber import Transcript, TranscriptionError  # noqa: E402
 from gustaw_voice_code_voice_client.vault import FakeSecrets  # noqa: E402
 
 UTTERANCE = Utterance(b"\x00" * 32000, 1000, "pause")
@@ -45,12 +46,18 @@ class FakeVoices:
 class FakeTranscriber:
     def __init__(self) -> None:
         self.raw_text = "git push the branch"
+        self.fail = False
 
     def load(self) -> None:
         pass
 
-    def transcribe(self, pcm16k: bytes) -> tuple[str, str | None]:
-        return self.raw_text, "en"
+    async def transcribe(self, pcm16k: bytes) -> Transcript:
+        if self.fail:
+            raise TranscriptionError("the audio service answered 500")
+        return Transcript(self.raw_text, "en")
+
+    async def close(self) -> None:
+        pass
 
 
 class FakeFront:
@@ -204,6 +211,17 @@ def test_empty_transcription_sends_nothing(tmp_path: Path) -> None:
         rig.voice.utterance("7", UTTERANCE)
         await wait_listening(rig.voice)
         assert "en|I did not get a command." in rig.front.spoken and rig.broker.commands == []
+
+    run(tmp_path, scenario)
+
+
+def test_failed_transcription_is_spoken_and_drops_the_utterance(tmp_path: Path) -> None:
+    async def scenario(rig: Rig) -> None:
+        rig.transcriber.fail = True
+        rig.voice.utterance("7", UTTERANCE)
+        await wait_listening(rig.voice)
+        assert "en|Error." in rig.front.spoken and rig.broker.commands == []
+        assert "<sent>" not in rig.front.spoken
 
     run(tmp_path, scenario)
 

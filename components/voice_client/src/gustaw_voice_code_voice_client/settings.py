@@ -16,7 +16,6 @@ LOCAL_DIR = PROJECT / ".local_assets"
 LOCAL_CONFIG = LOCAL_DIR / "config" / "local.yaml"
 LOG_FILE = LOCAL_DIR / "logs" / "voice_client.log"
 MODELS_DIR = LOCAL_DIR / "models"
-OV_CACHE_DIR = LOCAL_DIR / "ov_cache"
 STATE_FILE = LOCAL_DIR / "state" / "agents.json"
 COMPONENTS = ("watchdog", "voice_capture", "segmenter", "transcription",
               "server_client", "feedback", "downloader")
@@ -62,6 +61,11 @@ def _name(value: JsonValue) -> None:
         raise cfg.ConfigError("give a name")
 
 
+def _url(value: JsonValue) -> None:
+    if not isinstance(value, str) or not value.startswith(("http://", "https://")):
+        raise cfg.ConfigError("give an http or https URL")
+
+
 def _names_map(value: JsonValue) -> None:
     if not isinstance(value, dict) or not all(isinstance(v, str) and v.strip() for v in value.values()):
         raise cfg.ConfigError("give a mapping of agent names to texts, e.g. {opencode: x}")
@@ -94,10 +98,8 @@ VALIDATORS: dict[str, cfg.Validator] = {
     "guard.enabled": lambda v: None,
     "guard.phrase": lambda v: None,
     "language.default": cfg.one_of(*LANGUAGES),
-    "transcription.device": cfg.one_of("GPU", "CPU"),
-    "transcription.models.accurate": _model_name,
-    "transcription.models.fast": _model_name,
-    "transcription.switch_s": cfg.number_range(0, 30),
+    "transcription.service_url": _url,
+    "transcription.model": _name,
     "transcription.vocabulary_prompt": _text,
     "vad.model": _model_name,
     "feedback.voices.en": _model_name,
@@ -110,7 +112,7 @@ VALIDATORS: dict[str, cfg.Validator] = {
        for n in ("broker_username", "broker_password", "hf_token")},
 }
 
-MODEL_KEYS = ("transcription.models.accurate", "transcription.models.fast", "vad.model",
+MODEL_KEYS = ("vad.model",
               "feedback.voices.en", "feedback.voices.pl")
 
 

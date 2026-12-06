@@ -17,7 +17,6 @@ sudo usermod -aG docker "$USER"      # then log in again
 docker run --rm hello-world
 ```
 
-The account must also be in the group `render` (the GPU device files): `sudo usermod -aG render "$USER"`.
 
 ## 3. Clone
 
@@ -57,11 +56,8 @@ In the Discord Developer Portal, turn on the Message Content intent of the bot. 
 
 ## 5. Host settings
 
-Write the file `projects/gustaw/gustaw_voice_code/.env`. It is not committed.
-
-```bash
-# RENDER_GID=991              # optional: else the launcher reads the group "render"
-```
+The launcher needs no host settings. An optional file `projects/gustaw/gustaw_voice_code/.env` can set
+environment variables of the launcher. It is not committed.
 
 ## 6. Configuration
 
@@ -90,7 +86,7 @@ projects/gustaw/gustaw_voice_code/components/discord_bot/run.sh
 ```
 
 - The first build of the image takes some minutes.
-- At the first start, the voice client downloads the models (about 4 GB) and compiles them for the GPU. Later starts use the files and the compile cache in `.local_assets/`.
+- At the first start, the voice client downloads its models: the Piper voices and the Silero model. Later starts use the files in `.local_assets/`. The audio service does the speech to text.
 - Exit code 0 stops the launcher. Restart bot in the command channel restarts the voice client with the latest code.
 
 ## 8. Start at boot

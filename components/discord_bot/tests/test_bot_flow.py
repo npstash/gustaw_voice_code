@@ -25,6 +25,7 @@ from gustaw_voice_code_voice_client import logs, settings, sounds  # noqa: E402
 from gustaw_voice_code_voice_client.jsontypes import JsonObject, JsonValue  # noqa: E402
 from gustaw_voice_code_voice_client.pcm import Pcm  # noqa: E402
 from gustaw_voice_code_voice_client.segmenter import Utterance  # noqa: E402
+from gustaw_voice_code_voice_client.transcriber import Transcript  # noqa: E402
 from gustaw_voice_code_voice_client.vault import FakeSecrets  # noqa: E402
 
 VOICE_CHANNEL = 222
@@ -49,8 +50,11 @@ class FakeTranscriber:
     def load(self) -> None:
         pass
 
-    def transcribe(self, pcm16k: bytes) -> tuple[str, str | None]:
-        return "git push the branch", "en"
+    async def transcribe(self, pcm16k: bytes) -> Transcript:
+        return Transcript("git push the branch", "en")
+
+    async def close(self) -> None:
+        pass
 
 
 class RigBot(bot_module.VoiceBot):

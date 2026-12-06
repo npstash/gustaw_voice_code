@@ -1,12 +1,14 @@
-"""Tests with the real models.
+"""Tests with the real models and the real audio service.
 
 Run them in the container of the voice client: run.sh qas. They need the model files
-(the first start of the bot downloads them). The time tests also need the target machine. They use no Discord and no server.
+(the first start of the bot downloads them). The time tests also need the target machine. QAS-001
+also needs the audio service at AUDIO_SERVICE_URL. They use no Discord and no Agent Broker.
 Each test writes its measured values to .local_assets/qas/report.json. A time test repeats
 the measure and compares the median with the limit; the report also gives the maximum.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 import wave
@@ -23,10 +25,11 @@ from gustaw_voice_code_voice_client.config import ConfigFile  # noqa: E402
 from gustaw_voice_code_voice_client.jsontypes import JsonValue  # noqa: E402
 
 from gustaw_voice_code_voice_client import settings  # noqa: E402
-from gustaw_voice_code_voice_client.engines import PiperVoices, SileroVad, WhisperTranscriber  # noqa: E402
+from gustaw_voice_code_voice_client.engines import PiperVoices, SileroVad  # noqa: E402
 from gustaw_voice_code_voice_client.feedback import sentences  # noqa: E402
 from gustaw_voice_code_voice_client.plan import LANGUAGES, ModelPlan  # noqa: E402
 from gustaw_voice_code_voice_client.segmenter import FRAME_BYTES, Segmenter, Utterance  # noqa: E402
+from gustaw_voice_code_voice_client.transcriber import AudioServiceTranscriber, Transcript  # noqa: E402
 
 AUDIO = Path(__file__).parent / "fixtures" / "audio"
 REPORT = settings.LOCAL_DIR / "qas" / "report.json"
@@ -34,6 +37,7 @@ RATE = 16000
 
 # The default values of the limits
 SPEECH_TO_COMMAND_MAX = 2.0
+SPEECH_TO_COMMAND_LONG_MAX = 3.0
 SAMPLE_SPEECH_SHORT = 10.0
 SAMPLE_SPEECH_LENGTH = 30.0
 REPLY_TO_SPEECH_MAX = 0.5
@@ -104,7 +108,7 @@ def record(key: str, value: JsonValue) -> None:
 @dataclass
 class Engines:
     conf: ConfigFile
-    transcriber: WhisperTranscriber
+    transcriber: AudioServiceTranscriber
     voices: PiperVoices
     vad: SileroVad
     load_s: float
@@ -118,10 +122,9 @@ def engines() -> Engines:
     missing = [name for name in plan.names() if not plan.folder(name).is_dir()]
     if missing:
         pytest.skip(f"the model files are not downloaded: {', '.join(missing)}; start the bot one time")
-    accurate, fast = plan.whisper_names()
-    transcriber = WhisperTranscriber(plan.folder(accurate), plan.folder(fast), conf.get_str("transcription.device"),
-                                     conf.get_float("transcription.switch_s"),
-                                     conf.get_str("transcription.vocabulary_prompt"), settings.OV_CACHE_DIR)
+    transcriber = AudioServiceTranscriber(conf.get_str("transcription.service_url"),
+                                          conf.get_str("transcription.model"),
+                                          conf.get_str("transcription.vocabulary_prompt"))
     voices = PiperVoices()
     vad = SileroVad(plan.file(plan.vad_name(), ".onnx"), conf.get_float("segmenter.vad_threshold"))
     started = time.monotonic()
@@ -139,24 +142,33 @@ def test_qas_015_start_time(engines: Engines) -> None:
 
 
 @pytest.mark.target_machine
+@pytest.mark.target_audio
 @pytest.mark.parametrize("language", LANGUAGES)
 @pytest.mark.parametrize("seconds", [SAMPLE_SPEECH_SHORT, SAMPLE_SPEECH_LENGTH])
 def test_qas_001_speech_to_command(engines: Engines, language: str, seconds: float) -> None:
+    """The call to the audio service with TRANSCRIPTION_MODEL: the main part of the time from speech to command."""
     transcriber = engines.transcriber
     audio = pcm(joined(language, seconds))
-    transcriber.transcribe(audio)                         # warm-up
-    times: list[float] = []
-    for _ in range(3):
-        started = time.monotonic()
-        text, detected = transcriber.transcribe(audio)
-        times.append(time.monotonic() - started)
+
+    async def measure() -> tuple[list[float], Transcript]:
+        await transcriber.transcribe(audio)               # warm-up
+        times: list[float] = []
+        result = Transcript("", None)
+        for _ in range(3):
+            started = time.monotonic()
+            result = await transcriber.transcribe(audio)
+            times.append(time.monotonic() - started)
+        await transcriber.close()
+        return times, result
+
+    times, result = asyncio.run(measure())
     median = sorted(times)[1]
+    limit = SPEECH_TO_COMMAND_MAX if seconds <= SAMPLE_SPEECH_SHORT else SPEECH_TO_COMMAND_LONG_MAX
     record(f"QAS-001 {language} {seconds:.0f}s", {"audio_s": round(len(audio) / 2 / RATE, 1),
                                                   "max_s": round(max(times), 3), "median_s": round(median, 3),
-                                                  "detected": detected,
-                                                  "model": transcriber.model_for(len(audio) / 2 / RATE)})
-    assert text.strip()
-    assert median <= SPEECH_TO_COMMAND_MAX
+                                                  "detected": result.language, "model": transcriber.model})
+    assert result.text.strip()
+    assert median <= limit
 
 
 @pytest.mark.target_machine

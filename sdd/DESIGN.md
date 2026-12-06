@@ -149,7 +149,7 @@ flowchart TD
 | API (`client`) | The API of voice_client: the class `VoiceClient` and the protocol `FrontEnd` (section 6.2.1). The only entry of a front end. The start of a process: the configuration, the secrets, the models. |
 | pipeline (`client`) | The states Listening, Working and Speaking. The queue of the jobs. The delivery of the commands (REQ-027). The replies and the narration. |
 | `segmenter` | A helper that a front end calls. A provider, selected by SEGMENTER_PROVIDER (`silero`). Finds the start and the end of each utterance in 16 kHz mono PCM (REQ-015, REQ-016, REQ-145). Cuts the audio after the last speech. One segmenter for each speaker. |
-| transcriber | A provider that sends each utterance to the audio service with HTTP (REQ-020, REQ-022, REQ-023). |
+| `transcriber` | Sends each utterance to the audio service with HTTP (REQ-020, REQ-022, REQ-023). Behind the interface `Transcriber`; tests give a fake. |
 | owner check | When OWNER_FILTER_ENABLED (false) is true, accepts a spoken command only from OWNER_IDENTITY (empty) (REQ-143). |
 | `engines` | Piper (speech) and Silero (voice activity detection), each behind an interface. Loads all models at start (REQ-006). |
 | `guard` | Checks and removes the guard phrase (REQ-021). |
@@ -367,7 +367,7 @@ The API of voice_client is the only entry of a front end. It has no Discord depe
 | `logs` | Logger of a component; set and read levels; setup; handlers | all |
 | `gitinfo` | Uptime, git commit, version, free memory | API |
 | `segmenter` | Feed audio, check time; returns an utterance | front end, through the API |
-| transcriber | Utterance in; text and, on request, the speaker identity out | pipeline |
+| `transcriber` | Utterance in; text and the detected language out; on request, the speaker identity | pipeline |
 | owner check | Accept or reject a transcription result | pipeline |
 | `engines` | Voices and voice activity detection | `feedback`, `segmenter` |
 | `guard` | Apply the guard phrase to a text | pipeline |
@@ -605,7 +605,7 @@ At start, the process merges the default files of both components. The local val
 | `segmenter` | voice_client | VAD_THRESHOLD (0.5), SILENCE_TIMEOUT (2500 ms), POST_SPEECH_AUDIO (150 ms), MIN_UTTERANCE (500 ms), MAX_UTTERANCE (90000 ms). discord_bot reads SILENCE_TIMEOUT through the API for the end of the Discord frames. |
 | `guard` | voice_client | GUARD_ENABLED (false), GUARD_PHRASE (`do it`) |
 | `language` | voice_client | SUPPORTED_LANGUAGES (`en`, `pl`), DEFAULT_LANGUAGE (`en`) |
-| `transcription` | voice_client | TRANSCRIPTION_MODEL (`whisper-turbo-parakeet-combo`), VOCABULARY_PROMPT |
+| `transcription` | voice_client | AUDIO_SERVICE_URL (`http://127.0.0.1:38445`), TRANSCRIPTION_MODEL (`whisper-turbo-parakeet-combo`), VOCABULARY_PROMPT |
 | `vad` | voice_client | The Silero model |
 | `feedback` | voice_client | The Piper voice of each language, NARRATION_INTERVAL (15 s), STATUS_COOLDOWN (10 s) |
 | `logging` | voice_client | The level of each component of both components: LOG_LEVEL (INFO). It selects the lines that go to the log channel. |
@@ -613,7 +613,7 @@ At start, the process merges the default files of both components. The local val
 | `credentials` | voice_client | VAULT, VAULTKEEPER, and the vault entry and the environment variable of each secret of voice_client. The local file gives VAULT and the vault entries. |
 | `server` | voice_client | BROKER_URL (`https://localhost:38443`), the certificate of the Agent Broker, the reconnect interval, CLIENT_ID (`voice_code`) |
 | `agents` | voice_client | AGENT (`claude`), WORKSPACE (`voice_code_workspace`), AGENT_MODEL (`default`), and a mapping of agent names to the workspace or the model of an agent that differs |
-| The implementation selects it | voice_client | SEGMENTER_PROVIDER (`silero`), AUDIO_SERVICE_URL (`http://127.0.0.1:38445`), OWNER_IDENTITY (empty), OWNER_FILTER_ENABLED (false) |
+| The implementation selects it | voice_client | SEGMENTER_PROVIDER (`silero`), OWNER_IDENTITY (empty), OWNER_FILTER_ENABLED (false) |
 
 ### 8.5 Secrets
 
@@ -755,7 +755,7 @@ The open issues are in the [GitHub issues](https://github.com/npstash/gustaw_voi
 | Name | Default | Unit | Configuration key | Meaning |
 | --- | --- | --- | --- | --- |
 | SEGMENTER_PROVIDER | `silero` | — | client; the implementation selects it | Segmenter provider |
-| AUDIO_SERVICE_URL | `http://127.0.0.1:38445` | — | client; the implementation selects it | Address of the audio service |
+| AUDIO_SERVICE_URL | `http://127.0.0.1:38445` | — | client `transcription.service_url` | Address of the audio service |
 | OWNER_IDENTITY | empty | — | client; the implementation selects it | Speaker identity of the owner in the results of the audio service; empty means no check |
 | OWNER_FILTER_ENABLED | false | — | client; the implementation selects it | Owner check on or off; on needs OWNER_IDENTITY too |
 | AGENT | `claude` | — | client `agents.default` | Default agent |

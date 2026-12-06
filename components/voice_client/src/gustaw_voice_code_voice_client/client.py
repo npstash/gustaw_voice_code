@@ -20,12 +20,12 @@ from gustaw_agent_broker_client import LogEvent, NoticeEvent, ReplyEvent, Sessio
 from gustaw_voice_code_voice_client import config as cfg
 from gustaw_voice_code_voice_client import downloader, gitinfo, guard, logs, settings, sounds, vault
 from gustaw_voice_code_voice_client.agent_client import AgentClient, DeliveryFailed, Event
-from gustaw_voice_code_voice_client.engines import (PiperVoices, SileroVad, Transcriber, VadStream, VoiceSynthesizer,
-                                                    WhisperTranscriber)
+from gustaw_voice_code_voice_client.engines import PiperVoices, SileroVad, VadStream, VoiceSynthesizer
 from gustaw_voice_code_voice_client.feedback import Feedback, message
 from gustaw_voice_code_voice_client.pcm import Pcm
 from gustaw_voice_code_voice_client.plan import LANGUAGES, ModelPlan
 from gustaw_voice_code_voice_client.segmenter import FRAME_BYTES, Segmenter, Utterance
+from gustaw_voice_code_voice_client.transcriber import AudioServiceTranscriber, Transcriber, TranscriptionError
 
 log_watchdog = logs.get("watchdog")
 log_capture = logs.get("voice_capture")
@@ -73,11 +73,9 @@ class VoiceClient:
         self.values = cfg.StartValues(conf, at_restart)
         self.plan = ModelPlan(self.values.get, settings.MODELS_DIR)
         self.language = self.values.get_str("language.default")
-        accurate, fast = self.plan.whisper_names()
-        self.transcriber: Transcriber = WhisperTranscriber(
-            self.plan.folder(accurate), self.plan.folder(fast), self.values.get_str("transcription.device"),
-            self.values.get_float("transcription.switch_s"), self.values.get_str("transcription.vocabulary_prompt"),
-            settings.OV_CACHE_DIR)
+        self.transcriber: Transcriber = AudioServiceTranscriber(
+            self.values.get_str("transcription.service_url"), self.values.get_str("transcription.model"),
+            self.values.get_str("transcription.vocabulary_prompt"))
         self.voices: VoiceSynthesizer = PiperVoices()
         self.vad = SileroVad(self.plan.file(self.plan.vad_name(), ".onnx"),
                              self.values.get_float("segmenter.vad_threshold"))
@@ -127,6 +125,7 @@ class VoiceClient:
         for task in self._tasks:
             task.cancel()
         await self.agents.close()
+        await self.transcriber.close()
 
     # --- state -----------------------------------------------------------------------------
 
@@ -263,8 +262,15 @@ class VoiceClient:
     async def _voice_job(self, job: Job) -> None:
         if job.utterance is None:
             return
-        raw, detected = await asyncio.to_thread(self.transcriber.transcribe, job.utterance.audio)
-        log_transcription.debug("Raw text (%s): %s", detected, raw)
+        try:
+            transcript = await self.transcriber.transcribe(job.utterance.audio)
+        except TranscriptionError as exc:
+            # The utterance is dropped. The speaker says it again.
+            log_transcription.error("No transcription: %s", exc)
+            await self.feedback.say_key("error")
+            return
+        raw = transcript.text
+        log_transcription.debug("Raw text (%s): %s", transcript.language, raw)
         text = raw
         if self.values.get_bool("guard.enabled"):
             guarded = guard.apply(raw, self.values.get_str("guard.phrase"))

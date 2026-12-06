@@ -1,4 +1,4 @@
-"""The model engines: transcription, speech and voice activity detection.
+"""The model engines: speech and voice activity detection.
 
 Each engine is behind a small interface. All models load at start and stay in
 memory. The libraries are imported only here.
@@ -15,28 +15,18 @@ import numpy as np
 
 if TYPE_CHECKING:   # the libraries load when an engine loads
     import onnxruntime as ort
-    import openvino_genai as og
     from piper import PiperVoice
 
 from gustaw_voice_code_voice_client import logs
 
-from .pcm import Pcm, from_float, to_float
+from .pcm import Pcm, from_float
 
-transcription_log = logs.get("transcription")
 feedback_log = logs.get("feedback")
 segmenter_log = logs.get("segmenter")
 
 VAD_RATE = 16000
 VAD_FRAME = 512          # samples: 32 ms at 16 kHz
 VAD_CONTEXT = 64         # samples of the frame before, that Silero needs
-
-
-class Transcriber(Protocol):
-    """Speech to text. WhisperTranscriber implements it; tests give a fake."""
-
-    def load(self) -> None: ...
-
-    def transcribe(self, pcm16k: bytes) -> tuple[str, str | None]: ...
 
 
 class VoiceSynthesizer(Protocol):
@@ -47,58 +37,6 @@ class VoiceSynthesizer(Protocol):
     def languages(self) -> set[str]: ...
 
     def speak(self, text: str, language: str) -> Pcm: ...
-
-
-class WhisperTranscriber:
-    """Whisper through OpenVINO GenAI.
-
-    Two models stay loaded. An utterance of up to ``switch_s`` seconds goes to the
-    accurate model, a longer one to the fast model. Whisper detects the
-    language. The vocabulary prompt goes with each call.
-    """
-
-    def __init__(self, accurate_dir: Path, fast_dir: Path, device: str, switch_s: float, prompt: str,
-                 cache_dir: Path):
-        self.dirs = {"accurate": Path(accurate_dir), "fast": Path(fast_dir)}
-        self.device = device
-        self.switch_s = switch_s
-        self.prompt = prompt
-        self.cache_dir = Path(cache_dir)
-        self._pipes: dict[str, og.WhisperPipeline] = {}
-        self._lock = threading.Lock()
-
-    def load(self) -> None:
-        import openvino_genai as og
-
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
-        for kind, folder in self.dirs.items():
-            started = time.monotonic()
-            self._pipes[kind] = og.WhisperPipeline(str(folder), self.device, CACHE_DIR=str(self.cache_dir))
-            transcription_log.info("Whisper %s model loaded on %s in %.1f s: %s", kind, self.device,
-                                   time.monotonic() - started, folder.name)
-
-    def model_for(self, seconds: float) -> str:
-        return "accurate" if seconds <= self.switch_s else "fast"
-
-    def transcribe(self, pcm16k: bytes) -> tuple[str, str | None]:
-        """Return the text and the detected language (an ISO 639-1 code, or None)."""
-        samples = to_float(pcm16k)
-        kind = self.model_for(len(samples) / VAD_RATE)
-        pipe = self._pipes[kind]
-        with self._lock:
-            config = pipe.get_generation_config()
-            config.task = "transcribe"
-            config.language = None
-            config.return_timestamps = True
-            config.max_new_tokens = 440
-            if self.prompt:
-                config.initial_prompt = self.prompt
-            result = pipe.generate(samples.tolist(), config)
-        text = " ".join(t.strip() for t in result.texts).strip()
-        language = getattr(result, "language", None)
-        language = str(language).strip("<|>") if language else None
-        transcription_log.debug("Transcribed with the %s model, language %s", kind, language)
-        return text, language
 
 
 class PiperVoices:

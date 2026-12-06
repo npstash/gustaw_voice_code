@@ -77,9 +77,9 @@ def test_menus(tmp_path: Path) -> None:
             ids = [k for k, _ in conf.items()].index("discord.allowed_user_ids") + 1
             out["set_ids"] = await menu.handle(f"{ids} 111, 222")
             out["bad_value"] = await menu.handle(f"{number} maybe")
-            switch = [k for k, _ in conf.items()].index("transcription.switch_s") + 1
-            out["set_switch"] = await menu.handle(f"{switch} 12")
-            model = [k for k, _ in conf.items()].index("transcription.models.accurate") + 1
+            switch = [k for k, _ in conf.items()].index("segmenter.silence_timeout_ms") + 1
+            out["set_switch"] = await menu.handle(f"{switch} 3000")
+            model = [k for k, _ in conf.items()].index("vad.model") + 1
             out["bad_model"] = await menu.handle(f"{model} nothing")
             level = [k for k, _ in conf.items()].index("logging.levels.transcription") + 1
             out["set_transcription_level"] = await menu.handle(f"{level} error")
@@ -121,11 +121,11 @@ def test_menus(tmp_path: Path) -> None:
     assert "guard.enabled = true" in out["set_guard"] and conf.get("guard.enabled") is True
     assert conf.get("discord.allowed_user_ids") == ["111", "222"]
     assert "not true or false" in out["bad_value"]
-    assert "guard.enabled = false (now)" in out["config"] and "transcription.switch_s = 10 (restart)" in out["config"]
+    assert "guard.enabled = false (now)" in out["config"] and "segmenter.silence_timeout_ms = 2500 (restart)" in out["config"]
     assert out["set_guard"].startswith("guard.enabled = true. The change applies now.")
-    assert out["set_switch"].startswith("transcription.switch_s = 12. The change applies after Restart bot.")
+    assert out["set_switch"].startswith("segmenter.silence_timeout_ms = 3000. The change applies after Restart bot.")
     assert "not in the section models" in out["bad_model"]
-    assert conf.get("transcription.models.accurate") == "whisper_large_v3"   # the refused value is not kept
+    assert conf.get("vad.model") == "silero_vad"   # the refused value is not kept
     assert out["set_transcription_level"].startswith("logging.levels.transcription = ERROR. The change applies now.")
     assert logs.levels_now(["transcription"]) == {"transcription": "ERROR"}
     assert "listen.port = 38443" in out["server"]
@@ -379,13 +379,11 @@ def test_downloader_without_the_server_needs_a_completed_download(tmp_path: Path
 def test_model_plan(tmp_path: Path) -> None:
     conf = copy_config(tmp_path)
     plan = ModelPlan(conf.get, tmp_path / "models")
-    assert plan.names() == ["whisper_large_v3", "whisper_large_v3_turbo", "piper_en_lessac_medium",
-                            "piper_pl_gosia_medium", "silero_vad"]
-    assert plan.whisper_names() == ("whisper_large_v3", "whisper_large_v3_turbo")
+    assert plan.names() == ["piper_en_lessac_medium", "piper_pl_gosia_medium", "silero_vad"]
     assert plan.file("piper_pl_gosia_medium", ".onnx") == (
         tmp_path / "models" / "piper_pl_gosia_medium" / "pl" / "pl_PL" / "gosia" / "medium" / "pl_PL-gosia-medium.onnx")
     assert plan.file("silero_vad", ".onnx") == tmp_path / "models" / "silero_vad" / "silero_vad.onnx"
-    assert plan.folder("whisper_large_v3") == tmp_path / "models" / "whisper_large_v3"
+    assert plan.folder("silero_vad") == tmp_path / "models" / "silero_vad"
 
 
 def test_back_is_first_and_escaped(tmp_path: Path) -> None:

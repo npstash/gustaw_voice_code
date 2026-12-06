@@ -32,7 +32,7 @@ mkdir -p "$(dirname "$log")" "$data/.local_assets/home"
 # Write each step to the console and to the launcher log.
 note() { printf '%s launcher %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "$log"; }
 
-# The settings of the host: RENDER_GID.
+# The optional settings of the host.
 if [[ -f "$project/.env" ]]; then
     set -a
     . "$project/.env"
@@ -40,7 +40,6 @@ if [[ -f "$project/.env" ]]; then
 fi
 export GUSTAW_VOICE_CODE_VAULT="$vault"
 export HOST_UID="$(id -u)" HOST_GID="$(id -g)"
-export RENDER_GID="${RENDER_GID:-$(getent group render | cut -d: -f3)}"
 
 compose() { docker compose --project-directory "$project" -f "$project/compose.yaml" "$@"; }
 

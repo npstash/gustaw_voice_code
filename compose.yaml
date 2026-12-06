@@ -1,6 +1,6 @@
 # Docker Compose of gustaw_voice_code.
 # The launcher (deployment/launcher.sh) builds the image and runs the container; it sets
-# GUSTAW_VOICE_CODE_VAULT (the vault folder on the host), HOST_UID, HOST_GID, RENDER_GID and GUSTAW_VOICE_CODE_COMMIT*.
+# GUSTAW_VOICE_CODE_VAULT (the vault folder on the host), HOST_UID, HOST_GID and GUSTAW_VOICE_CODE_COMMIT*.
 # The Claude server is the project gustaw_claude_server, with its own Compose file.
 name: voice_code
 
@@ -26,10 +26,6 @@ services:
         GUSTAW_VOICE_CODE_COMMIT_SUBJECT: ${GUSTAW_VOICE_CODE_COMMIT_SUBJECT:-}
     environment:
       HOME: /workspace/projects/gustaw/gustaw_voice_code/components/voice_client/.local_assets/home
-    group_add:
-      - "${RENDER_GID:-991}"
-    devices:
-      - /dev/dri:/dev/dri
     volumes:
       - ./components/voice_client/.local_assets:/workspace/projects/gustaw/gustaw_voice_code/components/voice_client/.local_assets
       - ${GUSTAW_VOICE_CODE_VAULT:?run deployment/launcher.sh}:/workspace/vaults/vault-gustaw_voice_code

@@ -21,11 +21,10 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PIP_NO_CACHE_DIR=1 \
     PATH=/opt/venv/bin:$PATH
 
-# Python, Opus for Discord voice, and the Intel GPU runtime for OpenVINO.
+# Python and Opus for Discord voice. The voice client uses no GPU.
 RUN apt-get update -q --error-on=any \
     && apt-get upgrade -y -q \
     && apt-get install -y --no-install-recommends python3 python3-venv ca-certificates git libopus0 \
-        libze1 libze-intel-gpu1 intel-opencl-icd ocl-icd-libopencl1 \
     && rm -rf /var/lib/apt/lists/*
 
 # The model libraries first: this layer changes only when their pins change.

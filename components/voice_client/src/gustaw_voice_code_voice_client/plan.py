@@ -24,10 +24,6 @@ class ModelPlan:
     def _str(self, key: str) -> str:
         return as_str(key, self.get(key))
 
-    def whisper_names(self) -> tuple[str, str]:
-        """The accurate model (short utterances) and the fast model (long utterances)."""
-        return self._str("transcription.models.accurate"), self._str("transcription.models.fast")
-
     def voice_name(self, language: str) -> str:
         return self._str(f"feedback.voices.{language}")
 
@@ -36,7 +32,7 @@ class ModelPlan:
 
     def names(self) -> list[str]:
         """All models that the configuration uses."""
-        names = [*self.whisper_names(), *(self.voice_name(lang) for lang in LANGUAGES), self.vad_name()]
+        names = [*(self.voice_name(lang) for lang in LANGUAGES), self.vad_name()]
         return list(dict.fromkeys(names))
 
     def folder(self, name: str) -> Path:
