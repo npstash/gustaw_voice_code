@@ -10,13 +10,14 @@ import asyncio
 import contextlib
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
-from gustaw_agent_broker_client import LogEvent, ReplyEvent
+from gustaw_agent_broker_client import LogEvent
 from gustaw_voice_code_voice_client import config as cfg
 from gustaw_voice_code_voice_client import gitinfo, logs, settings, tls, vault
 from gustaw_voice_code_voice_client.client import LISTENING, VoiceClient, prepare
-from gustaw_voice_code_voice_client.feedback import message
+from gustaw_voice_code_voice_client.outputs import Delivery, Output, OutputChannel, OutputKind
 from gustaw_voice_code_voice_client.pcm import Pcm
 from gustaw_voice_code_voice_client.segmenter import Utterance
 
@@ -39,6 +40,22 @@ HOURGLASS = "\N{HOURGLASS WITH FLOWING SAND}"
 THUMBS_UP = "\N{THUMBS UP SIGN}"
 
 
+class TextOutput:
+    """The output channel ``text``: the replies and the notices go into the text channel of Discord."""
+
+    id = "text"
+    default_gap_s = 0.0
+
+    def __init__(self, post: Callable[[str], Awaitable[None]]):
+        self._post = post
+
+    def accepts(self, output: Output) -> bool:
+        return output.kind in (OutputKind.REPLY, OutputKind.NOTICE) and bool(output.text.strip())
+
+    async def prepare(self, output: Output) -> Delivery:
+        return lambda: self._post(output.text)
+
+
 class VoiceBot:
     """The Discord front end. ``self.voice`` is the voice client."""
 
@@ -52,6 +69,7 @@ class VoiceBot:
         self.audio = audio
         self.conf = conf
         self.secrets = secrets
+        self.text_output = TextOutput(self._post_text)
         self.voice = VoiceClient(conf, secrets, self, bot_settings.applies_at_restart)
         self.values = self.voice.values
         self.exit_code = 0
@@ -115,8 +133,9 @@ class VoiceBot:
         if error:
             log_feedback.warning("Playback error: %s", error)
 
-    def on_reply(self, event: ReplyEvent) -> None:
-        asyncio.get_running_loop().create_task(self._post_reply(event))
+    def output_channels(self) -> list[OutputChannel]:
+        """The text channel. The replies and the notices go there also when the bot is not in the voice channel."""
+        return [self.text_output]
 
     def on_state(self, state: str) -> None:
         """The state of the voice client changed. The bot shows no state."""
@@ -133,17 +152,16 @@ class VoiceBot:
         record.component = event.agent
         self.channel_log.emit(record)
 
-    async def _post_reply(self, event: ReplyEvent) -> None:
-        """Write the reply into the text channel. Do this also when the bot is not in the voice channel."""
-        text = event.message or message("empty_reply", event.language)
+    async def _post_text(self, text: str) -> None:
+        """Write a reply or a notice into the text channel."""
         try:
             channel = await self._channel("discord.text_channel_id")
             if channel is None:
                 return
             for part in pack(text.splitlines()):
                 await channel.send(part, allowed_mentions=self.discord.AllowedMentions.none())
-        except Exception as exc:  # noqa: BLE001 - the log has the reply
-            log_server.warning("The reply was not written to the text channel: %s", exc)
+        except Exception as exc:  # noqa: BLE001 - the log has the reply or the notice
+            log_server.warning("The text was not written to the text channel: %s", exc)
 
     # --- audio input -----------------------------------------------------------------------
 

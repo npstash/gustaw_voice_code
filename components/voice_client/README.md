@@ -16,7 +16,8 @@ The component discord_bot installs this component in its venv and in its image.
 | `src/gustaw_voice_code_voice_client/transcriber.py` | The speech to text by the audio service, over HTTP. |
 | `src/gustaw_voice_code_voice_client/client.py` | The API: `VoiceClient` and the protocol `FrontEnd` of a front end; the pipeline; the start of a process. |
 | `src/gustaw_voice_code_voice_client/pcm.py` | The audio type of the API: mono 16-bit PCM with its sample rate. |
-| `src/gustaw_voice_code_voice_client/feedback.py`, `sounds.py` | Spoken output, status cues and sounds. |
+| `src/gustaw_voice_code_voice_client/outputs.py` | The output channels: each output goes to each channel that accepts it, with the gap of the channel. |
+| `src/gustaw_voice_code_voice_client/feedback.py`, `sounds.py` | The output channel voice, status cues and sounds. |
 | `src/gustaw_voice_code_voice_client/downloader.py`, `plan.py` | The model downloader and the model files of each language. |
 | `src/gustaw_voice_code_voice_client/settings.py`, `config/config.yaml` | The configuration keys and their default values. |
 | `src/gustaw_voice_code_voice_client/config.py` | Read the default and the local configuration values; write changes to the local file. Keep the comments. |

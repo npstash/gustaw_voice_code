@@ -17,12 +17,13 @@ pytest.importorskip("discord")
 pytest.importorskip("soxr")
 
 from broker_fake import PASSWORD, USERNAME, ScriptedBroker, make_tls_files  # noqa: E402
-from gustaw_agent_broker_client import LogEvent, LogLevel, ReplyEvent, SessionState  # noqa: E402
+from gustaw_agent_broker_client import LogEvent, LogLevel, SessionState  # noqa: E402
 from gustaw_voice_code_discord_bot import bot as bot_module  # noqa: E402
 from gustaw_voice_code_discord_bot import settings as bot_settings  # noqa: E402
 from gustaw_voice_code_voice_client import client as client_module  # noqa: E402
 from gustaw_voice_code_voice_client import logs, settings, sounds  # noqa: E402
 from gustaw_voice_code_voice_client.jsontypes import JsonObject, JsonValue  # noqa: E402
+from gustaw_voice_code_voice_client.outputs import Output, OutputKind  # noqa: E402
 from gustaw_voice_code_voice_client.pcm import Pcm  # noqa: E402
 from gustaw_voice_code_voice_client.segmenter import Utterance  # noqa: E402
 from gustaw_voice_code_voice_client.transcriber import Transcript  # noqa: E402
@@ -79,6 +80,7 @@ async def make(tmp_path: Path, **changes: JsonValue) -> tuple[RigBot, ScriptedBr
     conf.set("discord.voice_channel_id", VOICE_CHANNEL)
     conf.set("discord.text_channel_id", TEXT_CHANNEL)
     conf.set("discord.allowed_user_ids", ["7"])
+    conf.set("outputs.voice.gap_s", 0)          # the tests do not wait for the gap
     for key, value in changes.items():
         conf.set(key.replace("__", "."), value)
     bot = RigBot(conf, FakeSecrets({"broker_username": USERNAME, "broker_password": PASSWORD,
@@ -178,19 +180,23 @@ def test_typed_command_waits_with_an_hourglass_while_the_agent_is_busy(tmp_path:
     assert "<sent>" not in spoken                      # sound 3 is only for speech
 
 
-def test_long_replies_are_split_and_an_empty_reply_is_named(tmp_path: Path) -> None:
-    async def scenario() -> list[str]:
+def test_long_replies_are_split_and_the_text_channel_takes_replies_and_notices(tmp_path: Path) -> None:
+    async def scenario() -> tuple[list[str], list[bool]]:
         bot, server = await make(tmp_path)
         try:
-            await bot._post_reply(ReplyEvent("claude", "s", "c1", "\n".join(["x" * 900] * 5), "en"))
-            await bot._post_reply(ReplyEvent("claude", "s", "c2", "", "en"))
-            return bot.posted
+            text = bot.text_output
+            deliver = await text.prepare(Output(OutputKind.REPLY, "\n".join(["x" * 900] * 5)))
+            await deliver()
+            kinds = [text.accepts(Output(kind, "a text")) for kind in OutputKind] + [
+                text.accepts(Output(OutputKind.REPLY, " "))]
+            return bot.posted, kinds
         finally:
             await finish(bot, server)
 
-    posted = asyncio.run(scenario())
-    assert [len(p) for p in posted[:3]] == [1801, 1801, 900]
-    assert posted[3] == "The agent gave no answer."
+    posted, kinds = asyncio.run(scenario())
+    assert [len(p) for p in posted] == [1801, 1801, 900]
+    # reply, notice, message, cue, sound, an empty reply
+    assert kinds == [True, True, False, False, False, False]
 
 
 def test_audio_conversion() -> None:
