@@ -339,6 +339,7 @@ class VoiceBot:
             log_watchdog.warning("Voice join failed: %s", exc)
             return False
         log_capture.info("Voice connected to %s", channel.name)
+        self.voice.start_session()
         await self.voice.listen_sound()
         return True
 
@@ -350,6 +351,7 @@ class VoiceBot:
             with contextlib.suppress(Exception):
                 await vc.disconnect(force=True)
         self.voice.reset_segmenters()
+        self.voice.end_session()
         log_capture.info("Voice left: %s", reason)
 
     async def _channel(self, key: str) -> VoiceChannel | None:

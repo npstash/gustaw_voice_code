@@ -91,6 +91,7 @@ async def make(tmp_path: Path, **changes: JsonValue) -> tuple[RigBot, ScriptedBr
     server = ScriptedBroker(make_tls_files(tmp_path / "tls"), script=script)
     await server.start()
     settings.STATE_FILE = tmp_path / "state" / "agents.json"     # not the state file of the machine
+    settings.SESSIONS_DIR = tmp_path / "sessions"                # not the recorded sessions of the machine
     conf = bot_settings.load(local_path=tmp_path / "local.yaml")
     conf.set("server.url", server.url)
     conf.set("server.ca_file", server.tls.cert.as_posix())

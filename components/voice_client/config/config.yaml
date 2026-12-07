@@ -67,6 +67,12 @@ logging:
     feedback: INFO
     downloader: INFO
 
+debug:                         # options for debugging
+  recording:                   # the recording of each voice session: the audio of each input and a transcript
+    enabled: true              # SESSION_RECORDING
+    retention_days: 30         # SESSION_RETENTION: delete older sessions
+    storage_max_mb: 500        # SESSION_STORAGE_MAX: delete the oldest sessions above this size
+
 # A model is a Hugging Face repository at a fixed revision (all its files, or the listed files),
 # or a list of file URLs with SHA-256.
 models:

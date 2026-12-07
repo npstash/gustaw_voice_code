@@ -29,6 +29,7 @@ LOCAL_CONFIG = CONFIG_DIR / "local.yaml"
 LOG_FILE = STATE_DIR / "logs" / "gustaw_voice_code.log"
 MODELS_DIR = CACHE_DIR / "models"
 STATE_FILE = STATE_DIR / "state" / "agents.json"
+SESSIONS_DIR = STATE_DIR / "sessions"                 # the recorded sessions (REQ-155)
 COMPONENTS = ("watchdog", "voice_capture", "segmenter", "transcription",
               "server_client", "feedback", "downloader")
 LANGUAGES = ("en", "pl")
@@ -43,6 +44,7 @@ LIVE_PREFIXES = (
     "feedback.status_cooldown_s",
     "feedback.multilingual.",
     "logging.levels.",
+    "debug.recording.",
 )
 
 
@@ -125,6 +127,9 @@ VALIDATORS: dict[str, cfg.Validator] = {
     "outputs.voice.gap_s": cfg.number_range(0, 10),
     "outputs.text.gap_s": cfg.number_range(0, 10),
     **{f"logging.levels.{c}": cfg.log_level for c in COMPONENTS},
+    "debug.recording.enabled": lambda v: None,
+    "debug.recording.retention_days": cfg.number_range(1),
+    "debug.recording.storage_max_mb": cfg.number_range(1),
     "credentials.vault": _text,
     "credentials.vaultkeeper": _text,
     **{f"credentials.secrets.{n}": cfg.secret_ref
