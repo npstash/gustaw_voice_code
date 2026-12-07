@@ -48,7 +48,7 @@ gustaw_voice_code is a submodule of the repository `personal_workspace`. It need
 | `target_audio` | The audio service. | QAS-001 |
 | `target_broker` | The real Agent Broker. A test with it needs an agent behind it, but the mark names only the direct dependency. | The tests of the agent client with the real Agent Broker |
 
-- `run.sh qas` runs the tests with the mark `target` of the voice client in its container.
+- `run.sh qas` runs the tests with the mark `target` of the voice client, then the bot flow tests (mark `voice`) of discord_bot, in the container.
 - `-m target_<element>` selects the tests of one element.
 - The samples of the QAS tests are in `components/discord_bot/tests/fixtures/audio/`.
 - The audio of Discord is tested by hand, with the bot in Discord.

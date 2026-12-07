@@ -77,6 +77,6 @@ clone: pull, build the image from the committed code, `prepare.sh`. Then it copi
 
 - The command-line mode, without Discord and without audio ([sdd/SRS.md](sdd/SRS.md), UI-04):
   `components/discord_bot/run.sh cli`. Type a command and push Enter. The tool prints the events of the session.
-- The tests on the target machine (QAS-001, QAS-002, QAS-014, QAS-015): `components/discord_bot/run.sh qas`.
+- The tests on the target machine (QAS-001, QAS-002, QAS-014, QAS-015) and the bot flow tests: `components/discord_bot/run.sh qas`.
 - Only the model download: `components/discord_bot/run.sh download`.
 - You can also type a command in the text channel in Discord ([sdd/SRS.md](sdd/SRS.md), section 2.1).

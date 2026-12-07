@@ -2,7 +2,8 @@
 # Commands of gustaw_voice_code.
 #   run.sh test [pytest args]   in a venv: install the dev requirements and run the tests (CI)
 #   run.sh cli                  on the host: the command-line mode in the container of the deploy folder
-#   run.sh qas [pytest args]    on the host: the tests on the target machine in the container
+#   run.sh qas [pytest args]    on the host, in the container: the tests on the target machine of voice_client,
+#                               then the bot flow tests of discord_bot. The pytest args go to both runs.
 #   run.sh download             on the host: only the model download, in the container
 # The deployment: deploy.sh of the deployment project of the host, or update.sh of the project.
 set -uo pipefail
@@ -40,8 +41,16 @@ case "${1:-}" in
     qas)
         shift
         # The rootfs is read-only: the tests write their report into the state folder and their files into /tmp.
-        exec docker compose --project-directory "$deploy_dir" run --rm \
+        docker compose --project-directory "$deploy_dir" run --rm \
             --workdir /opt/gustaw_voice_code/components/voice_client --entrypoint python \
-            voice_code -m pytest -m target -p no:cacheprovider --basetemp=/tmp/pytest tests "$@" ;;
+            voice_code -m pytest -m target -p no:cacheprovider --basetemp=/tmp/pytest tests "$@"
+        target=$?
+        # The bot flow tests need Pycord and the audio libraries: only the image has them.
+        docker compose --project-directory "$deploy_dir" run --rm \
+            --workdir /opt/gustaw_voice_code/components/discord_bot --entrypoint python \
+            voice_code -m pytest -m voice -p no:cacheprovider --basetemp=/tmp/pytest tests "$@"
+        flow=$?
+        (( target == 0 && flow == 0 )) || exit 1
+        exit 0 ;;
     *) echo "usage: run.sh test|cli|qas|download" >&2; exit 2 ;;
 esac
