@@ -1,0 +1,6 @@
+# The server layer and the command-line mode. No Discord library, no audio library, no model.
+# The pins of the component voice_client are in ../voice_client/pyproject.toml.
+# The client library of the Agent Broker: an editable install, relative to this component (workspace layout).
+-e ../../../gustaw_agent_broker/components/client
+-e ../voice_client
+-e .

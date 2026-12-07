@@ -1,52 +1,49 @@
-# Docker Compose of Voice Code (DESIGN.md, section 9.5).
-# The launchers (deployment/launcher.sh) build the images and run the containers; they set
-# VOICE_CODE_VAULT (the vault folder on the host), HOST_UID, HOST_GID, RENDER_GID and VOICE_CODE_COMMIT*. The file .env of this
-# folder gives the optional EXTRA_APT_PACKAGES.
-# The Claude server uses the host network. Its port is SERVER_PORT (default 38444).
-name: voice_code
-
-x-part: &part
-  network_mode: host
-  user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
-  stop_grace_period: 20s
-  init: true
+# Docker Compose of gustaw_voice_code. Portable: this file holds no host value.
+# prepare.sh copies this file into the deploy folder ${HOME}/containers/gustaw_voice_code/ and writes .env beside it.
+# update.sh builds the image gustaw_voice_code:latest. The process runs as HOST_UID:HOST_GID of .env: the service user
+# of the host (SERVICE_USER of config/service.env beside the override file), else the user of prepare.sh.
+# The rootfs is read-only. HOME and /tmp are tmpfs; the folders below HOME are host folders.
+# A host with vaultkeeper mounts /run/gustaw with compose.override.yaml. The container has no vault and no vault tool.
+name: gustaw_voice_code
 
 services:
-  server:
-    <<: *part
-    image: voice-code-server:latest
-    build:
-      context: components/claude_code_server/.local_assets/build
-      dockerfile: workspace/projects/voice_code/components/claude_code_server/Dockerfile
-      args:
-        VOICE_CODE_COMMIT: ${VOICE_CODE_COMMIT:-unknown}
-        VOICE_CODE_COMMIT_DATE: ${VOICE_CODE_COMMIT_DATE:-}
-        VOICE_CODE_COMMIT_SUBJECT: ${VOICE_CODE_COMMIT_SUBJECT:-}
-        EXTRA_APT_PACKAGES: ${EXTRA_APT_PACKAGES:-}
+  voice_code:
+    container_name: gustaw_voice_code
+    image: gustaw_voice_code:latest
+    network_mode: host
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 20s
+    user: "${HOST_UID:?run prepare.sh}:${HOST_GID:?run prepare.sh}"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    # The secrets without a vault: GUSTAW_VOICE_CODE_DISCORD_BOT_TOKEN, GUSTAW_VOICE_CODE_BROKER_USERNAME,
+    # GUSTAW_VOICE_CODE_BROKER_PASSWORD and GUSTAW_VOICE_CODE_HF_TOKEN.
+    env_file:
+      - path: ${HOST_CONFIG_HOME:?run prepare.sh}/gustaw_voice_code/gustaw_voice_code.env
+        required: false
     environment:
-      HOME: /workspace/projects/voice_code/components/claude_code_server/.local_assets/home
+      HOME: /home/gustaw_voice_code
+    tmpfs:
+      - /home/gustaw_voice_code:uid=${HOST_UID},gid=${HOST_GID},mode=0700
+      - /tmp:uid=${HOST_UID},gid=${HOST_GID},mode=0700
     volumes:
-      - ./components/claude_code_server/.local_assets:/workspace/projects/voice_code/components/claude_code_server/.local_assets
-      - ${VOICE_CODE_VAULT:?run deployment/launcher.sh}:/workspace/vaults/vault-voice_code
-      # The workspaces of Claude Code: the folder claude-code next to the folder of the workspace repository.
-      - ../../../claude-code:/workspaces
-
-  client:
-    <<: *part
-    image: voice-code-client:latest
-    build:
-      context: components/discord_voice_code/.local_assets/build
-      dockerfile: workspace/projects/voice_code/components/discord_voice_code/Dockerfile
-      args:
-        VOICE_CODE_COMMIT: ${VOICE_CODE_COMMIT:-unknown}
-        VOICE_CODE_COMMIT_DATE: ${VOICE_CODE_COMMIT_DATE:-}
-        VOICE_CODE_COMMIT_SUBJECT: ${VOICE_CODE_COMMIT_SUBJECT:-}
-    environment:
-      HOME: /workspace/projects/voice_code/components/discord_voice_code/.local_assets/home
-    group_add:
-      - "${RENDER_GID:-991}"
-    devices:
-      - /dev/dri:/dev/dri
-    volumes:
-      - ./components/discord_voice_code/.local_assets:/workspace/projects/voice_code/components/discord_voice_code/.local_assets
-      - ${VOICE_CODE_VAULT:?run deployment/launcher.sh}:/workspace/vaults/vault-voice_code
+      # The configuration: local.yaml (the menus write it) and the certificate of the Agent Broker.
+      - type: bind
+        source: ${HOST_CONFIG_HOME:?run prepare.sh}/gustaw_voice_code
+        target: /home/gustaw_voice_code/.config/gustaw_voice_code
+        bind:
+          create_host_path: false
+      # The logs and the state file.
+      - type: bind
+        source: ${HOST_STATE_HOME:?run prepare.sh}/gustaw_voice_code
+        target: /home/gustaw_voice_code/.local/state/gustaw_voice_code
+        bind:
+          create_host_path: false
+      # The model files.
+      - type: bind
+        source: ${HOST_CACHE_HOME:?run prepare.sh}/gustaw_voice_code
+        target: /home/gustaw_voice_code/.cache/gustaw_voice_code
+        bind:
+          create_host_path: false

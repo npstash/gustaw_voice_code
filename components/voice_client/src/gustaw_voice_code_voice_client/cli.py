@@ -1,0 +1,122 @@
+"""Command-line mode of the voice client.
+
+Read one command from each line of standard input. Send it with the mode text to the current
+agent through the Agent Broker. Print each event as one line: the event type, a space, the JSON
+body. Load no Discord library, no audio library and no model. Print no log lines.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import sys
+from collections.abc import AsyncIterator, Callable
+
+from gustaw_voice_code_voice_client import config as cfg
+from gustaw_voice_code_voice_client import logs, vault
+from gustaw_voice_code_voice_client.jsontypes import JsonValue
+
+from . import settings
+from .agent_client import (AgentClient, AgentClientError, Event, NoticeEvent, ReplyEvent, event_body, event_name)
+
+CONNECT_TIMEOUT_S = 15.0
+END_KINDS = ("command_failed", "command_dropped", "lifecycle")
+
+
+def format_event(event: str, body: JsonValue) -> str:
+    return f"{event} {json.dumps(body, ensure_ascii=False, separators=(',', ':'))}"
+
+
+async def stdin_lines() -> AsyncIterator[str]:
+    loop = asyncio.get_running_loop()
+    while True:
+        line = await loop.run_in_executor(None, sys.stdin.readline)
+        if not line:
+            return
+        yield line
+
+
+def make_client(conf: cfg.ConfigFile, secrets: vault.Secrets,
+                on_event: Callable[[Event], None] | None = None) -> AgentClient:
+    """The agent client of the configuration: the same agent and session rules as the bot."""
+    return AgentClient.http(
+        conf.get_str("server.url"), secrets.get("broker_username"), secrets.get("broker_password"),
+        conf.get_str("server.client_id"), settings.ca_file(conf.get_str("server.ca_file")), settings.STATE_FILE,
+        conf.get_str("agents.default"), lambda: settings.agent_settings(conf.get_str, conf.get),
+        reconnect_s=conf.get_float("server.reconnect_s"), on_event=on_event)
+
+
+async def run(
+    conf: cfg.ConfigFile,
+    secrets: vault.Secrets,
+    lines: AsyncIterator[str],
+    out: Callable[[str], None],
+    err: Callable[[str], None],
+    command_timeout_s: float | None = None,
+    client: AgentClient | None = None,
+) -> int:
+    finished: dict[str, asyncio.Event] = {}
+
+    def on_event(event: Event) -> None:
+        if isinstance(event, (NoticeEvent, ReplyEvent)) and event.agent != agent_client.agent:
+            return
+        out(format_event(event_name(event), event_body(event)))
+        command_id = getattr(event, "command_id", None)
+        if isinstance(command_id, str) and command_id and (
+                isinstance(event, ReplyEvent) or (isinstance(event, NoticeEvent) and event.kind in END_KINDS)):
+            # The end can come before send_command returns, for example after a retry.
+            finished.setdefault(command_id, asyncio.Event()).set()
+
+    agent_client = client or make_client(conf, secrets)
+    agent_client.on_event = on_event
+    await agent_client.start()
+    code = 0
+    try:
+        try:
+            await agent_client.wait_state(lambda s: s is not None, CONNECT_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            err(f"error the agent {agent_client.agent} at {conf.get_str('server.url')} is not reachable")
+            return 1
+        async for line in lines:
+            text = line.strip()
+            if not text:
+                continue
+            try:
+                command_id = await agent_client.send_command(text, "text")
+            except AgentClientError as exc:
+                err(f"error {exc}")
+                code = 1
+                continue
+            done = finished.setdefault(command_id, asyncio.Event())
+            try:
+                await asyncio.wait_for(done.wait(), command_timeout_s)
+            except asyncio.TimeoutError:
+                err(f"error no answer to the command {command_id}")
+                code = 1
+        return code
+    finally:
+        await agent_client.close()
+
+
+def main() -> int:
+    logs.setup({}, None, settings.COMPONENTS)
+    logs.add_handler(logging.NullHandler())
+    try:
+        conf = settings.load()
+        settings.ca_file(conf.get_str("server.ca_file"))
+        secrets = vault.open_secrets(settings.PROJECT, conf.section("credentials"),
+                                     ["broker_username", "broker_password"])
+    except (cfg.ConfigError, vault.SecretError) as exc:
+        print(f"error {exc}", file=sys.stderr)
+        return 1
+
+    def out(text: str) -> None:
+        print(text, flush=True)
+
+    def err(text: str) -> None:
+        print(text, file=sys.stderr, flush=True)
+
+    try:
+        return asyncio.run(run(conf, secrets, stdin_lines(), out, err))
+    except KeyboardInterrupt:
+        return 0

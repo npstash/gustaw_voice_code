@@ -1,0 +1,347 @@
+"""The flow of the voice client through its API, without Discord and without models.
+
+The tests use fakes for the models, a fake front end and the fake Agent Broker with a scripted agent.
+CI does not run them: they need numpy. Run them with: run.sh test -m voice
+"""
+import asyncio
+import logging
+from collections.abc import Callable, Mapping
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.voice
+pytest.importorskip("numpy")
+
+from broker_fake import PASSWORD, USERNAME, ScriptedBroker, make_tls_files  # noqa: E402
+from gustaw_agent_broker_client import LogEvent, LogLevel, ReplyEvent, SessionState  # noqa: E402
+from gustaw_voice_code_voice_client import client as client_module  # noqa: E402
+from gustaw_voice_code_voice_client import logs, settings, sounds  # noqa: E402
+from gustaw_voice_code_voice_client.agent_client import DeliveryFailed  # noqa: E402
+from gustaw_voice_code_voice_client.jsontypes import JsonObject, JsonValue  # noqa: E402
+from gustaw_voice_code_voice_client.pcm import Pcm  # noqa: E402
+from gustaw_voice_code_voice_client.segmenter import Utterance  # noqa: E402
+from gustaw_voice_code_voice_client.transcriber import Transcript, TranscriptionError  # noqa: E402
+from gustaw_voice_code_voice_client.vault import FakeSecrets  # noqa: E402
+
+UTTERANCE = Utterance(b"\x00" * 32000, 1000, "pause")
+
+
+class FakeVoices:
+    def __init__(self) -> None:
+        self.loaded: set[str] = set()
+        self.loads: list[list[str]] = []
+
+    def load(self, languages_to_paths: Mapping[str, Path]) -> None:
+        self.loaded |= set(languages_to_paths)
+        self.loads.append(sorted(languages_to_paths))
+
+    def languages(self) -> set[str]:
+        return set(self.loaded)
+
+    def speak(self, text: str, language: str) -> Pcm:
+        return Pcm(f"{language}|{text}".encode(), 22050)
+
+
+class FakeTranscriber:
+    def __init__(self) -> None:
+        self.raw_text = "git push the branch"
+        self.fail = False
+
+    def load(self) -> None:
+        pass
+
+    async def transcribe(self, pcm16k: bytes) -> Transcript:
+        if self.fail:
+            raise TranscriptionError("the audio service answered 500")
+        return Transcript(self.raw_text, "en")
+
+    async def close(self) -> None:
+        pass
+
+
+class FakeFront:
+    """The front end of the test: it records what the voice client gives it."""
+
+    def __init__(self) -> None:
+        names = {sounds.listen_sound().data: "<listen>", sounds.work_sound().data: "<work>",
+                 sounds.sent_sound().data: "<sent>"}
+        self.names = names
+        self.spoken: list[str] = []
+        self.rates: list[int] = []
+        self.replies: list[ReplyEvent] = []
+        self.states: list[str] = []
+        self.agent_logs: list[LogEvent] = []
+
+    async def play(self, pcm: Pcm) -> None:
+        self.spoken.append(pcm.data.decode() if pcm.data[:3] in (b"en|", b"pl|") else self.names[pcm.data])
+        self.rates.append(pcm.rate)
+        await asyncio.sleep(0.005)
+
+    def on_reply(self, event: ReplyEvent) -> None:
+        self.replies.append(event)
+
+    def on_state(self, state: str) -> None:
+        self.states.append(state)
+
+    def on_agent_log(self, event: LogEvent) -> None:
+        self.agent_logs.append(event)
+
+
+class Rig:
+    def __init__(self, voice: client_module.VoiceClient, front: FakeFront, broker: ScriptedBroker,
+                 voices: FakeVoices, transcriber: FakeTranscriber):
+        self.voice, self.front, self.broker = voice, front, broker
+        self.voices, self.transcriber = voices, transcriber
+
+
+def said(spoken: list[str], text: str, language: str = "en") -> bool:
+    """True if the sentences of the text were spoken one after the other."""
+    from gustaw_voice_code_voice_client.feedback import sentences
+
+    parts = [f"{language}|{s}" for s in sentences(text)]
+    return any(spoken[i:i + len(parts)] == parts for i in range(len(spoken)))
+
+
+def script(command_id: str, text: str, mode: str) -> list[tuple[str, JsonObject]]:
+    language = "pl" if "polsku" in text else "en"
+    return [("status", {"kind": "activity", "text": "editing a.py"}),
+            ("reply", {"command_id": command_id, "message": f"reply to {text}", "language": language})]
+
+
+async def make(tmp_path: Path, **changes: JsonValue) -> Rig:
+    logs.setup({}, None, settings.COMPONENTS)
+    broker = ScriptedBroker(make_tls_files(tmp_path / "tls"), script=script)
+    await broker.start()
+    settings.STATE_FILE = tmp_path / "state" / "agents.json"     # not the state file of the machine
+    path = tmp_path / "config.yaml"
+    path.write_text(settings.CONFIG_FILE.read_text(encoding="utf-8"), encoding="utf-8")
+    conf = settings.load(path, None)
+    conf.set("server.url", broker.url)
+    conf.set("server.ca_file", broker.tls.cert.as_posix())
+    for key, value in changes.items():
+        conf.set(key.replace("__", "."), value)
+    front = FakeFront()
+    voice = client_module.VoiceClient(conf, FakeSecrets({"broker_username": USERNAME, "broker_password": PASSWORD}),
+                                      front)
+    voices, transcriber = FakeVoices(), FakeTranscriber()
+    voice.voices = voices
+    voice.transcriber = transcriber
+    voices.load({"en": Path("en.onnx"), "pl": Path("pl.onnx")})   # all voices at start
+    await voice.start()
+    await voice.agents.wait_state(lambda s: s is not None, 5)
+    return Rig(voice, front, broker, voices, transcriber)
+
+
+async def finish(rig: Rig) -> None:
+    await rig.voice.close()
+    await rig.broker.stop()
+
+
+async def wait_listening(voice: client_module.VoiceClient, timeout: float = 5.0) -> None:
+    for _ in range(int(timeout / 0.01)):
+        if voice.state == client_module.LISTENING and voice._jobs.empty() and not voice._pipeline_busy:
+            await asyncio.sleep(0.05)
+            if voice.state == client_module.LISTENING:
+                return
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"state {voice.state}")
+
+
+def run(tmp_path: Path, scenario: Callable[[Rig], object], **changes: JsonValue) -> None:
+    async def main() -> None:
+        rig = await make(tmp_path, **changes)
+        try:
+            result = scenario(rig)
+            if asyncio.iscoroutine(result):
+                await result
+        finally:
+            await finish(rig)
+
+    asyncio.run(main())
+
+
+def test_spoken_command_is_sent_unchanged_and_the_reply_spoken(tmp_path: Path) -> None:
+    async def scenario(rig: Rig) -> None:
+        assert rig.voice.utterance("7", UTTERANCE)
+        assert rig.voice.state == client_module.WORKING
+        assert not rig.voice.utterance("7", UTTERANCE)       # not listening: the utterance is refused
+        await wait_listening(rig.voice)
+        assert [(c["text"], c["mode"]) for c in rig.broker.commands] == [("git push the branch", "voice")]
+        assert "en|reply to git push the branch" in rig.front.spoken
+        assert rig.front.spoken.count("<sent>") == 1 and rig.front.spoken[-1] == "<listen>"   # sound 3, then 1
+        assert "<work>" not in rig.front.spoken             # the front end plays sound 2
+        assert [r.message for r in rig.front.replies] == ["reply to git push the branch"]
+        assert set(rig.front.rates) <= {22050, 48000}       # each audio has the rate of its source
+        assert rig.front.states[:1] == [client_module.WORKING] and rig.front.states[-1] == client_module.LISTENING
+
+    run(tmp_path, scenario)
+
+
+def test_reply_in_another_language_uses_its_voice_without_a_load(tmp_path: Path) -> None:
+    async def scenario(rig: Rig) -> None:
+        rig.transcriber.raw_text = "odpowiedz po polsku"
+        rig.voice.utterance("7", UTTERANCE)
+        await wait_listening(rig.voice)
+        assert rig.voices.loads == [["en", "pl"]]             # only the load at start
+        assert rig.voice.language == "pl"
+        assert "pl|reply to odpowiedz po polsku" in rig.front.spoken
+
+    run(tmp_path, scenario)
+
+
+def test_guard_discards_incomplete_input(tmp_path: Path) -> None:
+    async def scenario(rig: Rig) -> None:
+        rig.transcriber.raw_text = "delete the branch"
+        rig.voice.utterance("7", UTTERANCE)
+        await wait_listening(rig.voice)
+        rig.transcriber.raw_text = "delete the branch, do it."
+        rig.voice.utterance("7", UTTERANCE)
+        await wait_listening(rig.voice)
+        assert said(rig.front.spoken, "The input was incomplete. Say it again.")
+        assert [c["text"] for c in rig.broker.commands] == ["delete the branch"]
+        assert rig.front.spoken.count("<sent>") == 1         # no sound 3 for discarded input
+
+    run(tmp_path, scenario, guard__enabled=True)
+
+
+def test_empty_transcription_sends_nothing(tmp_path: Path) -> None:
+    async def scenario(rig: Rig) -> None:
+        rig.transcriber.raw_text = "  "
+        rig.voice.utterance("7", UTTERANCE)
+        await wait_listening(rig.voice)
+        assert "en|I did not get a command." in rig.front.spoken and rig.broker.commands == []
+
+    run(tmp_path, scenario)
+
+
+def test_failed_transcription_is_spoken_and_drops_the_utterance(tmp_path: Path) -> None:
+    async def scenario(rig: Rig) -> None:
+        rig.transcriber.fail = True
+        rig.voice.utterance("7", UTTERANCE)
+        await wait_listening(rig.voice)
+        assert "en|Error." in rig.front.spoken and rig.broker.commands == []
+        assert "<sent>" not in rig.front.spoken
+
+    run(tmp_path, scenario)
+
+
+def test_restart_keys_keep_the_start_value(tmp_path: Path) -> None:
+    """a menu change of a restart key does not change the running voice client."""
+    def scenario(rig: Rig) -> None:
+        rig.voice.conf.set("segmenter.silence_timeout_ms", 3000, save=False)
+        rig.voice.conf.set("guard.enabled", True, save=False)
+        assert (rig.voice.values.get("segmenter.silence_timeout_ms"), rig.voice.values.get("guard.enabled"),
+                rig.voice.conf.get("segmenter.silence_timeout_ms")) == (2500, True, 3000)
+
+    run(tmp_path, scenario)
+
+
+def test_typed_command_waits_in_the_queue_while_the_agent_is_busy(tmp_path: Path) -> None:
+    async def scenario(rig: Rig) -> None:
+        queued: list[bool] = []
+        first = rig.voice.typed("7", "run the tests", "text")
+        await rig.voice.agents.wait_state(lambda s: s == SessionState.WORKING, 5)
+        second = rig.voice.typed("7", "while working", "text", queued.append)
+        assert await asyncio.wait_for(first, 5) is True
+        assert await asyncio.wait_for(second, 5) is True
+        await wait_listening(rig.voice)
+        assert [(c["text"], c["mode"]) for c in rig.broker.commands] == [("run the tests", "text"),
+                                                                       ("while working", "text")]
+        assert queued == [True, False]
+        assert [r.message for r in rig.front.replies] == ["reply to run the tests", "reply to while working"]
+        assert "<sent>" not in rig.front.spoken                      # sound 3 is only for speech
+        assert not any("busy" in s.lower() for s in rig.front.spoken)   # no spoken notice in the queue
+
+    run(tmp_path, scenario)
+
+
+def test_refused_delivery_is_spoken_and_the_typed_command_is_not_accepted(tmp_path: Path) -> None:
+    async def scenario(rig: Rig) -> None:
+        async def refuse(text: str, mode: str, on_wait: Callable[[str], None] | None = None,
+                         on_queued: Callable[[bool], None] | None = None) -> str:
+            if on_wait is not None:
+                on_wait("busy")
+            raise DeliveryFailed("busy")
+
+        setattr(rig.voice.agents, "send_command", refuse)
+        accepted = await asyncio.wait_for(rig.voice.typed("7", "status", "text"), 5)
+        await wait_listening(rig.voice)
+        assert accepted is False
+        assert said(rig.front.spoken, "The agent is busy. Please wait, retrying.")
+        assert said(rig.front.spoken, "The agent is busy. Command delivery failed.")
+
+    run(tmp_path, scenario)
+
+
+def test_unreachable_agent_is_spoken_once(tmp_path: Path) -> None:
+    async def scenario(rig: Rig) -> None:
+        await rig.broker.stop()
+        await asyncio.sleep(0.3)
+        await rig.voice._agent_connection(False)
+        await asyncio.sleep(0.2)
+        assert rig.front.spoken.count("en|Server not reachable.") == 1
+
+    run(tmp_path, scenario)
+
+
+def test_no_connection_notice_while_a_command_is_in_delivery(tmp_path: Path) -> None:
+    """the command in delivery speaks the reason; the one-time notice does not play."""
+    async def scenario(rig: Rig) -> None:
+        rig.voice._delivering = 1
+        await rig.voice._agent_connection(False)
+        await asyncio.sleep(0.1)
+        during = list(rig.front.spoken)
+        rig.voice._delivering = 0
+        await rig.voice._agent_connection(True)
+        await rig.voice._agent_connection(False)
+        await asyncio.sleep(0.1)
+        assert "en|Server not reachable." not in during
+        assert rig.front.spoken.count("en|Server not reachable.") == 1
+
+    run(tmp_path, scenario)
+
+
+def test_agent_log_lines_go_to_the_front_end_only(tmp_path: Path) -> None:
+    """ERROR lines of the current agent are status cues; no line goes to the log of the voice client."""
+    records: list[logging.LogRecord] = []
+
+    class Collector(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    async def scenario(rig: Rig) -> None:
+        handler = Collector()
+        root = logging.getLogger(logs.ROOT)
+        root.addHandler(handler)
+        try:
+            await rig.voice._agent_event(LogEvent("claude", "watchdog", LogLevel.WARNING, "t", "slow"))
+            after_warning = rig.voice.feedback.latest_status
+            await rig.voice._agent_event(LogEvent("opencode", "api", LogLevel.ERROR, "t", "other agent"))
+            after_other = rig.voice.feedback.latest_status
+            await rig.voice._agent_event(LogEvent("claude", "api", LogLevel.ERROR, "t", "it failed"))
+        finally:
+            root.removeHandler(handler)
+        assert [e.message for e in rig.front.agent_logs] == ["slow", "other agent", "it failed"]
+        assert after_warning is None and after_other is None
+        assert rig.voice.feedback.latest_status == {"kind": "error", "text": "it failed"}
+        assert not any("it failed" in r.getMessage() for r in records)
+
+    run(tmp_path, scenario)
+
+
+def test_sounds_are_mono_at_the_sound_rate() -> None:
+    from gustaw_voice_code_voice_client.pcm import SOUND_RATE
+
+    all_sounds = [sounds.listen_sound(), sounds.work_sound(), sounds.sent_sound()]
+    assert len({s.data for s in all_sounds}) == 3
+    assert all(s.rate == SOUND_RATE and len(s.data) % 2 == 0 and s.data for s in all_sounds)
+
+
+def test_status_lines(tmp_path: Path) -> None:
+    def scenario(rig: Rig) -> None:
+        lines = rig.voice.status_lines()
+        assert lines[0].startswith("uptime: ") and "state: Listening" in lines
+        assert any(line.startswith("model files: ") for line in lines)
+
+    run(tmp_path, scenario)

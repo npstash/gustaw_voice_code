@@ -5,11 +5,11 @@ venv/
 # Python bytecode and build metadata
 *.egg-info/
 
-# Generated and intermediate files (rule deliverables-only)
+# Generated and intermediate files
 .local_assets/
 
 # Atomic-write leftovers
 *.tmp
 
-# Host settings of the launcher (DESIGN.md, section 8.5)
+# Optional host settings
 .env

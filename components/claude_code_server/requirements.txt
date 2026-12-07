@@ -1,5 +1,0 @@
-# Pinned runtime dependencies. The pins of the project common are in ../common/pyproject.toml.
--e ../common
--e .
-claude-agent-sdk==0.2.159
-lingua-language-detector==2.2.0

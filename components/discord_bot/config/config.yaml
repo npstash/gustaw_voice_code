@@ -1,0 +1,17 @@
+# Default configuration of the component discord_bot: the sections discord and watchdog.
+# The process merges it with config/config.yaml of voice_client. Do not change this file for one
+# machine. Put the values of the machine into the one local file of the process (local.yaml).
+# The files hold no secrets. They hold the names of vault entries.
+discord:
+  guild_id: 630768654807728158
+  voice_channel_id: 1557105709378703360
+  text_channel_id: 1557830589049208925   # typed commands and replies
+  log_channel_id: 1557105529812287539
+  command_channel_id: 1557105577581092944
+  allowed_user_ids: ["245090435301638146"]
+  typed_mode: text             # the mode of typed commands: text or voice
+  bot_token: {entry: "", key: token, env: GUSTAW_VOICE_CODE_DISCORD_BOT_TOKEN}   # the host names the vault entry
+
+watchdog:
+  heartbeat_s: 60
+  voice_rejoin_s: 10

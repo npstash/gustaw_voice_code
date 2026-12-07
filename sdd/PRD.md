@@ -4,36 +4,36 @@ Change the stable core of this document only through a pull request. User storie
 
 ## 1. Goal and context
 
-- **Problem:** The owner cannot develop software while driving. Claude Code needs a keyboard and a screen.
+- **Problem:** The owner cannot develop software while driving. A coding agent needs a keyboard and a screen.
 - **Why now:** **MISSING:** the reason to do this now.
-- **Vision:** Speak to Claude Code while you drive, and hear the result. The communication is smooth and clear enough to develop software hands-free, by voice only.
+- **Vision:** Speak to a coding agent while you drive, and hear the result. The communication is smooth and clear enough to develop software hands-free, by voice only.
 
 ## 2. Target group
 
-- **Main users:** The owner: one developer who works with Claude Code.
+- **Main users:** The owner: one developer who works with coding agents.
 - **Personas / segments:** The developer in a car, with the Discord app on the phone. The same developer at a desk, for maintenance.
-- **Key needs:** Give commands and hear replies without hands and without a screen. Know what Claude does while it works. Maintain the system remotely.
+- **Key needs:** Give commands and hear replies without hands and without a screen. Know what the agent does while it works. Maintain the system remotely.
 
 ## 3. Success criteria (metrics)
 
 | Metric | Current state | Target |
 | :-: | :-: | :-: |
 | An app created hands-free by voice, from the design to the implementation | **MISSING** | 1 app, a complete success |
-| Time from speech to command | 1.3–1.6 s for 10 s of speech, 0.9–2.0 s for 24–30 s of speech (median, target tests on nuc15, 2026-10-28) | QAS-001 |
+| Time from speech to command | 1.3–1.6 s for 10 s of speech, 0.9–2.0 s for 24–30 s of speech (median, target tests on nuc15, 2026-10-28); small margin ([#5](https://github.com/npstash/gustaw_voice_code/issues/5)) | QAS-001 |
 | Time from reply to speech | 0.18–0.28 s to the first sentence (median, target tests on nuc15, 2026-10-28) | QAS-002 |
 
 ## 4. Scope
 
 ### In scope
 
-- A voice conversation with a coding agent through a Discord voice channel. The agents are Claude Code and the other agents of the Agent Broker.
+- A voice conversation with a coding agent through a Discord voice channel. The agents are the agents of the Agent Broker.
 - Typed commands in a Discord text channel.
 - Replies in voice and in text.
-- Status cues while Claude works.
+- Status cues while the agent works.
 - Maintenance through Discord text channels: status, start and stop, restarts, log levels, configuration.
 - English and Polish.
 - A command-line client for tests.
-- Operation on one Ubuntu Server machine, in Docker containers, with free components. The only remote services are Discord and the Claude service.
+- Operation on one Ubuntu Server machine, in Docker containers, with free components. The only remote service of Voice Code is Discord.
 
 ### Out of scope (non-goals)
 
@@ -48,11 +48,10 @@ Write the required behaviour of the system as requirements in [SRS.md](SRS.md).
 Write measurable quality attributes as scenarios in [QAS.md](QAS.md). Each line links to its QAS.
 
 - **Performance:** QAS-001, QAS-002, QAS-003, QAS-014, QAS-015
-- **Security:** QAS-010, QAS-011, QAS-016
+- **Security:** QAS-010, QAS-011
 - **Scalability:** Not applicable. The system has one user.
-- **Availability:** QAS-005, QAS-006, QAS-007, QAS-008
+- **Availability:** QAS-007, QAS-008
 - **Reliability:** QAS-004
-- **Modifiability:** QAS-012
 - **Testability:** QAS-013
 
 ## 7. User stories (living layer — GitHub Issues)
@@ -61,5 +60,5 @@ Add them progressively. Each entry links to its issue.
 
 | # | Story | Requirements | Milestone | Status | Link |
 | :-: | :-: | :-: | :-: | :-: | :-: |
-| 1 | As the owner, I talk hands-free with Claude Code by voice, so that I can develop software while I drive. | REQ-001 to REQ-053, REQ-111 to REQ-151 | **MISSING** | Implemented; move to nuc15 and Docker in progress | **MISSING** |
-| 2 | As the owner, I do maintenance actions and troubleshooting remotely, so that the system stays usable without access to the machine. | REQ-054 to REQ-107, REQ-152 | **MISSING** | Implemented; move to nuc15 and Docker in progress | **MISSING** |
+| 1 | As the owner, I talk hands-free with a coding agent by voice, so that I can develop software while I drive. | REQ-001 to REQ-053, REQ-138 to REQ-145 | **MISSING** | Implemented; move to nuc15 and Docker in progress | **MISSING** |
+| 2 | As the owner, I do maintenance actions and troubleshooting remotely, so that the system stays usable without access to the machine. | REQ-054 to REQ-105, REQ-152 | **MISSING** | Implemented; move to nuc15 and Docker in progress | **MISSING** |
