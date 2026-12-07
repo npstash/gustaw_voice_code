@@ -486,7 +486,7 @@ Principles:
 | PRE_SPEECH_AUDIO | 300 | ms | — | Audio kept before the first speech |
 | POST_SPEECH_AUDIO | 150 | ms | client `segmenter.post_speech_ms` | Audio kept after the last speech |
 | TRANSCRIPTION_MODEL | `whisper-turbo-parakeet-combo` | — | client `transcription.model` | Configuration ID or alias of the audio service for each utterance |
-| VOCABULARY_PROMPT | `Claude, Claude Code, Cloud, Cowork, GitHub, GitHub Actions, README, commit, push, force push, pull request, branch, main, merge, rebase, pytest, traceback, fixture, Docker, Python, YAML, JSON, API, SDK.` | — | client `transcription.vocabulary_prompt` | Words that the audio service gets as the prompt of each utterance |
+| VOCABULARY_PROMPT | `Claude, Claude Code, Cloud, Cowork, GitHub, GitHub Actions, issue, README, commit, push, force push, pull request, branch, main, merge, rebase, pytest, traceback, fixture, Docker, Python, YAML, JSON, API, SDK.` | — | client `transcription.vocabulary_prompt` | Words that the audio service gets as the prompt of each utterance |
 | GUARD_ENABLED | false | — | client `guard.enabled` | Guard on or off |
 | GUARD_PHRASE | `do it` | — | client `guard.phrase` | The phrase that must end a spoken command |
 | DELIVERY_TIMEOUT | 30 | s | — | Maximum time to deliver a command to the current agent |

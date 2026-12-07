@@ -35,7 +35,7 @@ language:
 transcription:                 # the audio service
   service_url: http://127.0.0.1:38445   # AUDIO_SERVICE_URL
   model: whisper-turbo-parakeet-combo   # TRANSCRIPTION_MODEL: a configuration ID or an alias of the audio service
-  vocabulary_prompt: "Claude, Claude Code, Cloud, Cowork, GitHub, GitHub Actions, README, commit, push, force push, pull request, branch, main, merge, rebase, pytest, traceback, fixture, Docker, Python, YAML, JSON, API, SDK."
+  vocabulary_prompt: "Claude, Claude Code, Cloud, Cowork, GitHub, GitHub Actions, issue, README, commit, push, force push, pull request, branch, main, merge, rebase, pytest, traceback, fixture, Docker, Python, YAML, JSON, API, SDK."
 
 vad:
   model: silero_vad            # a name in "models"
