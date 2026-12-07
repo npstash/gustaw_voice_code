@@ -20,7 +20,7 @@ from gustaw_agent_broker_client import (LogEvent, NoticeEvent, NoticeKind, Reply
                                         StatusEvent)
 
 from gustaw_voice_code_voice_client import config as cfg
-from gustaw_voice_code_voice_client import downloader, gitinfo, guard, logs, settings, sounds, vault
+from gustaw_voice_code_voice_client import downloader, gitinfo, guard, logs, multilingual, settings, sounds, vault
 from gustaw_voice_code_voice_client.agent_client import AgentClient, DeliveryFailed, Event
 from gustaw_voice_code_voice_client.engines import PiperVoices, SileroVad, VadStream, VoiceSynthesizer
 from gustaw_voice_code_voice_client.feedback import Feedback, SpeechChannel, message
@@ -81,6 +81,7 @@ class VoiceClient:
             self.values.get_str("transcription.service_url"), self.values.get_str("transcription.model"),
             self.values.get_str("transcription.vocabulary_prompt"))
         self.voices: VoiceSynthesizer = PiperVoices()
+        self.words: multilingual.WordFrequency = multilingual.WordfreqFrequency(LANGUAGES)
         self.vad = SileroVad(self.plan.file(self.plan.vad_name(), ".onnx"),
                              self.values.get_float("segmenter.vad_threshold"))
         self.started = time.monotonic()
@@ -122,6 +123,7 @@ class VoiceClient:
         started = time.monotonic()
         self.transcriber.load()
         self.voices.load({lang: self.plan.file(self.plan.voice_name(lang), ".onnx") for lang in LANGUAGES})
+        self.words.load()
         self.vad.load()
         log_watchdog.info("All models loaded in %.1f s", time.monotonic() - started)
 
@@ -195,7 +197,18 @@ class VoiceClient:
     async def _synthesize(self, text: str, language: str) -> Pcm:
         if language not in self.voices.languages():
             language = next(iter(self.voices.languages()), language)
-        return await asyncio.to_thread(self.voices.speak, text, language)
+        method = self.values.get(f"feedback.multilingual.{language}", "none")
+        return await asyncio.to_thread(self._speak_sentence, text, language, str(method))
+
+    def _speak_sentence(self, text: str, language: str, method: str) -> Pcm:
+        """The speech of one sentence. Parts in another language use MULTILINGUAL_METHOD (REQ-154)."""
+        if method != "none":
+            parts = multilingual.spans(text, language, self.voices.languages(), self.words)
+            if any(part.language != language for part in parts):
+                log_feedback.debug("Mixed languages (%s, %s): %s", language, method,
+                                   " | ".join(f"{p.language}:{p.text.strip()}" for p in parts if p.text.strip()))
+                return self.voices.speak_spans(parts, language, method)
+        return self.voices.speak(text, language)
 
     def _set_language(self, language: str) -> None:
         """The current language: the language of the last reply."""

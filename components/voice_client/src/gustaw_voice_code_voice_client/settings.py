@@ -9,6 +9,7 @@ from pathlib import Path
 from gustaw_voice_code_voice_client import config as cfg
 from gustaw_voice_code_voice_client.agent_client import AgentSettings
 from gustaw_voice_code_voice_client.jsontypes import JsonValue
+from gustaw_voice_code_voice_client.multilingual import METHODS
 from gustaw_voice_code_voice_client.vault import resolve_path
 
 PROJECT = Path(__file__).resolve().parents[2]
@@ -40,6 +41,7 @@ LIVE_PREFIXES = (
     "feedback.narration_interval_s",
     "outputs.",
     "feedback.status_cooldown_s",
+    "feedback.multilingual.",
     "logging.levels.",
 )
 
@@ -116,6 +118,7 @@ VALIDATORS: dict[str, cfg.Validator] = {
     "vad.model": _model_name,
     "feedback.voices.en": _model_name,
     "feedback.voices.pl": _model_name,
+    **{f"feedback.multilingual.{lang}": cfg.one_of(*METHODS) for lang in LANGUAGES},
     "feedback.narration_interval_s": cfg.number_range(1),
     "feedback.status_cooldown_s": cfg.number_range(0),
     "outputs.voice.gap_s": cfg.number_range(0, 10),

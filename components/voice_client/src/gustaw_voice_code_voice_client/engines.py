@@ -5,9 +5,10 @@ memory. The libraries are imported only here.
 """
 from __future__ import annotations
 
+import re
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -19,6 +20,7 @@ if TYPE_CHECKING:   # the libraries load when an engine loads
 
 from gustaw_voice_code_voice_client import logs
 
+from .multilingual import Span
 from .pcm import Pcm, from_float
 
 feedback_log = logs.get("feedback")
@@ -37,6 +39,18 @@ class VoiceSynthesizer(Protocol):
     def languages(self) -> set[str]: ...
 
     def speak(self, text: str, language: str) -> Pcm: ...
+
+    def speak_spans(self, spans: Sequence[Span], language: str, method: str) -> Pcm:
+        """Speak one sentence of the language ``language`` with parts in other languages (REQ-154).
+
+        ``split``: each span with the voice of its language. ``phonemes``: the voice of the sentence,
+        each span with the pronunciation rules of its language. Other methods: the voice of the sentence only.
+        """
+        ...
+
+
+_WORD_CHAR = re.compile(r"\w")
+_PHONEME_END = ".,;:!?¡¿…"
 
 
 class PiperVoices:
@@ -59,13 +73,80 @@ class PiperVoices:
     def speak(self, text: str, language: str) -> Pcm:
         """Return mono PCM at the rate of the voice for the text (one sentence)."""
         with self._lock:
-            voice = self._voices[language]
-            chunks = list(voice.synthesize(text))
-        if not chunks:
-            return Pcm(b"", 16000)
-        rate = chunks[0].sample_rate
-        samples = np.concatenate([c.audio_float_array for c in chunks]).astype(np.float32)
+            samples, rate = self._synthesize(text, language)
         return from_float(samples, rate)
+
+    def speak_spans(self, spans: Sequence[Span], language: str, method: str) -> Pcm:
+        with self._lock:
+            if method == "split":
+                samples, rate = self._split(spans, language)
+            elif method == "phonemes":
+                samples, rate = self._synthesize(self._phoneme_text(spans, language), language)
+            else:
+                samples, rate = self._synthesize("".join(s.text for s in spans), language)
+        return from_float(samples, rate)
+
+    def _synthesize(self, text: str, language: str) -> tuple[np.ndarray, int]:
+        """Float samples and the rate. Call it with the lock."""
+        voice = self._voices[language]
+        chunks = list(voice.synthesize(text))
+        rate = int(voice.config.sample_rate)
+        if not chunks:
+            return np.zeros(0, dtype=np.float32), rate
+        return np.concatenate([c.audio_float_array for c in chunks]).astype(np.float32), rate
+
+    def _split(self, spans: Sequence[Span], language: str) -> tuple[np.ndarray, int]:
+        """Each span with the voice of its language, at the rate of the voice of the sentence."""
+        rate = int(self._voices[language].config.sample_rate)
+        parts: list[np.ndarray] = []
+        for span in spans:
+            if not _WORD_CHAR.search(span.text):
+                continue                    # only spaces or punctuation: no speech
+            span_language = span.language if span.language in self._voices else language
+            samples, span_rate = self._synthesize(span.text.strip(), span_language)
+            parts.append(_trim(_resample(samples, span_rate, rate), rate))
+        if not parts:
+            return np.zeros(0, dtype=np.float32), rate
+        return np.concatenate(parts), rate
+
+    def _phoneme_text(self, spans: Sequence[Span], language: str) -> str:
+        """The sentence for the voice of ``language``: each span of another language as raw phonemes.
+
+        The voice of the span language makes the phonemes with its espeak rules. Piper reads
+        ``[[ phonemes ]]`` in a text as phonemes.
+        """
+        text = ""
+        for span in spans:
+            voice = self._voices.get(span.language)
+            if span.language == language or voice is None:
+                text += span.text
+                continue
+            phonemes = "".join("".join(sentence) for sentence in voice.phonemize(span.text))
+            phonemes = phonemes.strip().strip(_PHONEME_END).strip()
+            text += f"[[ {phonemes} ]]" if phonemes else span.text
+        return text
+
+
+SPLIT_SILENCE_LEVEL = 0.01    # samples below this level at the ends of a span are silence
+SPLIT_PAD_S = 0.04            # silence kept at each end of a span
+
+
+def _trim(samples: np.ndarray, rate: int) -> np.ndarray:
+    """Cut the silence at the ends of a span to SPLIT_PAD_S, so that the spans join without long pauses."""
+    loud = np.flatnonzero(np.abs(samples) >= SPLIT_SILENCE_LEVEL)
+    if not len(loud):
+        return samples
+    pad = int(SPLIT_PAD_S * rate)
+    return samples[max(0, int(loud[0]) - pad):min(len(samples), int(loud[-1]) + 1 + pad)]
+
+
+def _resample(samples: np.ndarray, rate: int, target: int) -> np.ndarray:
+    """Linear resampling of mono float samples. The voices of one system usually have one rate."""
+    if rate == target or not len(samples):
+        return samples
+    count = max(1, round(len(samples) * target / rate))
+    positions = np.linspace(0, len(samples) - 1, count)
+    return np.interp(positions, np.arange(len(samples)), samples).astype(np.float32)
 
 
 class SileroVad:

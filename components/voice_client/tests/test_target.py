@@ -27,6 +27,7 @@ from gustaw_voice_code_voice_client.jsontypes import JsonValue  # noqa: E402
 from gustaw_voice_code_voice_client import settings  # noqa: E402
 from gustaw_voice_code_voice_client.engines import PiperVoices, SileroVad  # noqa: E402
 from gustaw_voice_code_voice_client.feedback import sentences  # noqa: E402
+from gustaw_voice_code_voice_client.multilingual import WordfreqFrequency, spans  # noqa: E402
 from gustaw_voice_code_voice_client.plan import LANGUAGES, ModelPlan  # noqa: E402
 from gustaw_voice_code_voice_client.segmenter import FRAME_BYTES, Segmenter, Utterance  # noqa: E402
 from gustaw_voice_code_voice_client.transcriber import AudioServiceTranscriber, Transcript  # noqa: E402
@@ -186,6 +187,35 @@ def test_qas_002_reply_to_speech(engines: Engines, language: str) -> None:
     median = sorted(times)[2]
     record(f"QAS-002 {language}", {"first_sentence_words": len(first.split()), "median_s": round(median, 3),
                                    "max_s": round(max(times), 3)})
+    assert median <= REPLY_TO_SPEECH_MAX
+
+
+# A first sentence with parts in the other language (QAS-002, REQ-154).
+MIXED = {
+    "en": "I sent the summary to Paweł Wiśniewski, and the meeting is at Plac Grzybowski in Łódź on Monday.",
+    "pl": ("Testy w GitHub Actions przeszły, a pull request jest zmergowany do main, "
+           "więc plik README i konfiguracja Docker Compose są gotowe."),
+}
+
+
+@pytest.mark.target_machine
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_qas_002_mixed_reply_to_speech(engines: Engines, language: str) -> None:
+    voices = engines.voices
+    words = WordfreqFrequency(LANGUAGES)
+    words.load()
+    method = engines.conf.get_str(f"feedback.multilingual.{language}")
+    parts = spans(MIXED[language], language, voices.languages(), words)
+    assert any(part.language != language for part in parts)
+    assert voices.speak_spans(parts, language, method).data            # warm-up
+    times: list[float] = []
+    for _ in range(5):
+        started = time.monotonic()
+        voices.speak_spans(spans(MIXED[language], language, voices.languages(), words), language, method)
+        times.append(time.monotonic() - started)
+    median = sorted(times)[2]
+    record(f"QAS-002 mixed {language}", {"method": method, "spans": len(parts), "median_s": round(median, 3),
+                                         "max_s": round(max(times), 3)})
     assert median <= REPLY_TO_SPEECH_MAX
 
 

@@ -116,6 +116,7 @@ flowchart TD
         OWN["owner check"]
         GRD["guard"]
         ENG["engines<br/><i>Piper, Silero</i>"]
+        ML["multilingual<br/><i>wordfreq</i>"]
         FB["feedback"]
         SND["sounds"]
         PLAN["plan"]
@@ -135,6 +136,7 @@ flowchart TD
     PIPE --> GRD
     PIPE --> FB
     PIPE --> AC
+    PIPE --> ML
     SEG --> ENG
     FB --> ENG
     FB --> SND
@@ -151,7 +153,8 @@ flowchart TD
 | `segmenter` | A helper that a front end calls. A provider, selected by SEGMENTER_PROVIDER (`silero`). Finds the start and the end of each utterance in 16 kHz mono PCM (REQ-015, REQ-016, REQ-145). Cuts the audio after the last speech. One segmenter for each speaker. |
 | `transcriber` | Sends each utterance to the audio service with HTTP (REQ-020, REQ-022, REQ-023). Behind the interface `Transcriber`; tests give a fake. |
 | owner check | When OWNER_FILTER_ENABLED (false) is true, accepts a spoken command only from OWNER_IDENTITY (empty) (REQ-143). |
-| `engines` | Piper (speech) and Silero (voice activity detection), each behind an interface. Loads all models at start (REQ-006). |
+| `engines` | Piper (speech) and Silero (voice activity detection), each behind an interface. Loads all models at start (REQ-006). Speaks a sentence with parts in other languages (REQ-154). |
+| `multilingual` | Finds the parts of a sentence in another language, by the word frequencies of each language (REQ-154). Behind the interface `WordFrequency`; tests give a fake. |
 | `guard` | Checks and removes the guard phrase (REQ-021). |
 | `feedback` | Spoken output sentence by sentence, status cues and spoken messages (REQ-033 to REQ-044). Gives the speech to the front end. |
 | `sounds` | Makes sounds 1, 2 and 3 in code. |
@@ -188,6 +191,16 @@ Speech output:
 - Engine: Piper (ONNX, onnxruntime, CPU). One medium voice for each language, both in memory.
 - `feedback` cuts a text into sentences. It makes the speech of the first sentence, gives it to the front end, and makes the speech of the next sentence while one plays (REQ-034). The output lock stays with one text until its last sentence ends.
 - The speech and the sounds are mono PCM with the sample rate of their source. The API gives the sample rate with each audio.
+
+Parts in another language (REQ-154):
+
+- The pipeline gives each sentence and the language of its output to `multilingual`, unless the MULTILINGUAL_METHOD of the language is `none`.
+- `multilingual` gives each word a language. A word is in another language when its Zipf frequency there is at least FOREIGN_MARGIN (1.0) higher than in the language of the sentence. The frequencies come from `wordfreq`.
+- An identifier is English: a word with `_`, `/` or `.` inside, a CamelCase word, or a word with letters and digits. A word that no language knows, a number and a word of one letter keep the language of the sentence.
+- Neighbouring words of one other language make one part. The punctuation stays in the language of the sentence.
+- A sentence with no part in another language is spoken as before.
+- `split`: Piper speaks each part with the voice of its language. `engines` cuts the silence at the ends of each part to SPLIT_PAD (40 ms) and joins the parts at the sample rate of the voice of the sentence.
+- `phonemes`: the voice of the part language makes the phonemes of the part with its espeak rules. The voice of the sentence speaks the sentence, with the part as raw phonemes (`[[ ]]` of Piper). The voices of Piper share one phoneme set.
 
 ### 5.2 discord_bot
 
@@ -376,7 +389,8 @@ The API of voice_client is the only entry of a front end. It has no Discord depe
 | `segmenter` | Feed audio, check time; returns an utterance | front end, through the API |
 | `transcriber` | Utterance in; text and the detected language out; on request, the speaker identity | pipeline |
 | owner check | Accept or reject a transcription result | pipeline |
-| `engines` | Voices and voice activity detection | `feedback`, `segmenter` |
+| `engines` | Voices and voice activity detection; speech of a sentence with parts in other languages | `feedback`, `segmenter` |
+| `multilingual` | Sentence and its language in; parts with their languages out | pipeline |
 | `guard` | Apply the guard phrase to a text | pipeline |
 | `feedback` | Say a text sentence by sentence or a message key; a sound; status cues | pipeline |
 | `sounds` | PCM of sounds 1, 2 and 3 | API, `feedback` |
@@ -555,7 +569,7 @@ sequenceDiagram
 | --- | --- | --- |
 | Bot state | memory | Listening, Working or Speaking |
 | Latest status | memory | The last `status` event |
-| Loaded models | memory | The Piper voice of each language, the Silero model |
+| Loaded models | memory | The Piper voice of each language, the word frequencies of each language, the Silero model |
 | Log buffer | memory | Up to LOG_BUFFER_LINES (500) lines that wait for the log channel, and the counts of the dropped lines |
 | Current agent | state file | The name of the current agent |
 | Session IDs | state file | One session ID for each agent |
@@ -617,7 +631,7 @@ At start, the process merges the default files of both components. The local val
 | `language` | voice_client | SUPPORTED_LANGUAGES (`en`, `pl`), DEFAULT_LANGUAGE (`en`) |
 | `transcription` | voice_client | AUDIO_SERVICE_URL (`http://127.0.0.1:38445`), TRANSCRIPTION_MODEL (`whisper-turbo-parakeet-combo`), VOCABULARY_PROMPT |
 | `vad` | voice_client | The Silero model |
-| `feedback` | voice_client | The Piper voice of each language, NARRATION_INTERVAL (6 s), STATUS_COOLDOWN (10 s) |
+| `feedback` | voice_client | The Piper voice of each language, MULTILINGUAL_METHOD of each language, NARRATION_INTERVAL (6 s), STATUS_COOLDOWN (10 s) |
 | `outputs` | voice_client | OUTPUT_GAP of each output channel, by channel ID: `voice` (1 s), `text` (0 s) |
 | `logging` | voice_client | The level of each component of both components: LOG_LEVEL (INFO). It selects the lines that go to the log channel. |
 | `models` | voice_client | Each model: a Hugging Face repository with a fixed revision and an optional list of its files, or a list of file URLs with SHA-256 |
@@ -724,6 +738,7 @@ The host folders are the XDG folders of the process user. The secrets of a host 
 | `py-cord` (archive of pull request 3159) | Voice client | Discord and DAVE voice receive. Needs `davey`, `PyNaCl` and `libopus0`. `install_pycord.py` installs it. |
 | `davey` | Voice client | DAVE encryption |
 | `piper-tts` (with `onnxruntime`) | Voice client | Speech |
+| `wordfreq` | Voice client | Word frequencies of each language: the parts in another language (REQ-154) |
 | `onnxruntime` | Voice client | Silero VAD |
 | `soxr`, `numpy` | Voice client | Resampling |
 | Client library of the Agent Broker | Voice client | Broker client and session client. From the folder of the Agent Broker that `dependencies.txt` gives. |
@@ -777,4 +792,6 @@ The open issues are in the [GitHub issues](https://github.com/npstash/gustaw_voi
 | VAULTKEEPER | empty | — | client `credentials.vaultkeeper` | The socket of the daemon vaultkeeper, e.g. `/run/gustaw/vaultkeeper.sock`. With VAULT: the secrets come from vaultkeeper |
 | VAD_FRAME | 32 | ms | — | Frame length of Silero VAD at 16 kHz (512 samples) |
 | VAD_THRESHOLD | 0.5 | — | client `segmenter.vad_threshold` | Minimum speech probability of a speech frame: 0.1 to 0.9 |
+| FOREIGN_MARGIN | 1.0 | Zipf | — | Minimum difference of the word frequency that puts a word into another language (REQ-154) |
+| SPLIT_PAD | 40 | ms | — | Silence kept at each end of a part of the method `split` |
 | EXTRA_APT_PACKAGES | (none) | — | host `.env` file: `EXTRA_APT_PACKAGES` | More Ubuntu packages for the server image |

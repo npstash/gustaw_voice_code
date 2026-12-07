@@ -23,7 +23,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 #### REQ-006 — Models in memory
 
 - **Trigger:** The voice client starts.
-- **Basic Flow:** The voice client shall load all its models before it joins the voice channel: the voice of each language in SUPPORTED_LANGUAGES (`en`, `pl`) and the voice activity detection model. It shall keep them in memory and never load a model on demand.
+- **Basic Flow:** The voice client shall load all its models before it joins the voice channel: the voice of each language in SUPPORTED_LANGUAGES (`en`, `pl`), the word frequencies of each language (REQ-154) and the voice activity detection model. It shall keep them in memory and never load a model on demand.
 
 #### REQ-007 — Language of speech
 
@@ -156,6 +156,15 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 #### REQ-034 — Speech of a long text
 
 - **Basic Flow:** The voice client shall start to speak a text when the speech of its first sentence is ready. It shall make the speech of each next sentence while it speaks the sentence before. It shall not cut a sentence into parts.
+
+#### REQ-154 — Parts in another language
+
+- **Basic Flow:** The voice client shall find the words of a spoken sentence that are in another language of SUPPORTED_LANGUAGES (`en`, `pl`). It shall speak them with the MULTILINGUAL_METHOD of the language of the sentence:
+  - `split`: each part with the voice of its language.
+  - `phonemes`: the voice of the language of the sentence, each part with the pronunciation rules of its language.
+  - `none`: the voice of the language of the sentence, with its own pronunciation rules.
+- The language of the sentence is the language of the output (REQ-033, REQ-037, REQ-044). This applies to each spoken output: replies, notices, status cues and messages.
+- A change of MULTILINGUAL_METHOD applies at once.
 
 #### REQ-037 — Status cues
 
@@ -495,6 +504,8 @@ Principles:
 | OUTPUT_GAP (voice) | 1 | s | client `outputs.voice.gap_s` | Shortest pause from the end of a spoken output to the start of the next |
 | OUTPUT_GAP (text) | 0 | s | client `outputs.text.gap_s` | Shortest pause from the end of a text in the text channel to the start of the next |
 | STATUS_COOLDOWN | 10 | s | client `feedback.status_cooldown_s` | Minimum time between two status cues on demand |
+| MULTILINGUAL_METHOD (en) | `split` | — | client `feedback.multilingual.en` | Speech of the parts in another language in an English sentence: `split`, `phonemes` or `none` |
+| MULTILINGUAL_METHOD (pl) | `phonemes` | — | client `feedback.multilingual.pl` | Speech of the parts in another language in a Polish sentence: `split`, `phonemes` or `none` |
 | TYPED_MODE | `text` | — | client `discord.typed_mode` | Mode of a typed command |
 | DISCORD_MESSAGE_MAX | 2000 | characters | — | Maximum length of one Discord message |
 | RESTART_EXIT_CODE | 3 | — | — | Exit code that requests a restart |

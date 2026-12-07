@@ -23,6 +23,7 @@ from gustaw_voice_code_discord_bot import settings as bot_settings  # noqa: E402
 from gustaw_voice_code_voice_client import client as client_module  # noqa: E402
 from gustaw_voice_code_voice_client import logs, settings, sounds  # noqa: E402
 from gustaw_voice_code_voice_client.jsontypes import JsonObject, JsonValue  # noqa: E402
+from gustaw_voice_code_voice_client.multilingual import Span  # noqa: E402
 from gustaw_voice_code_voice_client.outputs import Output, OutputKind  # noqa: E402
 from gustaw_voice_code_voice_client.pcm import Pcm  # noqa: E402
 from gustaw_voice_code_voice_client.segmenter import Utterance  # noqa: E402
@@ -45,6 +46,19 @@ class FakeVoices:
 
     def speak(self, text: str, language: str) -> Pcm:
         return Pcm(f"{language}|{text}".encode(), 22050)
+
+    def speak_spans(self, spans: Sequence[Span], language: str, method: str) -> Pcm:
+        return self.speak("".join(s.text for s in spans), language)
+
+
+class FakeWords:
+    """Word frequencies of the test: each word is unknown, so each sentence has one language."""
+
+    def load(self) -> None:
+        pass
+
+    def zipf(self, word: str, language: str) -> float:
+        return 0.0
 
 
 class FakeTranscriber:
@@ -102,6 +116,7 @@ async def make(tmp_path: Path, **changes: JsonValue) -> tuple[RigBot, ScriptedBr
     chat = SimpleNamespace(id=TEXT_CHANNEL, send=post)
     setattr(bot, "bot", SimpleNamespace(user=SimpleNamespace(id=999), guilds=[], get_channel={TEXT_CHANNEL: chat}.get))
     bot.voice.voices = FakeVoices()
+    bot.voice.words = FakeWords()
     bot.voice.transcriber = FakeTranscriber()
     await bot.voice.start()
     await bot.voice.agents.wait_state(lambda s: s is not None, 5)
