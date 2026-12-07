@@ -327,7 +327,7 @@ class AgentClient:
         elif isinstance(event, ReplyEvent):
             log.info("Reply of %s (%s): %s", event.agent, event.language, event.message)
         elif isinstance(event, NoticeEvent):
-            log.info("Notice of %s (%s): %s", event.agent, event.kind, event.text)
+            log.info("Notice of %s (%s, %s): %s", event.agent, event.kind, event.language, event.text)
 
     async def _set_state(self, state: SessionState | None) -> None:
         async with self._state_changed:

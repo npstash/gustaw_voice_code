@@ -24,6 +24,7 @@ from gustaw_voice_code_voice_client import downloader, gitinfo, guard, logs, set
 from gustaw_voice_code_voice_client.agent_client import AgentClient, DeliveryFailed, Event
 from gustaw_voice_code_voice_client.engines import PiperVoices, SileroVad, VadStream, VoiceSynthesizer
 from gustaw_voice_code_voice_client.feedback import Feedback, SpeechChannel, message
+from gustaw_voice_code_voice_client.jsontypes import JsonObject
 from gustaw_voice_code_voice_client.outputs import OutputChannel, OutputKind, Outputs
 from gustaw_voice_code_voice_client.pcm import Pcm
 from gustaw_voice_code_voice_client.plan import LANGUAGES, ModelPlan
@@ -110,6 +111,7 @@ class VoiceClient:
         self.state = LISTENING
         self._current: tuple[str, str] | None = None     # (command ID, text)
         self._unreachable_spoken = False
+        self._to_listening: asyncio.Task[None] | None = None    # sound 1, then the state Listening
         self._delivering = 0                 # commands in delivery
         self._tasks: list[asyncio.Task[None]] = []
 
@@ -141,21 +143,35 @@ class VoiceClient:
         """The session of the current agent reports working."""
         return self.agents.state == SessionState.WORKING
 
-    def _update_state(self) -> None:
+    def _wanted_state(self) -> str:
         if self._speaking:
-            new = SPEAKING
-        elif self._pipeline_busy or self._agent_working:
-            new = WORKING
-        else:
-            new = LISTENING
+            return SPEAKING
+        if self._pipeline_busy or self._agent_working:
+            return WORKING
+        return LISTENING
+
+    def _update_state(self) -> None:
+        new = self._wanted_state()
         if new == self.state:
             return
+        if new == LISTENING:
+            # Sound 1 plays first: the voice client listens only after it.
+            if self._to_listening is None or self._to_listening.done():
+                self._to_listening = asyncio.get_running_loop().create_task(self._listen_after_sound())
+            return
+        self._set_state(new)
+
+    def _set_state(self, new: str) -> None:
         old, self.state = self.state, new
         log_feedback.debug("State %s -> %s", old, new)
         if new == LISTENING:
             self.reset_segmenters()
-            asyncio.get_running_loop().create_task(self.feedback.sound(sounds.listen_sound()))
         self.front.on_state(new)
+
+    async def _listen_after_sound(self) -> None:
+        await self.feedback.sound(sounds.listen_sound())
+        if self._wanted_state() == LISTENING and self.state != LISTENING:
+            self._set_state(LISTENING)
 
     async def listen_sound(self) -> None:
         """Play sound 1: the voice client listens."""
@@ -352,7 +368,10 @@ class VoiceClient:
                 self._update_state()
         elif isinstance(event, StatusEvent):
             if current:
-                self.feedback.on_status({"kind": event.kind.value, "text": event.text})
+                status: JsonObject = {"kind": event.kind.value, "text": event.text}
+                if event.language is not None:
+                    status["language"] = event.language     # the language of the text, from the broker
+                self.feedback.on_status(status)
         elif isinstance(event, ReplyEvent):
             asyncio.get_running_loop().create_task(self._speak_reply(event))
         elif isinstance(event, LogEvent):

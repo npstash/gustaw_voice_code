@@ -20,7 +20,7 @@ agents:
 
 segmenter:
   vad_threshold: 0.5           # minimum speech probability of a frame, 0.1-0.9
-  silence_timeout_ms: 2500     # time without speech, or without packets, that ends an utterance
+  silence_timeout_ms: 2000     # time without speech, or without packets, that ends an utterance
   post_speech_ms: 150          # audio kept after the last speech
   min_utterance_ms: 500        # speech only, without the silence at the end
   max_utterance_ms: 90000      # safety limit
@@ -35,7 +35,7 @@ language:
 transcription:                 # the audio service
   service_url: http://127.0.0.1:38445   # AUDIO_SERVICE_URL
   model: whisper-turbo-parakeet-combo   # TRANSCRIPTION_MODEL: a configuration ID or an alias of the audio service
-  vocabulary_prompt: "Claude, Claude Code, Cloud, Cowork, GitHub, GitHub Actions, README, commit, push, force push, pull request, branch, main, merge, rebase, pytest, traceback, fixture, Docker, Python, YAML, JSON, API, SDK."
+  vocabulary_prompt: "Claude, Claude Code, Cloud, Cowork, GitHub, GitHub Actions, issue, README, commit, push, force push, pull request, branch, main, merge, rebase, pytest, traceback, fixture, Docker, Python, YAML, JSON, API, SDK."
 
 vad:
   model: silero_vad            # a name in "models"
@@ -49,9 +49,9 @@ feedback:
 
 outputs:                       # the output channels, by channel ID
   voice:                       # the speech of the voice client
-    gap_s: 1.5                 # OUTPUT_GAP: the shortest pause between the end of an output and the start of the next
+    gap_s: 1.0                 # OUTPUT_GAP: the shortest pause between the end of an output and the start of the next
   text:                        # the text channel of the front end (discord_bot)
-    gap_s: 0
+    gap_s: 0.0
 
 logging:
   levels:

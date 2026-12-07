@@ -58,7 +58,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 - **Basic Flow:**
   1. The voice client shall keep PRE_SPEECH_AUDIO (300 ms) of audio before the first speech of an utterance.
-  2. The voice client shall end the utterance at the first of these events: no speech for SILENCE_TIMEOUT (2500 ms), or a length of MAX_UTTERANCE (90000 ms). Time without audio packets counts as time without speech. The MAX_UTTERANCE (90000 ms) time starts at the first speech after a pause.
+  2. The voice client shall end the utterance at the first of these events: no speech for SILENCE_TIMEOUT (2000 ms), or a length of MAX_UTTERANCE (90000 ms). Time without audio packets counts as time without speech. The MAX_UTTERANCE (90000 ms) time starts at the first speech after a pause.
   3. The voice client shall cut the audio of the utterance POST_SPEECH_AUDIO (150 ms) after the last speech.
   4. The voice client shall start the next utterance with a new time.
 - **Alternative Flow:**
@@ -128,7 +128,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 #### REQ-029 — Sound at the start of listening
 
 - **Trigger:** The voice client starts to listen.
-- **Basic Flow:** The voice client shall play sound 1.
+- **Basic Flow:** The voice client shall play sound 1. It shall start to capture an utterance only after the end of sound 1.
 
 #### REQ-030 — Sound at the end of an utterance
 
@@ -150,7 +150,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 - **Basic Flow:** The voice client shall speak the full reply or notice in the language that the Agent Broker gives. It shall not shorten a reply. This applies also to commands from other clients. The language of a reply or a background result becomes the current language.
 - **Alternative Flow:**
   - A status cue plays when a reply comes → the voice client speaks the reply after the cue ends.
-  - Another spoken output ended a short time before → the voice client starts the next spoken output no earlier than OUTPUT_GAP (1.5 s) after the end of the earlier one. This applies to each spoken output: replies, notices, messages, status cues and sounds.
+  - Another spoken output ended a short time before → the voice client starts the next spoken output no earlier than OUTPUT_GAP (1 s) after the end of the earlier one. This applies to each spoken output: replies, notices, messages, status cues and sounds.
   - The voice client is not in the voice channel → the voice client speaks nothing and keeps no replies or notices for later.
 
 #### REQ-034 — Speech of a long text
@@ -160,7 +160,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 #### REQ-037 — Status cues
 
 - **Pre-condition:** The agent works.
-- **Basic Flow:** The voice client shall speak the latest status every NARRATION_INTERVAL (6 s). It shall not speak older statuses. Each status cue starts the NARRATION_INTERVAL (6 s) again. A log event of level ERROR from the current agent is a status for the cues. The voice client shall never speak log events of other levels.
+- **Basic Flow:** The voice client shall speak the latest status every NARRATION_INTERVAL (6 s), in the language that the Agent Broker gives for it. It shall not speak older statuses. Each status cue starts the NARRATION_INTERVAL (6 s) again. A log event of level ERROR from the current agent is a status for the cues. The voice client shall never speak log events of other levels.
 - **Alternative Flow:** The user speaks → the voice client speaks the latest status at once, without sound 1, a maximum of one time in STATUS_COOLDOWN (10 s).
 
 #### REQ-042 — Failure messages
@@ -480,19 +480,19 @@ Principles:
 | SUPPORTED_LANGUAGES | `en`, `pl` | — | client `language.supported` | Languages of the system |
 | DEFAULT_LANGUAGE | `en` | — | client `language.default` | Language at start |
 | ALLOWED_USERS | the owner | Discord user IDs | client `discord.allowed_user_ids` | Users that the voice client accepts; `*` for all |
-| SILENCE_TIMEOUT | 2500 | ms | client `segmenter.silence_timeout_ms` | Time without speech, or without audio packets, that ends an utterance |
+| SILENCE_TIMEOUT | 2000 | ms | client `segmenter.silence_timeout_ms` | Time without speech, or without audio packets, that ends an utterance |
 | MAX_UTTERANCE | 90000 | ms | client `segmenter.max_utterance_ms` | Maximum length of an utterance; a safety limit |
 | MIN_UTTERANCE | 500 | ms | client `segmenter.min_utterance_ms` | Minimum speech in an utterance |
 | PRE_SPEECH_AUDIO | 300 | ms | — | Audio kept before the first speech |
 | POST_SPEECH_AUDIO | 150 | ms | client `segmenter.post_speech_ms` | Audio kept after the last speech |
 | TRANSCRIPTION_MODEL | `whisper-turbo-parakeet-combo` | — | client `transcription.model` | Configuration ID or alias of the audio service for each utterance |
-| VOCABULARY_PROMPT | `Claude, Claude Code, Cloud, Cowork, GitHub, GitHub Actions, README, commit, push, force push, pull request, branch, main, merge, rebase, pytest, traceback, fixture, Docker, Python, YAML, JSON, API, SDK.` | — | client `transcription.vocabulary_prompt` | Words that the audio service gets as the prompt of each utterance |
+| VOCABULARY_PROMPT | `Claude, Claude Code, Cloud, Cowork, GitHub, GitHub Actions, issue, README, commit, push, force push, pull request, branch, main, merge, rebase, pytest, traceback, fixture, Docker, Python, YAML, JSON, API, SDK.` | — | client `transcription.vocabulary_prompt` | Words that the audio service gets as the prompt of each utterance |
 | GUARD_ENABLED | false | — | client `guard.enabled` | Guard on or off |
 | GUARD_PHRASE | `do it` | — | client `guard.phrase` | The phrase that must end a spoken command |
 | DELIVERY_TIMEOUT | 30 | s | — | Maximum time to deliver a command to the current agent |
 | DELIVERY_NOTICE_INTERVAL | 5 | s | — | Interval of the spoken notices while a command waits |
 | NARRATION_INTERVAL | 6 | s | client `feedback.narration_interval_s` | Interval of the automatic status cues |
-| OUTPUT_GAP (voice) | 1.5 | s | client `outputs.voice.gap_s` | Shortest pause from the end of a spoken output to the start of the next |
+| OUTPUT_GAP (voice) | 1 | s | client `outputs.voice.gap_s` | Shortest pause from the end of a spoken output to the start of the next |
 | OUTPUT_GAP (text) | 0 | s | client `outputs.text.gap_s` | Shortest pause from the end of a text in the text channel to the start of the next |
 | STATUS_COOLDOWN | 10 | s | client `feedback.status_cooldown_s` | Minimum time between two status cues on demand |
 | TYPED_MODE | `text` | — | client `discord.typed_mode` | Mode of a typed command |

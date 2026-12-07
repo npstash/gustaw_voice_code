@@ -172,6 +172,22 @@ def test_automatic_cues_speak_only_the_latest_status() -> None:
     assert played == ["en:editing b", "en:the API failed"]
 
 
+def test_a_cue_is_spoken_in_the_language_of_its_status() -> None:
+    async def scenario() -> list[str | tuple[str, str]]:
+        rec = Recorder()
+        fb = make_feedback(rec)
+        fb.working(True)
+        fb.on_status({"kind": "activity", "text": "Sprawdzam testy", "language": "pl"})
+        await asyncio.sleep(0.15)
+        fb.on_status({"kind": "error", "text": "the API failed"})     # no language: the current language
+        await asyncio.sleep(0.1)
+        fb.working(False)
+        await asyncio.sleep(0.15)
+        return rec.played
+
+    assert asyncio.run(scenario()) == ["pl:Sprawdzam testy", "en:the API failed"]
+
+
 def test_on_demand_cue_has_a_cooldown_and_resets_the_timer() -> None:
     async def scenario() -> tuple[bool, bool, list[str | tuple[str, str]], list[str | tuple[str, str]]]:
         rec = Recorder()

@@ -279,3 +279,8 @@
 - 20261207-04 Nestor 0966452c0142 A notice is spoken in the language of the Agent Broker; the language of a background result becomes the current language
 - 20261207-05 Opus-5.5 0966452c0142 The text channel accepts only replies and notices; messages of the voice client, status cues and sounds go only to the channel voice
 - 20261207-06 Opus-5.5 0966452c0142 The default of outputs.text.gap_s is in the configuration file of voice_client: a section is only in one default file
+- 20261207-07 Nestor a0fffeefa922 OUTPUT_GAP of the channel voice is 1 s
+- 20261207-08 Nestor a0fffeefa922 The voice client captures an utterance only after the end of sound 1
+- 20261207-09 Opus-5.5 a0fffeefa922 A status cue is spoken in the language that the Agent Broker gives for its status; an error status of a log line uses the current language
+- 20261207-10 Opus-5.5 a0fffeefa922 A change of the voice state of a user in the same channel, e.g. mute, is no join and no leave
+- 20261207-11 Nestor a0fffeefa922 SILENCE_TIMEOUT is 2000 ms

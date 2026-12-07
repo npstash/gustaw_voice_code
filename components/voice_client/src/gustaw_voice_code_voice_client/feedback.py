@@ -174,10 +174,11 @@ class Feedback:
         cue = status["text"]
         if not isinstance(cue, str):
             return
+        language = status.get("language")
         log.debug("Status cue (%s): %s", why, cue)
         self._cueing = True
         try:
-            await self.say(cue, kind=OutputKind.CUE)
+            await self.say(cue, language if isinstance(language, str) else None, kind=OutputKind.CUE)
         finally:
             self._cueing = False
 
