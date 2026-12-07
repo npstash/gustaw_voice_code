@@ -49,9 +49,9 @@ feedback:
 
 outputs:                       # the output channels, by channel ID
   voice:                       # the speech of the voice client
-    gap_s: 1.5                 # OUTPUT_GAP: the shortest pause between the end of an output and the start of the next
+    gap_s: 1.0                 # OUTPUT_GAP: the shortest pause between the end of an output and the start of the next
   text:                        # the text channel of the front end (discord_bot)
-    gap_s: 0
+    gap_s: 0.0
 
 logging:
   levels:

@@ -303,6 +303,8 @@ class VoiceBot:
         changed = {c.id for c in (before.channel, after.channel) if c is not None}
         if target not in changed:
             return
+        if before.channel is not None and after.channel is not None and before.channel.id == after.channel.id:
+            return      # the same channel: e.g. mute, deafen or a stream; no join and no leave
         channel = after.channel if after.channel is not None and after.channel.id == target else before.channel
         log_capture.info("User %s %s the voice channel", member.id,
                          "joined" if after.channel is not None and after.channel.id == target else "left")

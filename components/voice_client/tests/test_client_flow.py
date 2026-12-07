@@ -90,10 +90,12 @@ class FakeFront:
         self.rates: list[int] = []
         self.text = FakeText()
         self.states: list[str] = []
+        self.timeline: list[str] = []      # the spoken texts and sounds and the states, in order
         self.agent_logs: list[LogEvent] = []
 
     async def play(self, pcm: Pcm) -> None:
         self.spoken.append(pcm.data.decode() if pcm.data[:3] in (b"en|", b"pl|") else self.names[pcm.data])
+        self.timeline.append(self.spoken[-1])
         self.rates.append(pcm.rate)
         await asyncio.sleep(0.005)
 
@@ -106,6 +108,7 @@ class FakeFront:
 
     def on_state(self, state: str) -> None:
         self.states.append(state)
+        self.timeline.append(state)
 
     def on_agent_log(self, event: LogEvent) -> None:
         self.agent_logs.append(event)
@@ -128,7 +131,7 @@ def said(spoken: list[str], text: str, language: str = "en") -> bool:
 
 def script(command_id: str, text: str, mode: str) -> list[tuple[str, JsonObject]]:
     language = "pl" if "polsku" in text else "en"
-    return [("status", {"kind": "activity", "text": "editing a.py"}),
+    return [("status", {"kind": "activity", "text": "editing a.py", "language": "en"}),
             ("reply", {"command_id": command_id, "message": f"reply to {text}", "language": language})]
 
 
@@ -390,3 +393,17 @@ def test_a_background_result_is_spoken_in_its_language_and_posted(tmp_path: Path
         assert rig.voice.language == "pl"
 
     run(tmp_path, scenario)
+
+
+def test_the_voice_client_listens_only_after_sound_1(tmp_path: Path) -> None:
+    """Sound 1 waits for the gap after the reply; capture must not start before it."""
+    async def scenario(rig: Rig) -> None:
+        assert rig.voice.utterance("7", UTTERANCE)
+        await wait_listening(rig.voice)
+        timeline = rig.front.timeline
+        reply = timeline.index("en|reply to git push the branch")
+        after = timeline[reply:]
+        assert after.index("<listen>") < after.index(client_module.LISTENING)
+        assert client_module.LISTENING not in after[:after.index("<listen>")]
+
+    run(tmp_path, scenario, outputs__voice__gap_s=0.2)
