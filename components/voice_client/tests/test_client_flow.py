@@ -259,7 +259,7 @@ def test_restart_keys_keep_the_start_value(tmp_path: Path) -> None:
         rig.voice.conf.set("segmenter.silence_timeout_ms", 3000, save=False)
         rig.voice.conf.set("guard.enabled", True, save=False)
         assert (rig.voice.values.get("segmenter.silence_timeout_ms"), rig.voice.values.get("guard.enabled"),
-                rig.voice.conf.get("segmenter.silence_timeout_ms")) == (2500, True, 3000)
+                rig.voice.conf.get("segmenter.silence_timeout_ms")) == (2000, True, 3000)
 
     run(tmp_path, scenario)
 

@@ -58,7 +58,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 - **Basic Flow:**
   1. The voice client shall keep PRE_SPEECH_AUDIO (300 ms) of audio before the first speech of an utterance.
-  2. The voice client shall end the utterance at the first of these events: no speech for SILENCE_TIMEOUT (2500 ms), or a length of MAX_UTTERANCE (90000 ms). Time without audio packets counts as time without speech. The MAX_UTTERANCE (90000 ms) time starts at the first speech after a pause.
+  2. The voice client shall end the utterance at the first of these events: no speech for SILENCE_TIMEOUT (2000 ms), or a length of MAX_UTTERANCE (90000 ms). Time without audio packets counts as time without speech. The MAX_UTTERANCE (90000 ms) time starts at the first speech after a pause.
   3. The voice client shall cut the audio of the utterance POST_SPEECH_AUDIO (150 ms) after the last speech.
   4. The voice client shall start the next utterance with a new time.
 - **Alternative Flow:**
@@ -480,7 +480,7 @@ Principles:
 | SUPPORTED_LANGUAGES | `en`, `pl` | — | client `language.supported` | Languages of the system |
 | DEFAULT_LANGUAGE | `en` | — | client `language.default` | Language at start |
 | ALLOWED_USERS | the owner | Discord user IDs | client `discord.allowed_user_ids` | Users that the voice client accepts; `*` for all |
-| SILENCE_TIMEOUT | 2500 | ms | client `segmenter.silence_timeout_ms` | Time without speech, or without audio packets, that ends an utterance |
+| SILENCE_TIMEOUT | 2000 | ms | client `segmenter.silence_timeout_ms` | Time without speech, or without audio packets, that ends an utterance |
 | MAX_UTTERANCE | 90000 | ms | client `segmenter.max_utterance_ms` | Maximum length of an utterance; a safety limit |
 | MIN_UTTERANCE | 500 | ms | client `segmenter.min_utterance_ms` | Minimum speech in an utterance |
 | PRE_SPEECH_AUDIO | 300 | ms | — | Audio kept before the first speech |

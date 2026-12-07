@@ -283,3 +283,4 @@
 - 20261207-08 Nestor a0fffeefa922 The voice client captures an utterance only after the end of sound 1
 - 20261207-09 Opus-5.5 a0fffeefa922 A status cue is spoken in the language that the Agent Broker gives for its status; an error status of a log line uses the current language
 - 20261207-10 Opus-5.5 a0fffeefa922 A change of the voice state of a user in the same channel, e.g. mute, is no join and no leave
+- 20261207-11 Nestor a0fffeefa922 SILENCE_TIMEOUT is 2000 ms
