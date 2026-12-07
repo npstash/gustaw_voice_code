@@ -301,7 +301,7 @@ Owner check:
 | --- | --- |
 | Voice channel, audio in | Speech of the allowed users (UI-01). |
 | Voice channel, audio out | Sounds, status cues, replies and spoken messages. |
-| Text channel | Typed commands in; replies and reactions out (UI-01). Needs the Message Content intent. |
+| Text channel | Typed commands in; replies, notices and reactions out (UI-01). Needs the Message Content intent. |
 | Text chat of the voice channel | Not used (REQ-139). |
 | Command channel | Numbered commands in; answers and menus out (UI-02). |
 | Log channel | Log lines out (UI-03). |
@@ -351,10 +351,18 @@ The API of voice_client is the only entry of a front end. It has no Discord depe
 | Configuration | Reads and sets the keys of voice_client (section 8.4). |
 | Status | The status lines of the voice client. |
 | Sounds | The PCM of sounds 1, 2 and 3. |
-| Output callbacks | The speech and the sounds to play, as mono PCM with the sample rate. The text of each reply with its language. The state: Listening, Working or Speaking. The `status` and `log` events of the agents. The log lines of the process. |
+| Output callbacks | The speech and the sounds to play, as mono PCM with the sample rate. The state: Listening, Working or Speaking. The `status` and `log` events of the agents. The log lines of the process. |
+| Output channels | The front end gives its own output channels, e.g. the text channel. The voice client adds the channel `voice`: the speech and the sounds. |
 
 - The front end plays the audio of the output callbacks. It converts the audio to its own format.
 - The API gives the audio of one text at a time. The next sentence comes after the front end reports the end of the playback of the previous one.
+
+**Output channels.** An output is one item for the user. Its kind is `reply`, `notice`, `message` (a message of the voice client, section 8.3), `cue` (a status cue) or `sound`. An output channel has an ID, a default gap, and the kinds that it accepts. The voice client gives each output to each channel that accepts it.
+
+- Each channel delivers one output at a time, in the order of the outputs.
+- A channel starts an output no earlier than its gap after the end of its last output. The gap is the key `outputs.<ID>.gap_s` (section 8.4), or the default gap of the channel.
+- The channel `voice` accepts each kind. The text channel of discord_bot (ID `text`) accepts only `reply` and `notice`.
+- A channel that fails writes a WARNING to the log. The other channels continue.
 
 #### 6.2.2 Internal interfaces
 
@@ -566,6 +574,9 @@ Notice kinds of the session stream that the voice client handles:
 | `lifecycle` | The session started, was resumed, is new, stopped, crashed, or was interrupted. |
 | `command_failed` | A command ended with an error result. `text` holds the error text of the agent. |
 | `command_dropped` | The agent dropped the open command. |
+| `background_result` | The result of a turn that the agent started itself while no command was open, e.g. after a background task. It has no `command_id`. |
+
+Each notice has the `language` that the Agent Broker gives. A notice of the current session goes to each output channel that accepts notices.
 
 ### 8.3 Spoken messages
 
@@ -606,7 +617,8 @@ At start, the process merges the default files of both components. The local val
 | `language` | voice_client | SUPPORTED_LANGUAGES (`en`, `pl`), DEFAULT_LANGUAGE (`en`) |
 | `transcription` | voice_client | AUDIO_SERVICE_URL (`http://127.0.0.1:38445`), TRANSCRIPTION_MODEL (`whisper-turbo-parakeet-combo`), VOCABULARY_PROMPT |
 | `vad` | voice_client | The Silero model |
-| `feedback` | voice_client | The Piper voice of each language, NARRATION_INTERVAL (6 s), NARRATION_GRACE (1.5 s), STATUS_COOLDOWN (10 s) |
+| `feedback` | voice_client | The Piper voice of each language, NARRATION_INTERVAL (6 s), STATUS_COOLDOWN (10 s) |
+| `outputs` | voice_client | OUTPUT_GAP of each output channel, by channel ID: `voice` (1.5 s), `text` (0 s) |
 | `logging` | voice_client | The level of each component of both components: LOG_LEVEL (INFO). It selects the lines that go to the log channel. |
 | `models` | voice_client | Each model: a Hugging Face repository with a fixed revision and an optional list of its files, or a list of file URLs with SHA-256 |
 | `credentials` | voice_client | VAULT, VAULTKEEPER, and the vault entry and the environment variable of each secret of voice_client. The local file gives VAULT and the vault entries. |

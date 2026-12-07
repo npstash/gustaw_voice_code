@@ -2,7 +2,7 @@
 
 ``play(pcm)`` plays mono PCM with its sample rate (``Pcm``) and returns when it ends.
 ``speak(text, language)`` makes the PCM of one sentence.
-A text is spoken sentence by sentence: the speech of the next sentence is made
+The output channel ``voice`` speaks a text sentence by sentence: the speech of the next sentence is made
 while the sentence before plays.
 """
 from __future__ import annotations
@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable
 
 from gustaw_voice_code_voice_client import logs
 from gustaw_voice_code_voice_client.jsontypes import JsonObject
+from gustaw_voice_code_voice_client.outputs import Delivery, Output, OutputKind, Outputs
 from gustaw_voice_code_voice_client.pcm import Pcm
 
 log = logs.get("feedback")
@@ -60,50 +61,34 @@ def sentences(text: str) -> list[str]:
     return [part.strip() for part in _SENTENCE_END.split(text) if part and part.strip()]
 
 
-class Feedback:
-    """Serialize all spoken output. Speak status cues while the agent works."""
+class SpeechChannel:
+    """The output channel ``voice``: each output is spoken, sentence by sentence, or played.
 
-    def __init__(self, play: Callable[[Pcm], Awaitable[None]],
-                 speak: Callable[[str, str], Awaitable[Pcm]],
-                 interval_s: Callable[[], float], cooldown_s: Callable[[], float],
-                 clock: Callable[[], float] = time.monotonic, grace_s: Callable[[], float] = lambda: 0.0):
+    The speech of the first sentence is made before the wait for the channel. The speech of each next
+    sentence is made while the sentence before plays.
+    """
+
+    id = "voice"
+    default_gap_s = 0.0
+
+    def __init__(self, play: Callable[[Pcm], Awaitable[None]], speak: Callable[[str, str], Awaitable[Pcm]]):
         self._play = play
         self._speak = speak
-        self._interval_s = interval_s
-        self._cooldown_s = cooldown_s
-        self._clock = clock
-        self._grace_s = grace_s
-        self._cue_end = -1e9          # the time when the last status cue ended
-        self._output = asyncio.Lock()
-        self.latest_status: JsonObject | None = None
-        self.language = "en"
-        self._working = False
-        self._timer: asyncio.Task[None] | None = None
-        self._last_on_demand = -1e9
-        self._cueing = False
 
-    @property
-    def busy(self) -> bool:
-        return self._output.locked()
+    def accepts(self, output: Output) -> bool:
+        return output.pcm is not None if output.kind is OutputKind.SOUND else bool(output.text.strip())
 
-    async def say(self, text: str, language: str | None = None, *, reply: bool = False) -> None:
-        """Speak a text sentence by sentence. Wait for other output to end first.
+    async def prepare(self, output: Output) -> Delivery:
+        if output.pcm is not None:
+            pcm = output.pcm
+            return lambda: self._play(pcm)
+        language = output.language
+        parts = sentences(output.text) or [output.text]
+        first = await self._speak(parts[0], language)
 
-        The speech of the first sentence is made before the wait. The speech of each next
-        sentence is made while the sentence before plays. The output stays with this text
-        until its last sentence ends. A reply (``reply``) starts no earlier than NARRATION_GRACE
-        after the end of the last status cue.
-        """
-        language = language or self.language
-        parts = sentences(text) or [text]
-        pcm = await self._speak(parts[0], language)
-        async with self._output:
-            if reply:
-                wait = self._cue_end + self._grace_s() - self._clock()
-                if wait > 0:
-                    log.debug("The reply waits %.1f s after the status cue", wait)
-                    await asyncio.sleep(wait)
-            log.debug("Spoken (%s): %s", language, text)
+        async def deliver() -> None:
+            log.debug("Spoken (%s, %s): %s", output.kind, language, output.text)
+            pcm = first
             for following in [*parts[1:], None]:
                 upcoming: asyncio.Future[Pcm] | None = (
                     asyncio.ensure_future(self._speak(following, language)) if following is not None else None)
@@ -115,10 +100,35 @@ class Feedback:
                     raise
                 if upcoming is not None:
                     pcm = await upcoming
+        return deliver
+
+
+class Feedback:
+    """Give the outputs of the voice client to the output channels. Speak status cues while the agent works."""
+
+    def __init__(self, outputs: Outputs, interval_s: Callable[[], float], cooldown_s: Callable[[], float],
+                 clock: Callable[[], float] = time.monotonic):
+        self.outputs = outputs
+        self._interval_s = interval_s
+        self._cooldown_s = cooldown_s
+        self._clock = clock
+        self.latest_status: JsonObject | None = None
+        self.language = "en"
+        self._working = False
+        self._timer: asyncio.Task[None] | None = None
+        self._last_on_demand = -1e9
+        self._cueing = False
+
+    @property
+    def busy(self) -> bool:
+        return self.outputs.busy
+
+    async def say(self, text: str, language: str | None = None, *, kind: OutputKind = OutputKind.MESSAGE) -> None:
+        """Give a text to each channel that accepts its kind. Return when each channel delivered it."""
+        await self.outputs.send(Output(kind, text, language or self.language))
 
     async def sound(self, pcm: Pcm) -> None:
-        async with self._output:
-            await self._play(pcm)
+        await self.outputs.send(Output(OutputKind.SOUND, pcm=pcm))
 
     async def say_key(self, key: str) -> None:
         await self.say(message(key, self.language))
@@ -167,10 +177,9 @@ class Feedback:
         log.debug("Status cue (%s): %s", why, cue)
         self._cueing = True
         try:
-            await self.say(cue)
+            await self.say(cue, kind=OutputKind.CUE)
         finally:
             self._cueing = False
-            self._cue_end = self._clock()
 
     async def on_demand(self) -> bool:
         """You spoke while the agent works: speak the latest status at once, with a cooldown.

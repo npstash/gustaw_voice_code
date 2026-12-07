@@ -273,3 +273,9 @@
 - 20261206-28 Opus-5.5 0b6b96c1ac4c run.sh cli, qas and download run in a container of the image of the deploy folder, with its mounts and its user
 - 20261206-29 Nestor 4498ac15fc62 A reply starts no earlier than NARRATION_GRACE after the end of a status cue
 - 20261206-30 Opus-5.5 4498ac15fc62 NARRATION_GRACE applies only to replies; it counts from the end of the playback of the last status cue
+- 20261207-01 Nestor 0966452c0142 Outputs go through output channels; each channel has an ID, a gap and the kinds that it accepts; the front end gives its own channels and the voice client adds the channel voice
+- 20261207-02 Nestor 0966452c0142 A channel starts an output no earlier than its gap after the end of its last output; the gap is the key outputs.<ID>.gap_s: voice 1.5 s, text 0 s; this replaces 20261206-29 and 20261206-30
+- 20261207-03 Nestor 0966452c0142 Each notice of the current session goes to each channel that accepts notices, the text channel included; this changes REQ-052
+- 20261207-04 Nestor 0966452c0142 A notice is spoken in the language of the Agent Broker; the language of a background result becomes the current language
+- 20261207-05 Opus-5.5 0966452c0142 The text channel accepts only replies and notices; messages of the voice client, status cues and sounds go only to the channel voice
+- 20261207-06 Opus-5.5 0966452c0142 The default of outputs.text.gap_s is in the configuration file of voice_client: a section is only in one default file

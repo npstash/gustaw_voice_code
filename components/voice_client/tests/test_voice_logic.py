@@ -4,11 +4,13 @@ CI does not run them. Run them with: run.sh test -m voice
 """
 import asyncio
 import time
+from collections.abc import Awaitable, Callable
 
 import pytest
 
 from gustaw_voice_code_voice_client import guard
-from gustaw_voice_code_voice_client.feedback import Feedback, sentences
+from gustaw_voice_code_voice_client.feedback import Feedback, SpeechChannel, sentences
+from gustaw_voice_code_voice_client.outputs import Delivery, Output, OutputKind, Outputs
 from gustaw_voice_code_voice_client.pcm import Pcm
 from gustaw_voice_code_voice_client.segmenter import FRAME_BYTES, Segmenter, Utterance
 
@@ -140,8 +142,16 @@ class Recorder:
         return Pcm(f"{language}:{text}".encode(), 22050)
 
 
+def speech(play: Callable[[Pcm], Awaitable[None]], speak: Callable[[str, str], Awaitable[Pcm]],
+           gaps: dict[str, float] | None = None) -> Outputs:
+    """The outputs with the channel voice. ``gaps``: the gap of each channel ID; the default is 0."""
+    outputs = Outputs(lambda channel, default: (gaps or {}).get(channel, default))
+    outputs.add(SpeechChannel(play, speak))
+    return outputs
+
+
 def make_feedback(rec: Recorder, interval: float = 0.1, cooldown: float = 0.05) -> Feedback:
-    return Feedback(rec.play, rec.speak, lambda: interval, lambda: cooldown, clock=lambda: rec.clock)
+    return Feedback(speech(rec.play, rec.speak), lambda: interval, lambda: cooldown, clock=lambda: rec.clock)
 
 
 def test_automatic_cues_speak_only_the_latest_status() -> None:
@@ -193,7 +203,7 @@ def test_reply_waits_for_the_cue() -> None:
             await asyncio.sleep(0.05)
             rec.played.append(("end", pcm.data.decode()))
 
-        fb = Feedback(slow_play, rec.speak, lambda: 0.02, lambda: 0)
+        fb = Feedback(speech(slow_play, rec.speak), lambda: 0.02, lambda: 0)
         fb.working(True)
         fb.on_status({"kind": "activity", "text": "cue"})
         await asyncio.sleep(0.03)              # the cue plays now
@@ -205,8 +215,8 @@ def test_reply_waits_for_the_cue() -> None:
     assert played == [("start", "en:cue"), ("end", "en:cue"), ("start", "pl:the reply"), ("end", "pl:the reply")]
 
 
-def test_reply_starts_no_earlier_than_the_grace_after_a_cue() -> None:
-    async def scenario() -> tuple[float, float, float]:
+def test_each_output_of_a_channel_waits_for_the_gap() -> None:
+    async def scenario() -> tuple[float, float]:
         ends: dict[str, float] = {}
         starts: dict[str, float] = {}
 
@@ -219,22 +229,20 @@ def test_reply_starts_no_earlier_than_the_grace_after_a_cue() -> None:
         async def speak(text: str, language: str) -> Pcm:
             return Pcm(text.encode(), 22050)
 
-        fb = Feedback(play, speak, lambda: 0.02, lambda: 0, grace_s=lambda: 0.3)
+        fb = Feedback(speech(play, speak, {"voice": 0.3}), lambda: 0.02, lambda: 0)
         fb.working(True)
         fb.on_status({"kind": "activity", "text": "cue"})
         await asyncio.sleep(0.03)              # the cue plays now
         fb.working(False)
-        await fb.say("the reply", "en", reply=True)
-        await fb.say("a notice", "en")           # no reply: no grace
-        return (starts["the reply"] - ends["cue"], starts["a notice"] - ends["the reply"],
-                starts["the reply"] - starts["cue"])
+        await fb.say("the reply", "en", kind=OutputKind.REPLY)
+        await fb.say("a notice", "en", kind=OutputKind.NOTICE)
+        return starts["the reply"] - ends["cue"], starts["a notice"] - ends["the reply"]
 
-    after_cue, notice_gap, _ = asyncio.run(scenario())
-    assert after_cue >= 0.29
-    assert notice_gap < 0.2
+    after_cue, after_reply = asyncio.run(scenario())
+    assert after_cue >= 0.29 and after_reply >= 0.29
 
 
-def test_reply_without_a_cue_has_no_grace() -> None:
+def test_the_first_output_has_no_gap() -> None:
     async def scenario() -> float:
         started: list[float] = []
 
@@ -244,12 +252,86 @@ def test_reply_without_a_cue_has_no_grace() -> None:
         async def speak(text: str, language: str) -> Pcm:
             return Pcm(text.encode(), 22050)
 
-        fb = Feedback(play, speak, lambda: 10, lambda: 0, grace_s=lambda: 5)
+        fb = Feedback(speech(play, speak, {"voice": 5}), lambda: 10, lambda: 0)
         begin = time.monotonic()
-        await fb.say("the reply", "en", reply=True)
+        await fb.say("the reply", "en", kind=OutputKind.REPLY)
         return started[0] - begin
 
     assert asyncio.run(scenario()) < 0.5
+
+
+class TextChannel:
+    """A text channel of the test: it carries replies and notices, with no gap of its own."""
+
+    id = "text"
+    default_gap_s = 0.0
+
+    def __init__(self, fail: bool = False) -> None:
+        self.posted: list[tuple[str, float]] = []
+        self.fail = fail
+
+    def accepts(self, output: Output) -> bool:
+        return output.kind in (OutputKind.REPLY, OutputKind.NOTICE)
+
+    async def prepare(self, output: Output) -> Delivery:
+        async def post() -> None:
+            if self.fail:
+                raise RuntimeError("the channel is gone")
+            self.posted.append((output.text, time.monotonic()))
+        return post
+
+
+def test_each_channel_has_its_own_gap_and_its_own_kinds() -> None:
+    async def scenario() -> tuple[list[str], list[str], float, float]:
+        spoken: list[tuple[str, float]] = []
+
+        async def play(pcm: Pcm) -> None:
+            spoken.append((pcm.data.decode(), time.monotonic()))
+            await asyncio.sleep(0.05)
+
+        async def speak(text: str, language: str) -> Pcm:
+            return Pcm(text.encode(), 22050)
+
+        outputs = speech(play, speak, {"voice": 0.3})
+        text = TextChannel()
+        outputs.add(text)
+        fb = Feedback(outputs, lambda: 10, lambda: 0)
+        await fb.say("The agent is busy.")                              # a message: voice only
+        await fb.say("first reply", kind=OutputKind.REPLY)
+        await fb.say("a result", kind=OutputKind.NOTICE)
+        voice_gap = spoken[2][1] - spoken[1][1]
+        text_gap = text.posted[1][1] - text.posted[0][1]
+        return [s for s, _ in spoken], [s for s, _ in text.posted], voice_gap, text_gap
+
+    spoken, posted, voice_gap, text_gap = asyncio.run(scenario())
+    assert spoken == ["The agent is busy.", "first reply", "a result"]
+    assert posted == ["first reply", "a result"]
+    assert voice_gap >= 0.3 and text_gap >= 0.3         # each send waits for each channel that accepts it
+
+
+def test_a_failed_channel_does_not_stop_the_others() -> None:
+    async def scenario() -> list[str]:
+        spoken: list[str] = []
+
+        async def play(pcm: Pcm) -> None:
+            spoken.append(pcm.data.decode())
+
+        async def speak(text: str, language: str) -> Pcm:
+            return Pcm(text.encode(), 22050)
+
+        outputs = speech(play, speak)
+        outputs.add(TextChannel(fail=True))
+        await Feedback(outputs, lambda: 10, lambda: 0).say("a reply", kind=OutputKind.REPLY)
+        return spoken
+
+    assert asyncio.run(scenario()) == ["a reply"]
+
+
+def test_two_channels_with_one_id_are_refused() -> None:
+    outputs = Outputs(lambda channel, default: default)
+    outputs.add(TextChannel())
+    with pytest.raises(ValueError):
+        outputs.add(TextChannel())
 
 
 def test_text_is_spoken_sentence_by_sentence_and_the_next_is_made_while_one_plays() -> None:
@@ -266,7 +348,7 @@ def test_text_is_spoken_sentence_by_sentence_and_the_next_is_made_while_one_play
             await asyncio.sleep(0.01)
             return Pcm(text.encode(), 22050)
 
-        fb = Feedback(play, speak, lambda: 10, lambda: 0)
+        fb = Feedback(speech(play, speak), lambda: 10, lambda: 0)
         await fb.say("One. Two. Three.", "en")
         return events
 

@@ -45,8 +45,13 @@ feedback:
     en: piper_en_lessac_medium
     pl: piper_pl_gosia_medium
   narration_interval_s: 6      # NARRATION_INTERVAL: the interval of the automatic status cues
-  narration_grace_s: 1.5       # NARRATION_GRACE: the shortest pause from the end of a status cue to a reply
   status_cooldown_s: 10
+
+outputs:                       # the output channels, by channel ID
+  voice:                       # the speech of the voice client
+    gap_s: 1.5                 # OUTPUT_GAP: the shortest pause between the end of an output and the start of the next
+  text:                        # the text channel of the front end (discord_bot)
+    gap_s: 0
 
 logging:
   levels:

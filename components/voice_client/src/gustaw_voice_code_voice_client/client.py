@@ -3,7 +3,8 @@
 A front end makes one ``VoiceClient`` and gives it a ``FrontEnd``. The voice client has three
 states: Listening, Working and Speaking. The front end gives it the audio of each speaker
 through the segmenter helper, the finished utterances and the typed commands. The voice client
-gives the front end the audio to play, the replies, the states and the log lines of the agents.
+gives the front end the audio to play, the states and the log lines of the agents. The front end gives
+its own output channels, e.g. a text channel. The replies and the notices go to each output channel.
 """
 from __future__ import annotations
 
@@ -11,17 +12,19 @@ import asyncio
 import logging
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-from gustaw_agent_broker_client import LogEvent, NoticeEvent, ReplyEvent, SessionState, StateEvent, StatusEvent
+from gustaw_agent_broker_client import (LogEvent, NoticeEvent, NoticeKind, ReplyEvent, SessionState, StateEvent,
+                                        StatusEvent)
 
 from gustaw_voice_code_voice_client import config as cfg
 from gustaw_voice_code_voice_client import downloader, gitinfo, guard, logs, settings, sounds, vault
 from gustaw_voice_code_voice_client.agent_client import AgentClient, DeliveryFailed, Event
 from gustaw_voice_code_voice_client.engines import PiperVoices, SileroVad, VadStream, VoiceSynthesizer
-from gustaw_voice_code_voice_client.feedback import Feedback, message
+from gustaw_voice_code_voice_client.feedback import Feedback, SpeechChannel, message
+from gustaw_voice_code_voice_client.outputs import OutputChannel, OutputKind, Outputs
 from gustaw_voice_code_voice_client.pcm import Pcm
 from gustaw_voice_code_voice_client.plan import LANGUAGES, ModelPlan
 from gustaw_voice_code_voice_client.segmenter import FRAME_BYTES, Segmenter, Utterance
@@ -43,8 +46,8 @@ class FrontEnd(Protocol):
     async def play(self, pcm: Pcm) -> None:
         """Play mono PCM. Return when the playback ends."""
 
-    def on_reply(self, event: ReplyEvent) -> None:
-        """A reply of an agent, also when the front end has no audio connection."""
+    def output_channels(self) -> Sequence[OutputChannel]:
+        """The output channels of the front end, e.g. a text channel. The voice client adds the channel voice."""
 
     def on_state(self, state: str) -> None:
         """The state changed: Listening, Working or Speaking."""
@@ -88,10 +91,13 @@ class VoiceClient:
             lambda: settings.agent_settings(self.values.get_str, self.values.get),
             reconnect_s=self.values.get_float("server.reconnect_s"),
             on_event=self._agent_event, on_connection=self._agent_connection)
-        self.feedback = Feedback(self._play, self._synthesize,
+        self.outputs = Outputs(self._gap_s)
+        self.outputs.add(SpeechChannel(self._play, self._synthesize))
+        for channel in front.output_channels():
+            self.outputs.add(channel)
+        self.feedback = Feedback(self.outputs,
                                  lambda: self.values.get_float("feedback.narration_interval_s"),
-                                 lambda: self.values.get_float("feedback.status_cooldown_s"),
-                                 grace_s=lambda: self.values.get_float("feedback.narration_grace_s"))
+                                 lambda: self.values.get_float("feedback.status_cooldown_s"))
         self.feedback.language = self.language
 
         self._segmenters: dict[str, Segmenter] = {}
@@ -159,7 +165,12 @@ class VoiceClient:
         """Play sound 2: the front end ended an utterance."""
         await self.feedback.sound(sounds.work_sound())
 
-    # --- audio output ----------------------------------------------------------------------
+    # --- output ----------------------------------------------------------------------------
+
+    def _gap_s(self, channel: str, default: float) -> float:
+        """The gap of an output channel: the key outputs.<channel>.gap_s, or the default of the channel."""
+        value = self.values.get(f"outputs.{channel}.gap_s", None)
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else default
 
     async def _play(self, pcm: Pcm) -> None:
         if pcm.data:
@@ -344,24 +355,25 @@ class VoiceClient:
                 self.feedback.on_status({"kind": event.kind.value, "text": event.text})
         elif isinstance(event, ReplyEvent):
             asyncio.get_running_loop().create_task(self._speak_reply(event))
-            self.front.on_reply(event)
         elif isinstance(event, LogEvent):
             self.front.on_agent_log(event)
             # An ERROR line of the current agent is also a status for the cues. Other levels are never spoken.
             if event.level.value == "ERROR" and current:
                 self.feedback.on_status({"kind": "error", "text": event.message})
         elif isinstance(event, NoticeEvent):
-            # A notice of the broker stream about another agent is not spoken.
+            # A notice of the broker stream about another agent is not given.
             if current or event.session is not None:
-                asyncio.get_running_loop().create_task(self._speak(event.text))
+                if event.kind is NoticeKind.BACKGROUND_RESULT and event.language in self.voices.languages():
+                    self._set_language(event.language)      # like a reply
+                asyncio.get_running_loop().create_task(self._speak(event.text, event.language, OutputKind.NOTICE))
             if self._current and event.command_id == self._current[0] and event.kind in END_NOTICES:
                 self._current = None
 
-    async def _speak(self, text: str, language: str | None = None) -> None:
+    async def _speak(self, text: str, language: str | None = None, kind: OutputKind = OutputKind.MESSAGE) -> None:
         self._speaking += 1
         self._update_state()
         try:
-            await self.feedback.say(text, language)
+            await self.feedback.say(text, language, kind=kind)
         finally:
             self._speaking -= 1
             self._update_state()
@@ -374,7 +386,7 @@ class VoiceClient:
             if language in self.voices.languages():
                 self._set_language(language)
             text = event.message or message("empty_reply", language)
-            await self.feedback.say(text, language, reply=True)
+            await self.feedback.say(text, language, kind=OutputKind.REPLY)
             if self._current and event.command_id == self._current[0]:
                 self._current = None
         finally:

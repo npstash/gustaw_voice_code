@@ -146,10 +146,11 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-033 — Speak replies and notices
 
-- **Trigger:** A reply or a notice comes.
-- **Basic Flow:** The voice client shall speak the full reply or notice. It shall not shorten a reply. This applies also to commands from other clients.
+- **Trigger:** A reply or a notice comes. A notice can be a background result: the result of work that the agent did after the end of a command, e.g. a background task.
+- **Basic Flow:** The voice client shall speak the full reply or notice in the language that the Agent Broker gives. It shall not shorten a reply. This applies also to commands from other clients. The language of a reply or a background result becomes the current language.
 - **Alternative Flow:**
   - A status cue plays when a reply comes → the voice client speaks the reply after the cue ends.
+  - Another spoken output ended a short time before → the voice client starts the next spoken output no earlier than OUTPUT_GAP (1.5 s) after the end of the earlier one. This applies to each spoken output: replies, notices, messages, status cues and sounds.
   - The voice client is not in the voice channel → the voice client speaks nothing and keeps no replies or notices for later.
 
 #### REQ-034 — Speech of a long text
@@ -160,7 +161,6 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 - **Pre-condition:** The agent works.
 - **Basic Flow:** The voice client shall speak the latest status every NARRATION_INTERVAL (6 s). It shall not speak older statuses. Each status cue starts the NARRATION_INTERVAL (6 s) again. A log event of level ERROR from the current agent is a status for the cues. The voice client shall never speak log events of other levels.
-- **Alternative Flow:** A reply comes during a status cue or shortly after it → the voice client shall start to speak the reply no earlier than NARRATION_GRACE (1.5 s) after the end of the status cue.
 - **Alternative Flow:** The user speaks → the voice client speaks the latest status at once, without sound 1, a maximum of one time in STATUS_COOLDOWN (10 s).
 
 #### REQ-042 — Failure messages
@@ -187,15 +187,15 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 - **Alternative Flow:** The session is busy → the voice client adds the reaction ⏳ and keeps the command in a queue. It sends the command when the session is no longer busy, then removes ⏳. The wait in the queue has no time limit and no spoken notices. Queued commands go out in the order that they came.
 - **Exception Flow:** Another reason stops the delivery → the voice client removes ⏳ and delivers as REQ-027 says, with a new DELIVERY_TIMEOUT (30 s). The delivery fails → the voice client adds no reaction.
 
-#### REQ-050 — Reply as text
+#### REQ-050 — Reply and notice as text
 
-- **Trigger:** A reply comes.
-- **Basic Flow:** The voice client shall write the reply into the text channel, also when it is not in the voice channel.
-- **Alternative Flow:** The reply is longer than DISCORD_MESSAGE_MAX (2000 characters) → the voice client writes it in more than one message.
+- **Trigger:** A reply or a notice of the current session comes.
+- **Basic Flow:** The voice client shall write the reply or the notice into the text channel, also when it is not in the voice channel.
+- **Alternative Flow:** The text is longer than DISCORD_MESSAGE_MAX (2000 characters) → the voice client writes it in more than one message.
 
-#### REQ-052 — Only replies in the text channel
+#### REQ-052 — Only replies and notices in the text channel
 
-- **Basic Flow:** The voice client shall write only replies into the text channel.
+- **Basic Flow:** The voice client shall write only replies and notices into the text channel. It shall not write its own messages, status cues or sounds there.
 
 #### REQ-053 — Always on
 
@@ -492,7 +492,8 @@ Principles:
 | DELIVERY_TIMEOUT | 30 | s | — | Maximum time to deliver a command to the current agent |
 | DELIVERY_NOTICE_INTERVAL | 5 | s | — | Interval of the spoken notices while a command waits |
 | NARRATION_INTERVAL | 6 | s | client `feedback.narration_interval_s` | Interval of the automatic status cues |
-| NARRATION_GRACE | 1.5 | s | client `feedback.narration_grace_s` | Shortest pause from the end of a status cue to the start of a reply |
+| OUTPUT_GAP (voice) | 1.5 | s | client `outputs.voice.gap_s` | Shortest pause from the end of a spoken output to the start of the next |
+| OUTPUT_GAP (text) | 0 | s | client `outputs.text.gap_s` | Shortest pause from the end of a text in the text channel to the start of the next |
 | STATUS_COOLDOWN | 10 | s | client `feedback.status_cooldown_s` | Minimum time between two status cues on demand |
 | TYPED_MODE | `text` | — | client `discord.typed_mode` | Mode of a typed command |
 | DISCORD_MESSAGE_MAX | 2000 | characters | — | Maximum length of one Discord message |

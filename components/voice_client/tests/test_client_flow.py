@@ -14,11 +14,12 @@ pytestmark = pytest.mark.voice
 pytest.importorskip("numpy")
 
 from broker_fake import PASSWORD, USERNAME, ScriptedBroker, make_tls_files  # noqa: E402
-from gustaw_agent_broker_client import LogEvent, LogLevel, ReplyEvent, SessionState  # noqa: E402
+from gustaw_agent_broker_client import LogEvent, LogLevel, SessionState  # noqa: E402
 from gustaw_voice_code_voice_client import client as client_module  # noqa: E402
 from gustaw_voice_code_voice_client import logs, settings, sounds  # noqa: E402
 from gustaw_voice_code_voice_client.agent_client import DeliveryFailed  # noqa: E402
 from gustaw_voice_code_voice_client.jsontypes import JsonObject, JsonValue  # noqa: E402
+from gustaw_voice_code_voice_client.outputs import Delivery, Output, OutputChannel, OutputKind  # noqa: E402
 from gustaw_voice_code_voice_client.pcm import Pcm  # noqa: E402
 from gustaw_voice_code_voice_client.segmenter import Utterance  # noqa: E402
 from gustaw_voice_code_voice_client.transcriber import Transcript, TranscriptionError  # noqa: E402
@@ -60,6 +61,24 @@ class FakeTranscriber:
         pass
 
 
+class FakeText:
+    """The text channel of the test front end: it records the replies and the notices."""
+
+    id = "text"
+    default_gap_s = 0.0
+
+    def __init__(self) -> None:
+        self.posted: list[Output] = []
+
+    def accepts(self, output: Output) -> bool:
+        return output.kind in (OutputKind.REPLY, OutputKind.NOTICE)
+
+    async def prepare(self, output: Output) -> Delivery:
+        async def post() -> None:
+            self.posted.append(output)
+        return post
+
+
 class FakeFront:
     """The front end of the test: it records what the voice client gives it."""
 
@@ -69,7 +88,7 @@ class FakeFront:
         self.names = names
         self.spoken: list[str] = []
         self.rates: list[int] = []
-        self.replies: list[ReplyEvent] = []
+        self.text = FakeText()
         self.states: list[str] = []
         self.agent_logs: list[LogEvent] = []
 
@@ -78,8 +97,12 @@ class FakeFront:
         self.rates.append(pcm.rate)
         await asyncio.sleep(0.005)
 
-    def on_reply(self, event: ReplyEvent) -> None:
-        self.replies.append(event)
+    @property
+    def replies(self) -> list[str]:
+        return [o.text for o in self.text.posted if o.kind is OutputKind.REPLY]
+
+    def output_channels(self) -> list[OutputChannel]:
+        return [self.text]
 
     def on_state(self, state: str) -> None:
         self.states.append(state)
@@ -119,6 +142,7 @@ async def make(tmp_path: Path, **changes: JsonValue) -> Rig:
     conf = settings.load(path, None)
     conf.set("server.url", broker.url)
     conf.set("server.ca_file", broker.tls.cert.as_posix())
+    conf.set("outputs.voice.gap_s", 0)          # the tests do not wait for the gap
     for key, value in changes.items():
         conf.set(key.replace("__", "."), value)
     front = FakeFront()
@@ -171,7 +195,7 @@ def test_spoken_command_is_sent_unchanged_and_the_reply_spoken(tmp_path: Path) -
         assert "en|reply to git push the branch" in rig.front.spoken
         assert rig.front.spoken.count("<sent>") == 1 and rig.front.spoken[-1] == "<listen>"   # sound 3, then 1
         assert "<work>" not in rig.front.spoken             # the front end plays sound 2
-        assert [r.message for r in rig.front.replies] == ["reply to git push the branch"]
+        assert rig.front.replies == ["reply to git push the branch"]
         assert set(rig.front.rates) <= {22050, 48000}       # each audio has the rate of its source
         assert rig.front.states[:1] == [client_module.WORKING] and rig.front.states[-1] == client_module.LISTENING
 
@@ -249,7 +273,7 @@ def test_typed_command_waits_in_the_queue_while_the_agent_is_busy(tmp_path: Path
         assert [(c["text"], c["mode"]) for c in rig.broker.commands] == [("run the tests", "text"),
                                                                        ("while working", "text")]
         assert queued == [True, False]
-        assert [r.message for r in rig.front.replies] == ["reply to run the tests", "reply to while working"]
+        assert rig.front.replies == ["reply to run the tests", "reply to while working"]
         assert "<sent>" not in rig.front.spoken                      # sound 3 is only for speech
         assert not any("busy" in s.lower() for s in rig.front.spoken)   # no spoken notice in the queue
 
@@ -343,5 +367,26 @@ def test_status_lines(tmp_path: Path) -> None:
         lines = rig.voice.status_lines()
         assert lines[0].startswith("uptime: ") and "state: Listening" in lines
         assert any(line.startswith("model files: ") for line in lines)
+
+    run(tmp_path, scenario)
+
+
+def test_a_background_result_is_spoken_in_its_language_and_posted(tmp_path: Path) -> None:
+    """A notice background_result with no command: spoken and posted; its language becomes the current one."""
+    async def scenario(rig: Rig) -> None:
+        session = rig.voice.agents.session_id
+        assert session is not None
+        rig.broker.push(session, "notice", {"agent": rig.voice.agents.agent, "session": session,
+                                            "kind": "background_result", "command_id": None,
+                                            "text": "Oto dowcip.", "language": "pl"})
+        for _ in range(200):
+            if rig.front.text.posted:
+                break
+            await asyncio.sleep(0.01)
+        await wait_listening(rig.voice)
+        assert "pl|Oto dowcip." in rig.front.spoken
+        assert [(o.kind, o.text, o.language) for o in rig.front.text.posted] == [
+            (OutputKind.NOTICE, "Oto dowcip.", "pl")]
+        assert rig.voice.language == "pl"
 
     run(tmp_path, scenario)
