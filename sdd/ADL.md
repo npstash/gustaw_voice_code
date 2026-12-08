@@ -306,6 +306,3 @@
 - 20261208-04 Nestor f8b327ba3085 The container has no CPU limit
 - 20261208-05 Opus-5.5 f8b327ba3085 The threads of onnxruntime do not spin while they wait
 - 20261208-06 Opus-5.5 f8b327ba3085 The method split gives one part for each span with a word; a span of only punctuation gives no speech
-- 20261208-07 Nestor a8e87ee8e0ee REPLY_TO_SPEECH_MAX of QAS-002 is 0.25 s
-- 20261208-08 Nestor a8e87ee8e0ee SPEECH_TO_COMMAND_MAX of QAS-001 is 1 s and SPEECH_TO_COMMAND_LONG_MAX is 2 s
-- 20261208-09 Nestor a8e87ee8e0ee QAS-015 (start time) is removed
