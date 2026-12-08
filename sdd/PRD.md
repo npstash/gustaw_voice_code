@@ -5,7 +5,7 @@ Change the stable core of this document only through a pull request. User storie
 ## 1. Goal and context
 
 - **Problem:** The owner cannot develop software while driving. A coding agent needs a keyboard and a screen.
-- **Why now:** **MISSING:** the reason to do this now.
+- **Why now:** **MISSING:** the reason to do this now ([#32](https://github.com/npstash/gustaw_voice_code/issues/32)).
 - **Vision:** Speak to a coding agent while you drive, and hear the result. The communication is smooth and clear enough to develop software hands-free, by voice only.
 
 ## 2. Target group
@@ -18,7 +18,7 @@ Change the stable core of this document only through a pull request. User storie
 
 | Metric | Current state | Target |
 | :-: | :-: | :-: |
-| An app created hands-free by voice, from the design to the implementation | **MISSING** | 1 app, a complete success |
+| An app created hands-free by voice, from the design to the implementation | **MISSING** ([#34](https://github.com/npstash/gustaw_voice_code/issues/34)) | 1 app, a complete success |
 | Time from speech to command | 1.3–1.6 s for 10 s of speech, 0.9–2.0 s for 24–30 s of speech (median, target tests on nuc15, 2026-10-28); small margin ([#5](https://github.com/npstash/gustaw_voice_code/issues/5)) | QAS-001 |
 | Time from reply to speech | 0.18–0.28 s to the first sentence (median, target tests on nuc15, 2026-10-28) | QAS-002 |
 
@@ -37,7 +37,7 @@ Change the stable core of this document only through a pull request. User storie
 
 ### Out of scope (non-goals)
 
-**MISSING:** the owner fills this section later.
+**MISSING:** the owner fills this section later ([#33](https://github.com/npstash/gustaw_voice_code/issues/33)).
 
 ## 5. Functional requirements
 
@@ -58,7 +58,7 @@ Write measurable quality attributes as scenarios in [QAS.md](QAS.md). Each line 
 
 Add them progressively. Each entry links to its issue.
 
-| # | Story | Requirements | Milestone | Status | Link |
-| :-: | :-: | :-: | :-: | :-: | :-: |
-| 1 | As the owner, I talk hands-free with a coding agent by voice, so that I can develop software while I drive. | REQ-001 to REQ-053, REQ-138 to REQ-145 | **MISSING** | Implemented; move to nuc15 and Docker in progress | **MISSING** |
-| 2 | As the owner, I do maintenance actions and troubleshooting remotely, so that the system stays usable without access to the machine. | REQ-054 to REQ-105, REQ-152 | **MISSING** | Implemented; move to nuc15 and Docker in progress | **MISSING** |
+| # | Story | Requirements | Milestone | Link |
+| :-: | :-: | :-: | :-: | :-: |
+| 1 | As the owner, I talk hands-free with a coding agent by voice, so that I can develop software while I drive. | REQ-001 to REQ-053, REQ-138 to REQ-145 | **MISSING** | [#16](https://github.com/npstash/gustaw_voice_code/issues/16) |
+| 2 | As the owner, I do maintenance actions and troubleshooting remotely, so that the system stays usable without access to the machine. | REQ-054 to REQ-105, REQ-152 | **MISSING** | — |

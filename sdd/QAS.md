@@ -42,7 +42,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Response:** The Agent Broker passes the status or the reply of the agent to each connected client, without a request of the client.
 - **Response measure:** Time from the event of the agent to the receipt by the client ≤ EVENT_PUSH_MAX (0.5 s)
 - **Related ADR:** —
-- **Verification (test):** **MISSING:** a test that measures the time. `test_voice_command_gives_status_and_reply` checks only the events.
+- **Verification (test):** **MISSING:** a test that measures the time. `test_voice_command_gives_status_and_reply` checks only the events ([#6](https://github.com/npstash/gustaw_voice_code/issues/6)).
 
 ## QAS-004 — Command sent again
 
@@ -78,7 +78,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Response:** The voice client joins again every VOICE_REJOIN (10 s) and logs each try.
 - **Response measure:** Interval between tries = VOICE_REJOIN (10 s)
 - **Related ADR:** —
-- **Verification (test):** **MISSING:** no automatic test. `test_voice_presence_joins_for_allowed_users_and_leaves_when_empty` covers only the presence.
+- **Verification (test):** **MISSING:** no automatic test. `test_voice_presence_joins_for_allowed_users_and_leaves_when_empty` covers only the presence ([#6](https://github.com/npstash/gustaw_voice_code/issues/6)).
 
 ## QAS-010 — Identity of the Agent Broker
 
@@ -90,7 +90,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Response:** The client stops the connection and sends no credentials.
 - **Response measure:** Connections accepted with another certificate = 0
 - **Related ADR:** [ADR-20261115-service_split](adr/ADR-20261115-service_split.md)
-- **Verification (test):** **MISSING:** a test with another certificate.
+- **Verification (test):** **MISSING:** a test with another certificate ([#6](https://github.com/npstash/gustaw_voice_code/issues/6)).
 
 ## QAS-011 — Secrets
 
@@ -102,7 +102,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Response:** The system gets the secret only from the vault. It does not write the secret to the repository, to a log or to Discord.
 - **Response measure:** Secret values in the repository, the logs and the Discord channels = 0
 - **Related ADR:** —
-- **Verification (test):** `test_git_credential_helper`. **MISSING:** a test that checks the log lines for secret values.
+- **Verification (test):** `test_git_credential_helper`. **MISSING:** a test that checks the log lines for secret values ([#6](https://github.com/npstash/gustaw_voice_code/issues/6)).
 
 ## QAS-013 — Tests without Discord and secrets
 

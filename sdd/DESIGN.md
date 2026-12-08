@@ -347,7 +347,7 @@ When a change applies:
 | --- | --- |
 | Voice client | All keys, except: `discord.text_channel_id`, `discord.command_channel_id`, `discord.allowed_user_ids`, `discord.typed_mode`, `guard.*`, `feedback.narration_interval_s`, `feedback.status_cooldown_s`, `watchdog.*`, `logging.levels.*` |
 
-- **MISSING:** when a change of each new key of the voice client applies.
+- **MISSING:** when a change of each new key of the voice client applies ([#35](https://github.com/npstash/gustaw_voice_code/issues/35)).
 - The voice client refuses a value that stops its next start, e.g. a model name that is not in `models`.
 
 **gustaw_voice_code: command line.**
