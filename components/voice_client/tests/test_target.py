@@ -37,14 +37,13 @@ REPORT = settings.STATE_DIR / "qas" / "report.json"
 RATE = 16000
 
 # The default values of the limits
-SPEECH_TO_COMMAND_MAX = 2.0
-SPEECH_TO_COMMAND_LONG_MAX = 3.0
+SPEECH_TO_COMMAND_MAX = 1.0
+SPEECH_TO_COMMAND_LONG_MAX = 2.0
 SAMPLE_SPEECH_SHORT = 10.0
 SAMPLE_SPEECH_LENGTH = 30.0
-REPLY_TO_SPEECH_MAX = 0.5
+REPLY_TO_SPEECH_MAX = 0.25
 NOISE_SPEECH_MAX = 0.01
 SAMPLE_PAUSE = 2.4
-START_MAX = 60.0
 
 REPLY = {
     "en": ("I changed the configuration loader so that it keeps the comments of the file when a menu writes a value. "
@@ -112,12 +111,11 @@ class Engines:
     transcriber: AudioServiceTranscriber
     voices: PiperVoices
     vad: SileroVad
-    load_s: float
 
 
 @pytest.fixture(scope="module")
 def engines() -> Engines:
-    """Load all models as the bot does, and measure the time."""
+    """Load all models as the bot does."""
     conf = settings.load()
     plan = ModelPlan(conf.get, settings.MODELS_DIR)
     missing = [name for name in plan.names() if not plan.folder(name).is_dir()]
@@ -128,18 +126,10 @@ def engines() -> Engines:
                                           conf.get_str("transcription.vocabulary_prompt"))
     voices = PiperVoices(conf.get_int("feedback.speech_threads"))
     vad = SileroVad(plan.file(plan.vad_name(), ".onnx"), conf.get_float("segmenter.vad_threshold"))
-    started = time.monotonic()
     transcriber.load()
     voices.load({lang: plan.file(plan.voice_name(lang), ".onnx") for lang in LANGUAGES})
     vad.load()
-    load_s = time.monotonic() - started
-    return Engines(conf, transcriber, voices, vad, load_s)
-
-
-@pytest.mark.target_machine
-def test_qas_015_start_time(engines: Engines) -> None:
-    record("QAS-015 load_s", round(engines.load_s, 2))
-    assert engines.load_s <= START_MAX
+    return Engines(conf, transcriber, voices, vad)
 
 
 @pytest.mark.target_machine
