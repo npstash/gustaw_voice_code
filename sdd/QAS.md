@@ -16,7 +16,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Environment:** Normal operation on the target machine. The audio service runs and its models are loaded. The owner check and the guard as in the configuration.
 - **Artifact:** Voice client: audio layer and server layer; the audio service
 - **Response:** The voice client sends the utterance to the audio service with TRANSCRIPTION_MODEL (`whisper-turbo-parakeet-combo`) (REQ-023). It applies the owner check and the guard, and sends the command to the Agent Broker.
-- **Response measure:** Time from the detection of the end of the utterance to the send of the command ≤ SPEECH_TO_COMMAND_MAX (2 s) for SAMPLE_SPEECH_SHORT (10 s), and ≤ SPEECH_TO_COMMAND_LONG_MAX (3 s) for SAMPLE_SPEECH_LENGTH (30 s). The time includes the call to the audio service. The silence before the detection, SILENCE_TIMEOUT (2000 ms), does not count.
+- **Response measure:** Time from the detection of the end of the utterance to the send of the command ≤ SPEECH_TO_COMMAND_MAX (1 s) for SAMPLE_SPEECH_SHORT (10 s), and ≤ SPEECH_TO_COMMAND_LONG_MAX (2 s) for SAMPLE_SPEECH_LENGTH (30 s). The time includes the call to the audio service. The silence before the detection, SILENCE_TIMEOUT (2000 ms), does not count.
 - **Related ADR:** [ADR-20261027-move_to_nuc15](adr/ADR-20261027-move_to_nuc15.md), [ADR-20261115-service_split](adr/ADR-20261115-service_split.md)
 - **Verification (test):** `test_qas_001_speech_to_command` (target machine), with sample speech of SAMPLE_SPEECH_SHORT (10 s) and SAMPLE_SPEECH_LENGTH (30 s).
 
@@ -28,7 +28,7 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Environment:** Normal operation on the target machine. All models are loaded.
 - **Artifact:** Voice client: server layer, feedback, speech engine
 - **Response:** The voice client makes the parts of the speech until they give PREBUFFER (1000 ms), and starts to transmit the stream. It makes the speech of the next parts while it transmits (REQ-034).
-- **Response measure:** Time from the receipt of the reply to the start of the speech transmission ≤ REPLY_TO_SPEECH_MAX (0.5 s)
+- **Response measure:** Time from the receipt of the reply to the start of the speech transmission ≤ REPLY_TO_SPEECH_MAX (0.25 s)
 - **Related ADR:** [ADR-20261027-move_to_nuc15](adr/ADR-20261027-move_to_nuc15.md)
 - **Verification (test):** `test_qas_002_reply_to_speech` (target machine), with sample replies in English and Polish. `test_qas_002_mixed_reply_to_speech` (target machine), with an English and a Polish sentence with parts in the other language, spoken with the MULTILINGUAL_METHOD of their language.
 
@@ -132,24 +132,12 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 - **Related ADR:** [ADR-20261027-move_to_nuc15](adr/ADR-20261027-move_to_nuc15.md)
 - **Verification (test):** `test_qas_014_silence_detection` (target machine).
 
-## QAS-015 — Start time
-
-- **Quality attribute:** Availability
-- **Source of stimulus:** Docker
-- **Stimulus:** Starts the voice client.
-- **Environment:** The model files are present.
-- **Artifact:** Voice client: engines
-- **Response:** The voice client loads all its models: the voices and the voice activity detection model (REQ-006). The speech recognition models are in the audio service.
-- **Response measure:** Time from the start of the process to the end of the model load ≤ START_MAX (60 s)
-- **Related ADR:** [ADR-20261027-move_to_nuc15](adr/ADR-20261027-move_to_nuc15.md), [ADR-20261115-service_split](adr/ADR-20261115-service_split.md)
-- **Verification (test):** `test_qas_015_start_time` (target machine).
-
 ## Scenario register
 
 | ID | Attribute | Measure | ADR | Test |
 | :-: | :-: | :-: | :-: | :-: |
-| QAS-001 | Performance | ≤ SPEECH_TO_COMMAND_MAX (2 s) for 10 s, ≤ SPEECH_TO_COMMAND_LONG_MAX (3 s) for 30 s | ADR-20261027-move_to_nuc15, ADR-20261115-service_split | target machine |
-| QAS-002 | Performance | ≤ REPLY_TO_SPEECH_MAX (0.5 s) | ADR-20261027-move_to_nuc15 | target machine |
+| QAS-001 | Performance | ≤ SPEECH_TO_COMMAND_MAX (1 s) for 10 s, ≤ SPEECH_TO_COMMAND_LONG_MAX (2 s) for 30 s | ADR-20261027-move_to_nuc15, ADR-20261115-service_split | target machine |
+| QAS-002 | Performance | ≤ REPLY_TO_SPEECH_MAX (0.25 s) | ADR-20261027-move_to_nuc15 | target machine |
 | QAS-003 | Performance | ≤ EVENT_PUSH_MAX (0.5 s) | — | **MISSING** ([#6](https://github.com/npstash/gustaw_voice_code/issues/6)) |
 | QAS-004 | Reliability | 1 run | ADR-20261003-server_client_split | yes |
 | QAS-007 | Availability | RECONNECT_INTERVAL (5 s), 1 replay | ADR-20261003-server_client_split | yes |
@@ -158,22 +146,20 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 | QAS-011 | Security | 0 secret values | — | partial ([#6](https://github.com/npstash/gustaw_voice_code/issues/6)) |
 | QAS-013 | Testability | 0 such tests in CI | ADR-20261003-server_client_split | yes |
 | QAS-014 | Performance | NOISE_SPEECH_MAX (1%), 0 splits, END_TOLERANCE | ADR-20261027-move_to_nuc15 | target machine |
-| QAS-015 | Availability | ≤ START_MAX (60 s) | ADR-20261027-move_to_nuc15, ADR-20261115-service_split | target machine |
 
 ## Default values
 
 | Name | Default | Unit | Configuration key | Meaning |
 | --- | --- | --- | --- | --- |
-| SPEECH_TO_COMMAND_MAX | 2 | s | — | Maximum time from the end of an utterance to the send of the command, for SAMPLE_SPEECH_SHORT |
-| SPEECH_TO_COMMAND_LONG_MAX | 3 | s | — | Maximum time from the end of an utterance to the send of the command, for SAMPLE_SPEECH_LENGTH |
+| SPEECH_TO_COMMAND_MAX | 1 | s | — | Maximum time from the end of an utterance to the send of the command, for SAMPLE_SPEECH_SHORT |
+| SPEECH_TO_COMMAND_LONG_MAX | 2 | s | — | Maximum time from the end of an utterance to the send of the command, for SAMPLE_SPEECH_LENGTH |
 | SAMPLE_SPEECH_LENGTH | 30 | s | — | Speech in the long test utterance of QAS-001 |
 | SAMPLE_SPEECH_SHORT | 10 | s | — | Speech in the short test utterance of QAS-001 |
-| REPLY_TO_SPEECH_MAX | 0.5 | s | — | Maximum time from the receipt of a reply to the start of speech |
+| REPLY_TO_SPEECH_MAX | 0.25 | s | — | Maximum time from the receipt of a reply to the start of speech |
 | SAMPLE_REPLY_WORDS | 200 | words | — | Length of the test reply of QAS-002 |
 | SAMPLE_SENTENCE_WORDS | 30 | words | — | Maximum length of the first sentence of the test reply of QAS-002 |
 | EVENT_PUSH_MAX | 0.5 | s | — | Maximum time from an SDK event to the receipt by the client |
 | NOISE_SPEECH_MAX | 1 | % | — | Maximum share of noise frames marked as speech |
 | SAMPLE_PAUSE | 2.4 | s | — | Longest pause inside the test utterances of QAS-014 |
 | END_TOLERANCE | **MISSING** ([#4](https://github.com/npstash/gustaw_voice_code/issues/4)) | ms | — | Maximum error of the detected end of speech; set after the first target test |
-| START_MAX | 60 | s | — | Maximum time to load all models at start |
 | VOICE_REJOIN | 10 | s | client `watchdog.voice_rejoin_s` | Interval of the voice rejoin tries |

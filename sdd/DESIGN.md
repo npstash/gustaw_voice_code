@@ -19,7 +19,7 @@ Voice Code lets the owner speak to a coding agent while driving and hear the res
 ## 2. Architectural drivers
 
 - Functional requirements: [SRS.md](SRS.md). Main features: audio input and output (1), text interaction (2), lifecycle (3), administration (4), AI agent (5).
-- Quality attributes: [QAS.md](QAS.md). Main drivers: time from speech to command (QAS-001), time from reply to speech (QAS-002), push of agent events (QAS-003), recovery (QAS-004, QAS-007, QAS-008), security (QAS-010, QAS-011), silence detection in a car (QAS-014), start time (QAS-015).
+- Quality attributes: [QAS.md](QAS.md). Main drivers: time from speech to command (QAS-001), time from reply to speech (QAS-002), push of agent events (QAS-003), recovery (QAS-004, QAS-007, QAS-008), security (QAS-010, QAS-011), silence detection in a car (QAS-014).
 - Constraints:
   - All components are free. Discord is the only remote service of Voice Code for the conversation. GitHub and Hugging Face are used only for git and for model downloads.
   - The target platform is Ubuntu Server 26.04 LTS. Each process container runs in a Docker container (section 9). Python 3.14 in the images; 3.12 or later for the tests.
@@ -355,7 +355,7 @@ When a change applies:
 | Operation | Description |
 | --- | --- |
 | `run.sh cli` | Host: the command-line mode in a container of the image of the deploy folder: commands on standard input, events on standard output (UI-04). |
-| `run.sh qas` | Host: the tests on the target machine in a container of the image of the deploy folder (QAS-001, QAS-002, QAS-014, QAS-015). The report goes to the state folder. Then the bot flow tests of discord_bot (mark `voice`) in a second container of the image. |
+| `run.sh qas` | Host: the tests on the target machine in a container of the image of the deploy folder (QAS-001, QAS-002, QAS-014). The report goes to the state folder. Then the bot flow tests of discord_bot (mark `voice`) in a second container of the image. |
 | `run.sh download` | Host: only the model download (REQ-077), in a container of the image of the deploy folder. |
 | `run.sh test` | Installs the test dependencies in a venv and runs the tests. CI uses it. |
 
