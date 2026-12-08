@@ -291,6 +291,15 @@
 - 20261207-16 Nestor aa8e32b02458 QAS-002 also applies to a sentence with parts in another language
 - 20261207-17 Opus-5.5 aa8e32b02458 A number and a word of one letter keep the language of the sentence
 - 20261207-18 Opus-5.5 aa8e32b02458 The method split cuts the silence at the ends of each part to SPLIT_PAD
+- 20261207-19 Nestor f8b327ba3085 The voice client records each voice session for debugging: the audio of each utterance and a transcript of each input and output; spoken outputs are recorded as text
+- 20261207-20 Nestor f8b327ba3085 Only the utterances of the segmenter are recorded; nothing is recorded while the agent works
+- 20261207-21 Nestor f8b327ba3085 A recorded session is one voice connection of the bot, from the join to the leave
+- 20261207-22 Nestor f8b327ba3085 A session is a folder in the state folder with one WAV file for each utterance and transcript.jsonl; inputs that the guard discards are recorded too
+- 20261207-23 Nestor f8b327ba3085 The cleanup deletes the sessions older than SESSION_RETENTION, then the oldest sessions above SESSION_STORAGE_MAX, at the start and each day; never the current session
+- 20261207-24 Nestor f8b327ba3085 The configuration section debug turns the recording on and off; a change applies at once
+- 20261207-25 Nestor f8b327ba3085 Only the process user can read the recordings; they stay on the target host
+- 20261207-26 Opus-5.5 f8b327ba3085 The output channel recording writes the outputs; typed commands are inputs without audio; a failed transcription is an input with an empty text
+- 20261207-27 Opus-5.5 f8b327ba3085 The command-line mode starts no session and records nothing
 - 20261208-01 Nestor f8b327ba3085 The speech of an output is a stream of complete parts; the playback starts at PREBUFFER of made speech, or when all parts are made; the next parts are made while the stream plays; this changes REQ-034
 - 20261208-02 Nestor f8b327ba3085 One speech worker makes the parts in order; the threads of the speech engine are limited to SPEECH_THREADS (4)
 - 20261208-03 Nestor f8b327ba3085 The front end plays the parts of one output as one stream without pauses and plays silence while it waits for the next part

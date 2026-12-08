@@ -52,7 +52,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-014 — Recording state
 
-- **Basic Flow:** The voice client shall record speech only in the Listening state. It shall not record speech while the agent works on a command.
+- **Basic Flow:** The voice client shall record speech only in the Listening state. It shall not record speech while the agent works on a command. The session recording (REQ-155) keeps only this speech.
 
 #### REQ-015 — Utterances
 
@@ -389,6 +389,29 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 - **Basic Flow:** The system shall keep no secrets in the configuration files. The local file of the host gives the vault and the names of the vault entries. The system shall get each secret from the vault of voice_code, VAULT (empty), through the daemon vaultkeeper of the host, with no fallback.
 - **Alternative Flow:** VAULT is empty → the system gets each secret from its environment variable.
 
+### 4.5 Session recording
+
+#### REQ-155 — Record each voice session
+
+- **Pre-condition:** SESSION_RECORDING (true).
+- **Trigger:** The voice client joins the voice channel. The session ends when it leaves the voice channel.
+- **Basic Flow:** The voice client shall record the session for debugging:
+  1. The audio of each utterance that the segmenter gives (REQ-015).
+  2. A transcript line for each input and each output: spoken and typed commands, inputs that the guard discards, replies, notices, status cues and messages. The spoken outputs are kept as text, with their language.
+
+#### REQ-156 — Recording on and off
+
+- **Basic Flow:** The voice client shall record nothing when SESSION_RECORDING is false. A change of SESSION_RECORDING applies at once.
+
+#### REQ-157 — Storage of the recordings
+
+- **Trigger:** The voice client starts, and then each SESSION_CLEANUP_INTERVAL (24 h).
+- **Basic Flow:** The voice client shall delete the recorded sessions that are older than SESSION_RETENTION (30 days). Then it shall delete the oldest sessions while all sessions together are larger than SESSION_STORAGE_MAX (500 MB). It shall never delete the current session.
+
+#### REQ-158 — Access to the recordings
+
+- **Basic Flow:** The voice client shall keep the recordings on the target host, readable only by the process user. It shall send them to no other system.
+
 ## 5. AI agent
 
 ### 5.4 Slash commands
@@ -522,4 +545,7 @@ Principles:
 | LOG_FILE_SIZE | 5 | MB | — | Size of a log file before a new file starts |
 | LOG_FILE_COUNT | 5 | files | — | Old log files kept |
 | HEARTBEAT | 60 | s | client `watchdog.heartbeat_s` | Interval of the health line |
+| SESSION_RECORDING | true | — | client `debug.recording.enabled` | Recording of each voice session on or off |
+| SESSION_RETENTION | 30 | days | client `debug.recording.retention_days` | Age of a recorded session before it is deleted |
+| SESSION_STORAGE_MAX | 500 | MB | client `debug.recording.storage_max_mb` | Maximum size of all recorded sessions |
 | VAULT | empty | — | client `credentials.vault` | The name of the vault of voice_code. The local configuration of the host gives it. Empty: the secrets come from the environment |

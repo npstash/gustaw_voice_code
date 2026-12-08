@@ -29,6 +29,7 @@ from gustaw_voice_code_voice_client.jsontypes import JsonObject
 from gustaw_voice_code_voice_client.outputs import OutputChannel, OutputKind, Outputs
 from gustaw_voice_code_voice_client.pcm import Pcm
 from gustaw_voice_code_voice_client.plan import LANGUAGES, ModelPlan
+from gustaw_voice_code_voice_client.recording import CLEANUP_INTERVAL_S, RecordingChannel, SessionRecorder
 from gustaw_voice_code_voice_client.segmenter import FRAME_BYTES, Segmenter, Utterance
 from gustaw_voice_code_voice_client.transcriber import AudioServiceTranscriber, Transcriber, TranscriptionError
 
@@ -99,8 +100,14 @@ class VoiceClient:
             lambda: settings.agent_settings(self.values.get_str, self.values.get),
             reconnect_s=self.values.get_float("server.reconnect_s"),
             on_event=self._agent_event, on_connection=self._agent_connection)
+        self.recorder = SessionRecorder(
+            settings.SESSIONS_DIR, lambda: self.values.get_bool("debug.recording.enabled"),
+            lambda: self.values.get_float("debug.recording.retention_days"),
+            lambda: self.values.get_float("debug.recording.storage_max_mb"),
+            lambda: self.agents.session_id)
         self.outputs = Outputs(self._gap_s)
         self.outputs.add(SpeechChannel(self._play, self._speech_parts))
+        self.outputs.add(RecordingChannel(self.recorder))
         for channel in front.output_channels():
             self.outputs.add(channel)
         self.feedback = Feedback(self.outputs,
@@ -137,6 +144,24 @@ class VoiceClient:
         """Open the agent client and start the pipeline."""
         await self.agents.start()
         self._tasks.append(asyncio.get_running_loop().create_task(self._pipeline()))
+        self._tasks.append(asyncio.get_running_loop().create_task(self._cleanup_recordings()))
+
+    def start_session(self) -> None:
+        """The front end joined the voice channel: a new recorded session starts (REQ-155)."""
+        self.recorder.start()
+
+    def end_session(self) -> None:
+        """The front end left the voice channel: the recorded session ends."""
+        self.recorder.end()
+
+    async def _cleanup_recordings(self) -> None:
+        """Delete old recorded sessions at the start and every SESSION_CLEANUP_INTERVAL (REQ-157)."""
+        while True:
+            try:
+                await asyncio.to_thread(self.recorder.cleanup)
+            except OSError as exc:
+                log_watchdog.warning("Session recording: cleanup failed: %s", exc)
+            await asyncio.sleep(CLEANUP_INTERVAL_S)
 
     async def close(self) -> None:
         for task in self._tasks:
@@ -295,6 +320,7 @@ class VoiceClient:
                 if job.utterance is not None:
                     await self._voice_job(job)
                 elif job.text is not None:
+                    self._record_input("input", job.text, None)
                     accepted = await self._send(job.text, job.mode, job.on_queued)
             except Exception:  # noqa: BLE001 - one failure must not stop the voice client
                 log_feedback.exception("The command failed in the voice client")
@@ -308,11 +334,13 @@ class VoiceClient:
     async def _voice_job(self, job: Job) -> None:
         if job.utterance is None:
             return
+        audio = job.utterance.audio
         try:
-            transcript = await self.transcriber.transcribe(job.utterance.audio)
+            transcript = await self.transcriber.transcribe(audio)
         except TranscriptionError as exc:
             # The utterance is dropped. The speaker says it again.
             log_transcription.error("No transcription: %s", exc)
+            self._record_input("input", "", None, audio, "")
             await self.feedback.say_key("error")
             return
         raw = transcript.text
@@ -322,14 +350,24 @@ class VoiceClient:
             guarded = guard.apply(raw, self.values.get_str("guard.phrase"))
             if guarded is None:
                 log_transcription.debug("Discarded, no guard phrase: %s", raw)
+                self._record_input("discarded", "", transcript.language, audio, raw)
                 await self.feedback.say_key("incomplete")
                 return
             text = guarded
+        self._record_input("input", text, transcript.language, audio, raw)
         if not text.strip():
             await self.feedback.say_key("no_command")
             return
         if await self._send(text, "voice"):
             await self.feedback.sound(sounds.sent_sound())
+
+    def _record_input(self, kind: str, text: str, language: str | None, audio: bytes | None = None,
+                      raw_text: str | None = None) -> None:
+        """Record an input of the current session. A failure of the recording does not stop the command."""
+        try:
+            self.recorder.input(kind, text, language, audio=audio, raw_text=raw_text)
+        except OSError as exc:
+            log_watchdog.warning("Session recording: %s", exc)
 
     def _delivery_text(self, reason: str, final: bool) -> str:
         """The reason of a delivery failure, then "please wait" or "delivery failed"."""

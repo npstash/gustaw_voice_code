@@ -4,6 +4,7 @@ The tests use fakes for the models, a fake front end and the fake Agent Broker w
 CI does not run them: they need numpy. Run them with: run.sh test -m voice
 """
 import asyncio
+import json
 import logging
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from pathlib import Path
@@ -161,6 +162,7 @@ async def make(tmp_path: Path, **changes: JsonValue) -> Rig:
     broker = ScriptedBroker(make_tls_files(tmp_path / "tls"), script=script)
     await broker.start()
     settings.STATE_FILE = tmp_path / "state" / "agents.json"     # not the state file of the machine
+    settings.SESSIONS_DIR = tmp_path / "sessions"                # not the recorded sessions of the machine
     path = tmp_path / "config.yaml"
     path.write_text(settings.CONFIG_FILE.read_text(encoding="utf-8"), encoding="utf-8")
     conf = settings.load(path, None)
@@ -255,6 +257,35 @@ def test_parts_in_another_language_use_the_method_of_the_sentence_language(tmp_p
                                          "pl|Nothing foreign here."]
 
     run(tmp_path, scenario)
+
+
+def test_a_session_records_the_inputs_and_the_outputs(tmp_path: Path) -> None:
+    async def scenario(rig: Rig) -> None:
+        rig.voice.utterance("7", UTTERANCE)                  # before the session: not recorded
+        await wait_listening(rig.voice)
+        rig.voice.start_session()
+        rig.transcriber.raw_text = "delete the branch"
+        rig.voice.utterance("7", UTTERANCE)                  # the guard discards it
+        await wait_listening(rig.voice)
+        rig.transcriber.raw_text = "git push the branch, do it."
+        rig.voice.utterance("7", UTTERANCE)
+        await wait_listening(rig.voice)
+        session = rig.voice.recorder.session
+        rig.voice.end_session()
+        rig.voice.utterance("7", UTTERANCE)                  # after the session: not recorded
+        await wait_listening(rig.voice)
+        folders = list((tmp_path / "sessions").iterdir())
+        assert session is not None and [f.name for f in folders] == [session]
+        entries = [json.loads(line) for line in (folders[0] / "transcript.jsonl").read_text(encoding="utf-8").splitlines()]
+        kinds = [(e["kind"], e["text"]) for e in entries]
+        assert kinds[0] == ("discarded", "")
+        assert ("message", "The input was incomplete. Say it again.") in kinds
+        assert ("input", "git push the branch") in kinds and ("reply", "reply to git push the branch") in kinds
+        assert entries[0]["raw_text"] == "delete the branch" and entries[0]["audio"] == "0001.wav"
+        assert sorted(p.name for p in folders[0].iterdir()) == ["0001.wav", "0002.wav", "transcript.jsonl"]
+        assert all(e["agent_session"] == rig.voice.agents.session_id for e in entries)
+
+    run(tmp_path, scenario, guard__enabled=True)
 
 
 def test_guard_discards_incomplete_input(tmp_path: Path) -> None:

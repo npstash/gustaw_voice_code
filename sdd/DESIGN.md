@@ -118,6 +118,7 @@ flowchart TD
         ENG["engines<br/><i>Piper, Silero</i>"]
         ML["multilingual<br/><i>wordfreq</i>"]
         FB["feedback"]
+        REC["recording"]
         SND["sounds"]
         PLAN["plan"]
         DL["downloader"]
@@ -137,6 +138,7 @@ flowchart TD
     PIPE --> FB
     PIPE --> AC
     PIPE --> ML
+    PIPE --> REC
     SEG --> ENG
     FB --> ENG
     FB --> SND
@@ -158,6 +160,7 @@ flowchart TD
 | `guard` | Checks and removes the guard phrase (REQ-021). |
 | `feedback` | Spoken output as a stream of parts with PREBUFFER (REQ-034), status cues and spoken messages (REQ-033 to REQ-044). Gives the speech to the front end. |
 | `sounds` | Makes sounds 1, 2 and 3 in code. |
+| `recording` | Records each voice session for debugging: the audio of each utterance and a transcript (REQ-155 to REQ-158). Deletes old sessions. |
 | `plan` | Gives the model folders and files of each stage and language (REQ-006, REQ-077). |
 | `downloader` | Downloads the model files from Hugging Face repositories at fixed revisions, or from URLs. Marks each completed download (REQ-077). |
 | `agent_client` | The broker client and the session client of the Agent Broker. The current agent and the session of each agent (REQ-140 to REQ-142). Commands and their delivery (REQ-027). The streams (QAS-004, QAS-007). |
@@ -194,6 +197,16 @@ Speech output:
 - The front end plays the parts of one output as one stream. The output lock stays with one output until the playback of its last part ends.
 - A text of 26 s of mixed speech was made in 0.6 to 2.6 s with 2 to 4 cores (measurement of 2026-12-08, not on the target machine). Thus the speech worker stays far before the playback.
 - The speech and the sounds are mono PCM with the sample rate of their source. The API gives the sample rate with each audio.
+
+Session recording (REQ-155 to REQ-158):
+
+- The front end starts a session when it joins the voice channel and ends it when it leaves (API "Session"). The command-line mode starts no session and records nothing.
+- A session is the folder `sessions/<UTC yyyymmdd-HHMMSS>_<id>/` in the state folder (section 8.6). `recording` makes the folder at the first entry. Folders have the mode 0700, files 0600.
+- The pipeline records each input: the audio of the utterance as `0001.wav`, `0002.wav`… (16 kHz mono PCM16, the audio of the transcription request), and a line in `transcript.jsonl`. A typed command has no audio. A failed transcription is an input with an empty text.
+- The output channel `recording` writes a line for each output with a text: reply, notice, cue and message. It accepts no sound.
+- Each line of `transcript.jsonl` is a JSON object: `time` (UTC, ISO 8601), `kind` (`input`, `discarded`, `reply`, `notice`, `cue` or `message`), `text`, `raw_text` (inputs from speech only), `language`, `audio` (inputs from speech only) and `agent_session` (the session ID of the current agent).
+- SESSION_RECORDING (true), SESSION_RETENTION (30 days) and SESSION_STORAGE_MAX (500 MB) are read at each use: a change applies at once.
+- The cleanup runs at the start and then each SESSION_CLEANUP_INTERVAL (24 h). It deletes whole sessions, oldest first, and never the current session. A failure of the recording or of the cleanup is a WARNING; the command continues.
 
 Parts in another language (REQ-154):
 
@@ -368,7 +381,8 @@ The API of voice_client is the only entry of a front end. It has no Discord depe
 | Status | The status lines of the voice client. |
 | Sounds | The PCM of sounds 1, 2 and 3. |
 | Output callbacks | The speech and the sounds to play: one stream of mono PCM parts for each output, each part with its sample rate. The state: Listening, Working or Speaking. The `status` and `log` events of the agents. The log lines of the process. |
-| Output channels | The front end gives its own output channels, e.g. the text channel. The voice client adds the channel `voice`: the speech and the sounds. |
+| Output channels | The front end gives its own output channels, e.g. the text channel. The voice client adds the channel `voice`: the speech and the sounds, and the channel `recording` (section 5.1). |
+| Session | Starts and ends a recorded session (REQ-155). The front end calls it when it joins and leaves the voice channel. |
 
 - The front end plays the audio of the output callbacks. It converts the audio to its own format.
 - The API gives one output at a time, as a stream of parts. The front end plays the parts without pauses. When the next part is not there yet, it plays silence until the part comes. It reports the end of the playback when the stream ends and its last part was played.
@@ -377,7 +391,7 @@ The API of voice_client is the only entry of a front end. It has no Discord depe
 
 - Each channel delivers one output at a time, in the order of the outputs.
 - A channel starts an output no earlier than its gap after the end of its last output. The gap is the key `outputs.<ID>.gap_s` (section 8.4), or the default gap of the channel.
-- The channel `voice` accepts each kind. The text channel of discord_bot (ID `text`) accepts only `reply` and `notice`.
+- The channel `voice` accepts each kind. The text channel of discord_bot (ID `text`) accepts only `reply` and `notice`. The channel `recording` accepts each kind with a text.
 - A channel that fails writes a WARNING to the log. The other channels continue.
 
 #### 6.2.2 Internal interfaces
@@ -397,6 +411,7 @@ The API of voice_client is the only entry of a front end. It has no Discord depe
 | `guard` | Apply the guard phrase to a text | pipeline |
 | `feedback` | Say a text as a stream of parts or a message key; a sound; status cues | pipeline |
 | `sounds` | PCM of sounds 1, 2 and 3 | API, `feedback` |
+| `recording` | Start and end a session; record an input or an output; delete old sessions | pipeline, API |
 | `plan` | Model names and files of each language | API, `downloader` |
 | `agent_client` | Current agent, change of agent, session of the current agent, send a command, wait for a state, configuration of an agent; event callback | pipeline, API, `cli` |
 | `downloader` | Fetch the model files | API |
@@ -636,6 +651,7 @@ At start, the process merges the default files of both components. The local val
 | `vad` | voice_client | The Silero model |
 | `feedback` | voice_client | The Piper voice of each language, SPEECH_THREADS (4), MULTILINGUAL_METHOD of each language, NARRATION_INTERVAL (6 s), STATUS_COOLDOWN (10 s) |
 | `outputs` | voice_client | OUTPUT_GAP of each output channel, by channel ID: `voice` (1 s), `text` (0 s) |
+| `debug` | voice_client | Options for debugging: SESSION_RECORDING (true), SESSION_RETENTION (30 days), SESSION_STORAGE_MAX (500 MB) |
 | `logging` | voice_client | The level of each component of both components: LOG_LEVEL (INFO). It selects the lines that go to the log channel. |
 | `models` | voice_client | Each model: a Hugging Face repository with a fixed revision and an optional list of its files, or a list of file URLs with SHA-256 |
 | `credentials` | voice_client | VAULT, VAULTKEEPER, and the vault entry and the environment variable of each secret of voice_client. The local file gives VAULT and the vault entries. |
@@ -672,6 +688,7 @@ The process keeps its files in the XDG folders of the process user, below the ap
 | The certificate of the Agent Broker | `${HOST_CONFIG_HOME}/gustaw_voice_code/` | The file of `server.ca_file`. The deployment project of the host gives it. |
 | `logs/` | `${HOST_STATE_HOME}/gustaw_voice_code/` | Log files with all levels (LOG_FILE_SIZE (5 MB), LOG_FILE_COUNT (5 files)) |
 | `state/agents.json` | `${HOST_STATE_HOME}/gustaw_voice_code/` | JSON: the current agent and the session ID of each agent (section 8.1) |
+| `sessions/` | `${HOST_STATE_HOME}/gustaw_voice_code/` | The recorded voice sessions, one folder for each session (section 5.1, REQ-155) |
 | `models/` | `${HOST_CACHE_HOME}/gustaw_voice_code/` | The model files of the downloader, one folder for each model |
 
 ## 9. Deployment
@@ -796,6 +813,7 @@ The open issues are in the [GitHub issues](https://github.com/npstash/gustaw_voi
 | VAD_FRAME | 32 | ms | — | Frame length of Silero VAD at 16 kHz (512 samples) |
 | VAD_THRESHOLD | 0.5 | — | client `segmenter.vad_threshold` | Minimum speech probability of a speech frame: 0.1 to 0.9 |
 | FOREIGN_MARGIN | 1.0 | Zipf | — | Minimum difference of the word frequency that puts a word into another language (REQ-154) |
+| SESSION_CLEANUP_INTERVAL | 24 | h | — | Interval of the deletion of old recorded sessions |
 | SPLIT_PAD | 40 | ms | — | Silence kept at each end of a part of the method `split` |
 | SPEECH_THREADS | 4 | threads | client `feedback.speech_threads` | Threads of onnxruntime for each Piper voice; applies after Restart bot |
 | EXTRA_APT_PACKAGES | (none) | — | host `.env` file: `EXTRA_APT_PACKAGES` | More Ubuntu packages for the server image |
