@@ -291,3 +291,9 @@
 - 20261207-16 Nestor aa8e32b02458 QAS-002 also applies to a sentence with parts in another language
 - 20261207-17 Opus-5.5 aa8e32b02458 A number and a word of one letter keep the language of the sentence
 - 20261207-18 Opus-5.5 aa8e32b02458 The method split cuts the silence at the ends of each part to SPLIT_PAD
+- 20261208-01 Nestor f8b327ba3085 The speech of an output is a stream of complete parts; the playback starts at PREBUFFER of made speech, or when all parts are made; the next parts are made while the stream plays; this changes REQ-034
+- 20261208-02 Nestor f8b327ba3085 One speech worker makes the parts in order; the threads of the speech engine are limited to SPEECH_THREADS (4)
+- 20261208-03 Nestor f8b327ba3085 The front end plays the parts of one output as one stream without pauses and plays silence while it waits for the next part
+- 20261208-04 Nestor f8b327ba3085 The container has no CPU limit
+- 20261208-05 Opus-5.5 f8b327ba3085 The threads of onnxruntime do not spin while they wait
+- 20261208-06 Opus-5.5 f8b327ba3085 The method split gives one part for each span with a word; a span of only punctuation gives no speech

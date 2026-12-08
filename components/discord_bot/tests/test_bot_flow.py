@@ -6,7 +6,7 @@ Run them with: run.sh test -m voice
 """
 import asyncio
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -47,8 +47,11 @@ class FakeVoices:
     def speak(self, text: str, language: str) -> Pcm:
         return Pcm(f"{language}|{text}".encode(), 22050)
 
-    def speak_spans(self, spans: Sequence[Span], language: str, method: str) -> Pcm:
+    def speak_phonemes(self, spans: Sequence[Span], language: str) -> Pcm:
         return self.speak("".join(s.text for s in spans), language)
+
+    def speak_span(self, span: Span, language: str) -> Pcm:
+        return self.speak(span.text, language)
 
 
 class FakeWords:
@@ -103,9 +106,10 @@ async def make(tmp_path: Path, **changes: JsonValue) -> tuple[RigBot, ScriptedBr
     names = {sounds.listen_sound().data: "<listen>", sounds.work_sound().data: "<work>",
              sounds.sent_sound().data: "<sent>"}
 
-    async def play(pcm: Pcm) -> None:
-        bot.spoken.append(pcm.data.decode() if pcm.data[:3] in (b"en|", b"pl|") else names[pcm.data])
-        await asyncio.sleep(0.005)
+    async def play(parts: AsyncIterator[Pcm]) -> None:
+        async for pcm in parts:
+            bot.spoken.append(pcm.data.decode() if pcm.data[:3] in (b"en|", b"pl|") else names[pcm.data])
+            await asyncio.sleep(0.005)
 
     setattr(bot, "play", play)
     bot.posted = []
@@ -225,11 +229,27 @@ def test_audio_conversion() -> None:
     mixer = audio.Downmixer()
     out = b"".join(mixer.feed(stereo[i:i + 3840]) for i in range(0, len(stereo), 3840)) + mixer.flush()
     assert abs(len(out) // 2 - 16000) < 100
-    pcm = audio.to_discord(Pcm(np.zeros(22050, dtype=np.int16).tobytes(), 22050))
-    assert len(pcm) % 3840 == 0 and len(pcm) >= 48000 * 4
+    upmixer = audio.Upmixer()
+    half = Pcm(np.zeros(11025, dtype=np.int16).tobytes(), 22050)
+    pcm = upmixer.feed(half) + upmixer.feed(half) + upmixer.flush()       # two parts of 0.5 s: one stream
+    assert abs(len(pcm) - 48000 * 4) <= 4 * 10
     for sound in (sounds.listen_sound(), sounds.work_sound(), sounds.sent_sound()):
-        assert len(audio.to_discord(sound)) % 3840 == 0
-    assert audio.to_discord(Pcm(b"", 22050)) == b""
+        assert len(audio.Upmixer().feed(sound)) == len(sound.data) * 2       # 48 kHz: no resampling, stereo
+    assert audio.Upmixer().feed(Pcm(b"", 22050)) == b""
+
+
+def test_stream_source_gives_frames_silence_while_it_waits_and_the_padded_rest_at_the_end() -> None:
+    from gustaw_voice_code_discord_bot.capture import StreamSource
+
+    source = StreamSource()
+    source.write(b"\x01" * 5000)
+    assert source.read() == b"\x01" * 3840
+    assert source.read() == b"\x00" * 3840 and source.underruns == 1      # 1160 bytes wait for more
+    source.write(b"\x02" * 3000)
+    assert source.read() == b"\x01" * 1160 + b"\x02" * 2680
+    source.close()
+    assert source.read() == b"\x02" * 320 + b"\x00" * 3520
+    assert source.read() == b"" and source.underruns == 1
 
 
 class FakeVoiceChannel:

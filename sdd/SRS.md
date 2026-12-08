@@ -155,7 +155,11 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-034 — Speech of a long text
 
-- **Basic Flow:** The voice client shall start to speak a text when the speech of its first sentence is ready. It shall make the speech of each next sentence while it speaks the sentence before. It shall not cut a sentence into parts.
+- **Basic Flow:** The voice client shall make the speech of a text part by part, in order. A part is a sentence, or a part of a sentence in another language with the method `split` (REQ-154).
+  1. The voice client shall start to speak when the complete parts give at least PREBUFFER (1000 ms) of speech, or when all parts are made. It shall not start with a part that is not complete.
+  2. It shall make the next parts while it speaks.
+  3. It shall speak the parts of one text as one stream, without pauses between them.
+- **Alternative Flow:** The next part is not ready at the end of the part before → the stream continues with silence until the part is ready.
 
 #### REQ-154 — Parts in another language
 
@@ -504,6 +508,7 @@ Principles:
 | OUTPUT_GAP (voice) | 1 | s | client `outputs.voice.gap_s` | Shortest pause from the end of a spoken output to the start of the next |
 | OUTPUT_GAP (text) | 0 | s | client `outputs.text.gap_s` | Shortest pause from the end of a text in the text channel to the start of the next |
 | STATUS_COOLDOWN | 10 | s | client `feedback.status_cooldown_s` | Minimum time between two status cues on demand |
+| PREBUFFER | 1000 | ms | — | Speech that is made before the voice client starts to speak a text |
 | MULTILINGUAL_METHOD (en) | `split` | — | client `feedback.multilingual.en` | Speech of the parts in another language in an English sentence: `split`, `phonemes` or `none` |
 | MULTILINGUAL_METHOD (pl) | `phonemes` | — | client `feedback.multilingual.pl` | Speech of the parts in another language in a Polish sentence: `split`, `phonemes` or `none` |
 | TYPED_MODE | `text` | — | client `discord.typed_mode` | Mode of a typed command |

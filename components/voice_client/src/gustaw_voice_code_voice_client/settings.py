@@ -118,6 +118,7 @@ VALIDATORS: dict[str, cfg.Validator] = {
     "vad.model": _model_name,
     "feedback.voices.en": _model_name,
     "feedback.voices.pl": _model_name,
+    "feedback.speech_threads": cfg.number_range(1, 64),
     **{f"feedback.multilingual.{lang}": cfg.one_of(*METHODS) for lang in LANGUAGES},
     "feedback.narration_interval_s": cfg.number_range(1),
     "feedback.status_cooldown_s": cfg.number_range(0),

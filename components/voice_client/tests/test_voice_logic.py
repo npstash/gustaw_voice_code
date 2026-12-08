@@ -4,7 +4,7 @@ CI does not run them. Run them with: run.sh test -m voice
 """
 import asyncio
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 import pytest
 
@@ -143,10 +143,20 @@ class Recorder:
 
 
 def speech(play: Callable[[Pcm], Awaitable[None]], speak: Callable[[str, str], Awaitable[Pcm]],
-           gaps: dict[str, float] | None = None) -> Outputs:
-    """The outputs with the channel voice. ``gaps``: the gap of each channel ID; the default is 0."""
+           gaps: dict[str, float] | None = None, prebuffer_s: float = 0.0) -> Outputs:
+    """The outputs with the channel voice. ``gaps``: the gap of each channel ID; the default is 0.
+
+    ``play`` plays one part; ``speak`` makes the speech of a sentence as one part.
+    """
+    async def stream(parts: AsyncIterator[Pcm]) -> None:
+        async for pcm in parts:
+            await play(pcm)
+
+    async def one_part(text: str, language: str) -> AsyncIterator[Pcm]:
+        yield await speak(text, language)
+
     outputs = Outputs(lambda channel, default: (gaps or {}).get(channel, default))
-    outputs.add(SpeechChannel(play, speak))
+    outputs.add(SpeechChannel(stream, one_part, prebuffer_s))
     return outputs
 
 
@@ -369,6 +379,38 @@ def test_text_is_spoken_sentence_by_sentence_and_the_next_is_made_while_one_play
         return events
 
     events = asyncio.run(scenario())
-    assert events[:2] == [("make", "One."), ("play", "One.")]
-    assert events.index(("make", "Two.")) < events.index(("played", "One."))      # made while One plays
+    assert events[0] == ("make", "One.")
+    assert events.index(("play", "One.")) < events.index(("make", "Three."))      # the playback starts before the end
+    assert events.index(("make", "Three.")) < events.index(("played", "One."))    # made while One plays
     assert [e for e in events if e[0] == "play"] == [("play", "One."), ("play", "Two."), ("play", "Three.")]
+
+
+def test_playback_starts_after_the_prebuffer_and_plays_one_stream() -> None:
+    """Each sentence gives one part of 0.4 s; PREBUFFER is 1 s."""
+    async def scenario(text: str) -> list[str]:
+        events: list[str] = []
+
+        async def play(parts: AsyncIterator[Pcm]) -> None:
+            events.append("open")
+            async for pcm in parts:
+                events.append(f"play {pcm.data[:1].decode()}")
+                await asyncio.sleep(0.02)
+            events.append("close")
+
+        async def parts(sentence: str, language: str) -> AsyncIterator[Pcm]:
+            await asyncio.sleep(0.005)
+            events.append(f"make {sentence[0]}")
+            yield Pcm(sentence[0].encode() * int(0.4 * 22050 * 2), 22050)
+
+        outputs = Outputs(lambda channel, default: default)
+        outputs.add(SpeechChannel(play, parts, 1.0))
+        await outputs.send(Output(OutputKind.REPLY, text, "en"))
+        return events
+
+    long = asyncio.run(scenario("A. B. C. D. E."))
+    assert long[:4] == ["make A", "make B", "make C", "open"]          # 1.2 s made before the start
+    assert long.count("open") == 1 and [e for e in long if e.startswith("play")] == [
+        "play A", "play B", "play C", "play D", "play E"]
+    assert long.index("make E") < long.index("close")
+    short = asyncio.run(scenario("A. B."))                              # 0.8 s: the start when all parts are made
+    assert short == ["make A", "make B", "open", "play A", "play B", "close"]

@@ -25,8 +25,8 @@ from gustaw_voice_code_voice_client.config import ConfigFile  # noqa: E402
 from gustaw_voice_code_voice_client.jsontypes import JsonValue  # noqa: E402
 
 from gustaw_voice_code_voice_client import settings  # noqa: E402
-from gustaw_voice_code_voice_client.engines import PiperVoices, SileroVad  # noqa: E402
-from gustaw_voice_code_voice_client.feedback import sentences  # noqa: E402
+from gustaw_voice_code_voice_client.engines import PiperVoices, SileroVad, sentence_parts  # noqa: E402
+from gustaw_voice_code_voice_client.feedback import PREBUFFER_S, duration_s, sentences  # noqa: E402
 from gustaw_voice_code_voice_client.multilingual import WordfreqFrequency, spans  # noqa: E402
 from gustaw_voice_code_voice_client.plan import LANGUAGES, ModelPlan  # noqa: E402
 from gustaw_voice_code_voice_client.segmenter import FRAME_BYTES, Segmenter, Utterance  # noqa: E402
@@ -126,7 +126,7 @@ def engines() -> Engines:
     transcriber = AudioServiceTranscriber(conf.get_str("transcription.service_url"),
                                           conf.get_str("transcription.model"),
                                           conf.get_str("transcription.vocabulary_prompt"))
-    voices = PiperVoices()
+    voices = PiperVoices(conf.get_int("feedback.speech_threads"))
     vad = SileroVad(plan.file(plan.vad_name(), ".onnx"), conf.get_float("segmenter.vad_threshold"))
     started = time.monotonic()
     transcriber.load()
@@ -201,20 +201,27 @@ MIXED = {
 @pytest.mark.target_machine
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_qas_002_mixed_reply_to_speech(engines: Engines, language: str) -> None:
+    """The time to the start of the stream: the parts of the sentence are made one by one until PREBUFFER."""
     voices = engines.voices
     words = WordfreqFrequency(LANGUAGES)
     words.load()
     method = engines.conf.get_str(f"feedback.multilingual.{language}")
-    parts = spans(MIXED[language], language, voices.languages(), words)
-    assert any(part.language != language for part in parts)
-    assert voices.speak_spans(parts, language, method).data            # warm-up
-    times: list[float] = []
-    for _ in range(5):
+    assert any(part.language != language for part in spans(MIXED[language], language, voices.languages(), words))
+
+    def start_s() -> tuple[float, int]:
         started = time.monotonic()
-        voices.speak_spans(spans(MIXED[language], language, voices.languages(), words), language, method)
-        times.append(time.monotonic() - started)
+        parts = sentence_parts(voices, words, MIXED[language], language, method)
+        buffered = 0.0
+        for make in parts:
+            buffered += duration_s(make())
+            if buffered >= PREBUFFER_S:
+                break
+        return time.monotonic() - started, len(parts)
+
+    start_s()                                                           # warm-up
+    times = [start_s()[0] for _ in range(5)]
     median = sorted(times)[2]
-    record(f"QAS-002 mixed {language}", {"method": method, "spans": len(parts), "median_s": round(median, 3),
+    record(f"QAS-002 mixed {language}", {"method": method, "parts": start_s()[1], "median_s": round(median, 3),
                                          "max_s": round(max(times), 3)})
     assert median <= REPLY_TO_SPEECH_MAX
 

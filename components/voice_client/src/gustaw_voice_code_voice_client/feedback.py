@@ -1,16 +1,16 @@
 """Spoken output and status cues.
 
-``play(pcm)`` plays mono PCM with its sample rate (``Pcm``) and returns when it ends.
-``speak(text, language)`` makes the PCM of one sentence.
-The output channel ``voice`` speaks a text sentence by sentence: the speech of the next sentence is made
-while the sentence before plays.
+``play(stream)`` plays a stream of mono PCM parts (``Pcm``) without pauses and returns when it ends.
+``parts(sentence, language)`` makes the PCM parts of one sentence.
+The output channel ``voice`` makes the parts of a text in order and starts the playback after PREBUFFER
+of speech: the next parts are made while the stream plays.
 """
 from __future__ import annotations
 
 import asyncio
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 from gustaw_voice_code_voice_client import logs
 from gustaw_voice_code_voice_client.jsontypes import JsonObject
@@ -61,19 +61,35 @@ def sentences(text: str) -> list[str]:
     return [part.strip() for part in _SENTENCE_END.split(text) if part and part.strip()]
 
 
-class SpeechChannel:
-    """The output channel ``voice``: each output is spoken, sentence by sentence, or played.
+PREBUFFER_S = 1.0       # PREBUFFER: the speech that is made before the playback starts
 
-    The speech of the first sentence is made before the wait for the channel. The speech of each next
-    sentence is made while the sentence before plays.
+
+def duration_s(pcm: Pcm) -> float:
+    return len(pcm.data) / 2 / pcm.rate if pcm.rate else 0.0
+
+
+async def single(pcm: Pcm) -> AsyncIterator[Pcm]:
+    """A stream of one part, e.g. a sound."""
+    yield pcm
+
+
+class SpeechChannel:
+    """The output channel ``voice``: each output is played as one stream of parts (REQ-034).
+
+    ``parts(sentence, language)`` makes the parts of one sentence, in order. A part enters the buffer only
+    when it is complete. The playback starts when the buffer holds at least PREBUFFER of speech, or when all
+    parts are made. The next parts are made while the stream plays. ``play(stream)`` plays the parts of one
+    output without pauses between them and returns when the playback ends.
     """
 
     id = "voice"
     default_gap_s = 0.0
 
-    def __init__(self, play: Callable[[Pcm], Awaitable[None]], speak: Callable[[str, str], Awaitable[Pcm]]):
+    def __init__(self, play: Callable[[AsyncIterator[Pcm]], Awaitable[None]],
+                 parts: Callable[[str, str], AsyncIterator[Pcm]], prebuffer_s: float = PREBUFFER_S):
         self._play = play
-        self._speak = speak
+        self._parts = parts
+        self._prebuffer_s = prebuffer_s
 
     def accepts(self, output: Output) -> bool:
         return output.pcm is not None if output.kind is OutputKind.SOUND else bool(output.text.strip())
@@ -81,25 +97,44 @@ class SpeechChannel:
     async def prepare(self, output: Output) -> Delivery:
         if output.pcm is not None:
             pcm = output.pcm
-            return lambda: self._play(pcm)
+            return lambda: self._play(single(pcm))
         language = output.language
-        parts = sentences(output.text) or [output.text]
-        first = await self._speak(parts[0], language)
+        texts = sentences(output.text) or [output.text]
+        buffer: asyncio.Queue[Pcm | None] = asyncio.Queue()
+        ready = asyncio.Event()
+
+        async def produce() -> None:
+            buffered = 0.0
+            try:
+                for text in texts:
+                    async for pcm in self._parts(text, language):
+                        buffer.put_nowait(pcm)
+                        buffered += duration_s(pcm)
+                        if buffered >= self._prebuffer_s:
+                            ready.set()
+            finally:
+                buffer.put_nowait(None)          # the end of the stream
+                ready.set()
+
+        producer = asyncio.ensure_future(produce())
+        try:
+            await ready.wait()
+        except BaseException:
+            producer.cancel()
+            raise
+
+        async def stream() -> AsyncIterator[Pcm]:
+            while (pcm := await buffer.get()) is not None:
+                yield pcm
 
         async def deliver() -> None:
             log.debug("Spoken (%s, %s): %s", output.kind, language, output.text)
-            pcm = first
-            for following in [*parts[1:], None]:
-                upcoming: asyncio.Future[Pcm] | None = (
-                    asyncio.ensure_future(self._speak(following, language)) if following is not None else None)
-                try:
-                    await self._play(pcm)
-                except BaseException:
-                    if upcoming is not None:
-                        upcoming.cancel()
-                    raise
-                if upcoming is not None:
-                    pcm = await upcoming
+            try:
+                await self._play(stream())
+                await producer                   # an error of the speech
+            finally:
+                if not producer.done():
+                    producer.cancel()
         return deliver
 
 

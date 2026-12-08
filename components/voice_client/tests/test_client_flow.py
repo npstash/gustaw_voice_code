@@ -5,7 +5,7 @@ CI does not run them: they need numpy. Run them with: run.sh test -m voice
 """
 import asyncio
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -44,9 +44,12 @@ class FakeVoices:
     def speak(self, text: str, language: str) -> Pcm:
         return Pcm(f"{language}|{text}".encode(), 22050)
 
-    def speak_spans(self, spans: Sequence[Span], language: str, method: str) -> Pcm:
+    def speak_phonemes(self, spans: Sequence[Span], language: str) -> Pcm:
         parts = "".join(f"<{s.language}:{s.text}>" if s.language != language else s.text for s in spans)
-        return Pcm(f"{language}|{method}|{parts}".encode(), 22050)
+        return Pcm(f"{language}|phonemes|{parts}".encode(), 22050)
+
+    def speak_span(self, span: Span, language: str) -> Pcm:
+        return Pcm(f"{language}|split|{span.language}:{span.text.strip()}".encode(), 22050)
 
 
 class FakeWords:
@@ -110,11 +113,12 @@ class FakeFront:
         self.timeline: list[str] = []      # the spoken texts and sounds and the states, in order
         self.agent_logs: list[LogEvent] = []
 
-    async def play(self, pcm: Pcm) -> None:
-        self.spoken.append(pcm.data.decode() if pcm.data[:3] in (b"en|", b"pl|") else self.names[pcm.data])
-        self.timeline.append(self.spoken[-1])
-        self.rates.append(pcm.rate)
-        await asyncio.sleep(0.005)
+    async def play(self, parts: AsyncIterator[Pcm]) -> None:
+        async for pcm in parts:
+            self.spoken.append(pcm.data.decode() if pcm.data[:3] in (b"en|", b"pl|") else self.names[pcm.data])
+            self.timeline.append(self.spoken[-1])
+            self.rates.append(pcm.rate)
+            await asyncio.sleep(0.005)
 
     @property
     def replies(self) -> list[str]:
@@ -247,7 +251,7 @@ def test_parts_in_another_language_use_the_method_of_the_sentence_language(tmp_p
         await rig.voice.feedback.say("Testy w GitHub Actions.", "pl")
         await rig.voice.feedback.say("Push to GitHub.", "en")
         await rig.voice.feedback.say("Nothing foreign here.", "pl")
-        assert rig.front.spoken[-3:] == ["pl|split|Testy w <en:GitHub Actions>.", "en|Push to GitHub.",
+        assert rig.front.spoken[-4:] == ["pl|split|pl:Testy w", "pl|split|en:GitHub Actions", "en|Push to GitHub.",
                                          "pl|Nothing foreign here."]
 
     run(tmp_path, scenario)

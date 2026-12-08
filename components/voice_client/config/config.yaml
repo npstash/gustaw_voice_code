@@ -44,6 +44,7 @@ feedback:
   voices:                      # names in "models"
     en: piper_en_us_amy_medium
     pl: piper_pl_gosia_medium
+  speech_threads: 4            # SPEECH_THREADS: the CPU threads of the speech engine
   multilingual:                # MULTILINGUAL_METHOD of each sentence language: split, phonemes or none
     en: split                  # each part with the voice of its language
     pl: phonemes               # the voice of the sentence, each part with the rules of its language

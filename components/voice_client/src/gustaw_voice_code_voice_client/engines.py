@@ -5,10 +5,11 @@ memory. The libraries are imported only here.
 """
 from __future__ import annotations
 
+import functools
 import re
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -20,7 +21,7 @@ if TYPE_CHECKING:   # the libraries load when an engine loads
 
 from gustaw_voice_code_voice_client import logs
 
-from .multilingual import Span
+from .multilingual import Span, WordFrequency, spans
 from .pcm import Pcm, from_float
 
 feedback_log = logs.get("feedback")
@@ -38,15 +39,42 @@ class VoiceSynthesizer(Protocol):
 
     def languages(self) -> set[str]: ...
 
-    def speak(self, text: str, language: str) -> Pcm: ...
-
-    def speak_spans(self, spans: Sequence[Span], language: str, method: str) -> Pcm:
-        """Speak one sentence of the language ``language`` with parts in other languages (REQ-154).
-
-        ``split``: each span with the voice of its language. ``phonemes``: the voice of the sentence,
-        each span with the pronunciation rules of its language. Other methods: the voice of the sentence only.
-        """
+    def speak(self, text: str, language: str) -> Pcm:
+        """The speech of one sentence with the voice of the language."""
         ...
+
+    def speak_phonemes(self, spans: Sequence[Span], language: str) -> Pcm:
+        """The method phonemes (REQ-154): the voice of ``language`` speaks the sentence, each span with the
+        pronunciation rules of its language."""
+        ...
+
+    def speak_span(self, span: Span, language: str) -> Pcm:
+        """The method split (REQ-154): one span with the voice of its language, at the sample rate of the voice
+        of ``language``, without long silence at its ends."""
+        ...
+
+
+Part = Callable[[], Pcm]          # makes the speech of one part
+
+
+def sentence_parts(voices: VoiceSynthesizer, words: WordFrequency, text: str, language: str,
+                   method: str) -> list[Part]:
+    """The parts of the speech of one sentence, in order (REQ-034, REQ-154).
+
+    A sentence without a span in another language, and the methods phonemes and none, give one part.
+    The method split gives one part for each span with a word.
+    """
+    if method != "none":
+        found = spans(text, language, voices.languages(), words)
+        if any(span.language != language for span in found):
+            feedback_log.debug("Mixed languages (%s, %s): %s", language, method,
+                               " | ".join(f"{s.language}:{s.text.strip()}" for s in found if s.text.strip()))
+            if method == "phonemes":
+                return [functools.partial(voices.speak_phonemes, found, language)]
+            if method == "split":
+                return [functools.partial(voices.speak_span, span, language)
+                        for span in found if _WORD_CHAR.search(span.text)]
+    return [functools.partial(voices.speak, text, language)]
 
 
 _WORD_CHAR = re.compile(r"\w")
@@ -54,18 +82,35 @@ _PHONEME_END = ".,;:!?¡¿…"
 
 
 class PiperVoices:
-    """Piper voices: one for each language, all in memory."""
+    """Piper voices: one for each language, all in memory.
 
-    def __init__(self) -> None:
+    Each voice uses ``threads`` threads of onnxruntime (SPEECH_THREADS; 0: the default of onnxruntime).
+    The threads do not spin while they wait.
+    """
+
+    def __init__(self, threads: int = 0) -> None:
         self._voices: dict[str, PiperVoice] = {}
         self._lock = threading.Lock()
+        self._threads = threads
 
     def load(self, languages_to_paths: Mapping[str, Path]) -> None:
+        import json
+
+        import onnxruntime
         from piper import PiperVoice
+        from piper.config import PiperConfig
+        from piper.phonemize_espeak import ESPEAK_DATA_DIR
 
         for language, path in languages_to_paths.items():
-            self._voices[language] = PiperVoice.load(str(path))
-            feedback_log.info("Voice loaded: %s (%s)", path.name, language)
+            options = onnxruntime.SessionOptions()
+            if self._threads:
+                options.intra_op_num_threads = self._threads
+                options.inter_op_num_threads = 1
+            options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+            config = PiperConfig.from_dict(json.loads(Path(f"{path}.json").read_text(encoding="utf-8")))
+            session = onnxruntime.InferenceSession(str(path), sess_options=options, providers=["CPUExecutionProvider"])
+            self._voices[language] = PiperVoice(config=config, session=session, espeak_data_dir=Path(ESPEAK_DATA_DIR))
+            feedback_log.info("Voice loaded: %s (%s, %s threads)", path.name, language, self._threads or "default")
 
     def languages(self) -> set[str]:
         return set(self._voices)
@@ -76,15 +121,17 @@ class PiperVoices:
             samples, rate = self._synthesize(text, language)
         return from_float(samples, rate)
 
-    def speak_spans(self, spans: Sequence[Span], language: str, method: str) -> Pcm:
+    def speak_phonemes(self, spans: Sequence[Span], language: str) -> Pcm:
         with self._lock:
-            if method == "split":
-                samples, rate = self._split(spans, language)
-            elif method == "phonemes":
-                samples, rate = self._synthesize(self._phoneme_text(spans, language), language)
-            else:
-                samples, rate = self._synthesize("".join(s.text for s in spans), language)
+            samples, rate = self._synthesize(self._phoneme_text(spans, language), language)
         return from_float(samples, rate)
+
+    def speak_span(self, span: Span, language: str) -> Pcm:
+        span_language = span.language if span.language in self._voices else language
+        with self._lock:
+            rate = int(self._voices[language].config.sample_rate)
+            samples, span_rate = self._synthesize(span.text.strip(), span_language)
+        return from_float(_trim(_resample(samples, span_rate, rate), rate), rate)
 
     def _synthesize(self, text: str, language: str) -> tuple[np.ndarray, int]:
         """Float samples and the rate. Call it with the lock."""
@@ -94,20 +141,6 @@ class PiperVoices:
         if not chunks:
             return np.zeros(0, dtype=np.float32), rate
         return np.concatenate([c.audio_float_array for c in chunks]).astype(np.float32), rate
-
-    def _split(self, spans: Sequence[Span], language: str) -> tuple[np.ndarray, int]:
-        """Each span with the voice of its language, at the rate of the voice of the sentence."""
-        rate = int(self._voices[language].config.sample_rate)
-        parts: list[np.ndarray] = []
-        for span in spans:
-            if not _WORD_CHAR.search(span.text):
-                continue                    # only spaces or punctuation: no speech
-            span_language = span.language if span.language in self._voices else language
-            samples, span_rate = self._synthesize(span.text.strip(), span_language)
-            parts.append(_trim(_resample(samples, span_rate, rate), rate))
-        if not parts:
-            return np.zeros(0, dtype=np.float32), rate
-        return np.concatenate(parts), rate
 
     def _phoneme_text(self, spans: Sequence[Span], language: str) -> str:
         """The sentence for the voice of ``language``: each span of another language as raw phonemes.

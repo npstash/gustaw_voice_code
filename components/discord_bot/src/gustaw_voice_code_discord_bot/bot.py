@@ -10,7 +10,7 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from gustaw_agent_broker_client import LogEvent
@@ -113,14 +113,14 @@ class VoiceBot:
 
     # --- the front end of the voice client -------------------------------------------------
 
-    async def play(self, pcm: Pcm) -> None:
-        """Play the speech or a sound of the voice client in the voice channel."""
+    async def play(self, parts: AsyncIterator[Pcm]) -> None:
+        """Play the speech or a sound of the voice client in the voice channel: one stream for each output."""
         vc = self._vc
-        if vc is None or not vc.is_connected() or not pcm.data:
+        if vc is None or not vc.is_connected():
             return
-        from .capture import BufferSource
+        from .capture import StreamSource
 
-        done = asyncio.get_running_loop().create_future()
+        done: asyncio.Future[Exception | None] = asyncio.get_running_loop().create_future()
 
         def after(error: Exception | None) -> None:
             if not done.done():
@@ -128,10 +128,25 @@ class VoiceBot:
 
         while vc.is_playing():
             await asyncio.sleep(0.05)
-        vc.play(BufferSource(self.audio.to_discord(pcm)), after=after)
+        source = StreamSource()
+        upmixer = self.audio.Upmixer()
+        started = False
+        try:
+            async for pcm in parts:
+                source.write(upmixer.feed(pcm))
+                if not started:
+                    vc.play(source, after=after)
+                    started = True
+            source.write(upmixer.flush())
+        finally:
+            source.close()
+        if not started:
+            return
         error = await done
         if error:
             log_feedback.warning("Playback error: %s", error)
+        if source.underruns:
+            log_feedback.info("Playback waited for speech: %d ms of silence", source.underruns * 20)
 
     def output_channels(self) -> list[OutputChannel]:
         """The text channel. The replies and the notices go there also when the bot is not in the voice channel."""

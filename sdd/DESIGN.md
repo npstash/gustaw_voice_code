@@ -156,7 +156,7 @@ flowchart TD
 | `engines` | Piper (speech) and Silero (voice activity detection), each behind an interface. Loads all models at start (REQ-006). Speaks a sentence with parts in other languages (REQ-154). |
 | `multilingual` | Finds the parts of a sentence in another language, by the word frequencies of each language (REQ-154). Behind the interface `WordFrequency`; tests give a fake. |
 | `guard` | Checks and removes the guard phrase (REQ-021). |
-| `feedback` | Spoken output sentence by sentence, status cues and spoken messages (REQ-033 to REQ-044). Gives the speech to the front end. |
+| `feedback` | Spoken output as a stream of parts with PREBUFFER (REQ-034), status cues and spoken messages (REQ-033 to REQ-044). Gives the speech to the front end. |
 | `sounds` | Makes sounds 1, 2 and 3 in code. |
 | `plan` | Gives the model folders and files of each stage and language (REQ-006, REQ-077). |
 | `downloader` | Downloads the model files from Hugging Face repositories at fixed revisions, or from URLs. Marks each completed download (REQ-077). |
@@ -188,8 +188,11 @@ Voice activity detection:
 
 Speech output:
 
-- Engine: Piper (ONNX, onnxruntime, CPU). One medium voice for each language, both in memory.
-- `feedback` cuts a text into sentences. It makes the speech of the first sentence, gives it to the front end, and makes the speech of the next sentence while one plays (REQ-034). The output lock stays with one text until its last sentence ends.
+- Engine: Piper (ONNX, onnxruntime, CPU). One medium voice for each language, both in memory. Each voice uses SPEECH_THREADS (4) threads of onnxruntime; the threads do not spin while they wait. More threads do not make the speech faster (measurement of 2026-12-08), and the other processes of the host keep their cores.
+- One speech worker thread makes all speech, one part at a time. A part is the speech of a sentence, or of one span of a sentence with the method `split` (REQ-154).
+- The channel `voice` cuts a text into sentences and gives the parts of each sentence to the speech worker, in order. A part enters the buffer only when it is complete. The channel starts the stream to the front end when the buffer holds at least PREBUFFER (1000 ms), or when all parts are made. The worker makes the next parts while the stream plays (REQ-034).
+- The front end plays the parts of one output as one stream. The output lock stays with one output until the playback of its last part ends.
+- A text of 26 s of mixed speech was made in 0.6 to 2.6 s with 2 to 4 cores (measurement of 2026-12-08, not on the target machine). Thus the speech worker stays far before the playback.
 - The speech and the sounds are mono PCM with the sample rate of their source. The API gives the sample rate with each audio.
 
 Parts in another language (REQ-154):
@@ -232,8 +235,8 @@ flowchart TD
 | Component | Responsibility |
 | --- | --- |
 | `bot` | The Discord bot: the presence in the voice channel, the text channel, typed commands, reactions, the bot watchdog (QAS-008). Connects Discord to the API of voice_client. Ends an utterance (see below). |
-| `capture` | Receives the audio of each speaker from Pycord. Plays PCM into the voice channel. |
-| `audio` | Converts 48 kHz stereo to 16 kHz mono with soxr. Converts the speech and the sounds of voice_client to 48 kHz stereo for the playback. |
+| `capture` | Receives the audio of each speaker from Pycord. Plays the stream of each output into the voice channel: Pycord reads a frame of 20 ms each 20 ms; without audio, an open stream gives silence and counts the underrun. |
+| `audio` | Converts 48 kHz stereo to 16 kHz mono with soxr. Converts the stream of parts of voice_client to 48 kHz stereo for the playback, with one resampler for each output. |
 | `menus` | The command channel and its menus (UI-02). The change of agent (REQ-141). Each action calls the API of voice_client. |
 | `logchannel` | Sends the log lines of the process and the `log` events of the agents to the log channel. The component of an agent line is the name of the agent. Merges similar lines. Drops the lowest level when too many lines wait (REQ-087). |
 | `install_pycord` | Installs Pycord from the archive of the pinned commit, with a patch. |
@@ -364,11 +367,11 @@ The API of voice_client is the only entry of a front end. It has no Discord depe
 | Configuration | Reads and sets the keys of voice_client (section 8.4). |
 | Status | The status lines of the voice client. |
 | Sounds | The PCM of sounds 1, 2 and 3. |
-| Output callbacks | The speech and the sounds to play, as mono PCM with the sample rate. The state: Listening, Working or Speaking. The `status` and `log` events of the agents. The log lines of the process. |
+| Output callbacks | The speech and the sounds to play: one stream of mono PCM parts for each output, each part with its sample rate. The state: Listening, Working or Speaking. The `status` and `log` events of the agents. The log lines of the process. |
 | Output channels | The front end gives its own output channels, e.g. the text channel. The voice client adds the channel `voice`: the speech and the sounds. |
 
 - The front end plays the audio of the output callbacks. It converts the audio to its own format.
-- The API gives the audio of one text at a time. The next sentence comes after the front end reports the end of the playback of the previous one.
+- The API gives one output at a time, as a stream of parts. The front end plays the parts without pauses. When the next part is not there yet, it plays silence until the part comes. It reports the end of the playback when the stream ends and its last part was played.
 
 **Output channels.** An output is one item for the user. Its kind is `reply`, `notice`, `message` (a message of the voice client, section 8.3), `cue` (a status cue) or `sound`. An output channel has an ID, a default gap, and the kinds that it accepts. The voice client gives each output to each channel that accepts it.
 
@@ -392,7 +395,7 @@ The API of voice_client is the only entry of a front end. It has no Discord depe
 | `engines` | Voices and voice activity detection; speech of a sentence with parts in other languages | `feedback`, `segmenter` |
 | `multilingual` | Sentence and its language in; parts with their languages out | pipeline |
 | `guard` | Apply the guard phrase to a text | pipeline |
-| `feedback` | Say a text sentence by sentence or a message key; a sound; status cues | pipeline |
+| `feedback` | Say a text as a stream of parts or a message key; a sound; status cues | pipeline |
 | `sounds` | PCM of sounds 1, 2 and 3 | API, `feedback` |
 | `plan` | Model names and files of each language | API, `downloader` |
 | `agent_client` | Current agent, change of agent, session of the current agent, send a command, wait for a state, configuration of an agent; event callback | pipeline, API, `cli` |
@@ -631,7 +634,7 @@ At start, the process merges the default files of both components. The local val
 | `language` | voice_client | SUPPORTED_LANGUAGES (`en`, `pl`), DEFAULT_LANGUAGE (`en`) |
 | `transcription` | voice_client | AUDIO_SERVICE_URL (`http://127.0.0.1:38445`), TRANSCRIPTION_MODEL (`whisper-turbo-parakeet-combo`), VOCABULARY_PROMPT |
 | `vad` | voice_client | The Silero model |
-| `feedback` | voice_client | The Piper voice of each language, MULTILINGUAL_METHOD of each language, NARRATION_INTERVAL (6 s), STATUS_COOLDOWN (10 s) |
+| `feedback` | voice_client | The Piper voice of each language, SPEECH_THREADS (4), MULTILINGUAL_METHOD of each language, NARRATION_INTERVAL (6 s), STATUS_COOLDOWN (10 s) |
 | `outputs` | voice_client | OUTPUT_GAP of each output channel, by channel ID: `voice` (1 s), `text` (0 s) |
 | `logging` | voice_client | The level of each component of both components: LOG_LEVEL (INFO). It selects the lines that go to the log channel. |
 | `models` | voice_client | Each model: a Hugging Face repository with a fixed revision and an optional list of its files, or a list of file URLs with SHA-256 |
@@ -794,4 +797,5 @@ The open issues are in the [GitHub issues](https://github.com/npstash/gustaw_voi
 | VAD_THRESHOLD | 0.5 | — | client `segmenter.vad_threshold` | Minimum speech probability of a speech frame: 0.1 to 0.9 |
 | FOREIGN_MARGIN | 1.0 | Zipf | — | Minimum difference of the word frequency that puts a word into another language (REQ-154) |
 | SPLIT_PAD | 40 | ms | — | Silence kept at each end of a part of the method `split` |
+| SPEECH_THREADS | 4 | threads | client `feedback.speech_threads` | Threads of onnxruntime for each Piper voice; applies after Restart bot |
 | EXTRA_APT_PACKAGES | (none) | — | host `.env` file: `EXTRA_APT_PACKAGES` | More Ubuntu packages for the server image |
