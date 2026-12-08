@@ -42,8 +42,12 @@ vad:
 
 feedback:
   voices:                      # names in "models"
-    en: piper_en_lessac_medium
+    en: piper_en_us_amy_medium
     pl: piper_pl_gosia_medium
+  speech_threads: 4            # SPEECH_THREADS: the CPU threads of the speech engine
+  multilingual:                # MULTILINGUAL_METHOD of each sentence language: split, phonemes or none
+    en: split                  # each part with the voice of its language
+    pl: phonemes               # the voice of the sentence, each part with the rules of its language
   narration_interval_s: 6      # NARRATION_INTERVAL: the interval of the automatic status cues
   status_cooldown_s: 10
 
@@ -66,12 +70,12 @@ logging:
 # A model is a Hugging Face repository at a fixed revision (all its files, or the listed files),
 # or a list of file URLs with SHA-256.
 models:
-  piper_en_lessac_medium:
+  piper_en_us_amy_medium:
     repo: rhasspy/piper-voices
     revision: 5041a7a49ae5b3a0f30e6837769eb03fdbb231bd
     files:
-      - en/en_US/lessac/medium/en_US-lessac-medium.onnx
-      - en/en_US/lessac/medium/en_US-lessac-medium.onnx.json
+      - en/en_US/amy/medium/en_US-amy-medium.onnx
+      - en/en_US/amy/medium/en_US-amy-medium.onnx.json
   piper_pl_gosia_medium:
     repo: rhasspy/piper-voices
     revision: 5041a7a49ae5b3a0f30e6837769eb03fdbb231bd

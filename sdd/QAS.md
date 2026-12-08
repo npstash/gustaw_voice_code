@@ -24,13 +24,13 @@ Tests on the target machine: tests that the owner runs on the target machine, in
 
 - **Quality attribute:** Performance
 - **Source of stimulus:** The current agent, through the Agent Broker
-- **Stimulus:** Sends a reply of SAMPLE_REPLY_WORDS (200) words. Its first sentence has up to SAMPLE_SENTENCE_WORDS (30) words.
+- **Stimulus:** Sends a reply of SAMPLE_REPLY_WORDS (200) words. Its first sentence has up to SAMPLE_SENTENCE_WORDS (30) words. A second reply has a first sentence with parts in the other language (REQ-154).
 - **Environment:** Normal operation on the target machine. All models are loaded.
 - **Artifact:** Voice client: server layer, feedback, speech engine
-- **Response:** The voice client makes the speech of the first sentence and starts to transmit it. It makes the speech of the next sentences while it transmits (REQ-034).
+- **Response:** The voice client makes the parts of the speech until they give PREBUFFER (1000 ms), and starts to transmit the stream. It makes the speech of the next parts while it transmits (REQ-034).
 - **Response measure:** Time from the receipt of the reply to the start of the speech transmission ≤ REPLY_TO_SPEECH_MAX (0.5 s)
 - **Related ADR:** [ADR-20261027-move_to_nuc15](adr/ADR-20261027-move_to_nuc15.md)
-- **Verification (test):** `test_qas_002_reply_to_speech` (target machine), with sample replies in English and Polish.
+- **Verification (test):** `test_qas_002_reply_to_speech` (target machine), with sample replies in English and Polish. `test_qas_002_mixed_reply_to_speech` (target machine), with an English and a Polish sentence with parts in the other language, spoken with the MULTILINGUAL_METHOD of their language.
 
 ## QAS-003 — Push of agent events
 

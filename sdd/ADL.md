@@ -284,3 +284,16 @@
 - 20261207-09 Opus-5.5 a0fffeefa922 A status cue is spoken in the language that the Agent Broker gives for its status; an error status of a log line uses the current language
 - 20261207-10 Opus-5.5 a0fffeefa922 A change of the voice state of a user in the same channel, e.g. mute, is no join and no leave
 - 20261207-11 Nestor a0fffeefa922 SILENCE_TIMEOUT is 2000 ms
+- 20261207-12 Nestor aa8e32b02458 The voice client speaks the parts of a sentence in another supported language with the MULTILINGUAL_METHOD of the language of the sentence: split, phonemes or none
+- 20261207-13 Nestor aa8e32b02458 The language of a word comes from word frequencies (wordfreq): another language needs a Zipf frequency at least FOREIGN_MARGIN higher; an identifier is English; an unknown word keeps the language of the sentence; neighbouring words of one language make one part
+- 20261207-14 Nestor aa8e32b02458 Parts in another language apply to each spoken output: replies, notices, status cues and messages
+- 20261207-15 Nestor aa8e32b02458 A change of MULTILINGUAL_METHOD applies at once
+- 20261207-16 Nestor aa8e32b02458 QAS-002 also applies to a sentence with parts in another language
+- 20261207-17 Opus-5.5 aa8e32b02458 A number and a word of one letter keep the language of the sentence
+- 20261207-18 Opus-5.5 aa8e32b02458 The method split cuts the silence at the ends of each part to SPLIT_PAD
+- 20261208-01 Nestor f8b327ba3085 The speech of an output is a stream of complete parts; the playback starts at PREBUFFER of made speech, or when all parts are made; the next parts are made while the stream plays; this changes REQ-034
+- 20261208-02 Nestor f8b327ba3085 One speech worker makes the parts in order; the threads of the speech engine are limited to SPEECH_THREADS (4)
+- 20261208-03 Nestor f8b327ba3085 The front end plays the parts of one output as one stream without pauses and plays silence while it waits for the next part
+- 20261208-04 Nestor f8b327ba3085 The container has no CPU limit
+- 20261208-05 Opus-5.5 f8b327ba3085 The threads of onnxruntime do not spin while they wait
+- 20261208-06 Opus-5.5 f8b327ba3085 The method split gives one part for each span with a word; a span of only punctuation gives no speech

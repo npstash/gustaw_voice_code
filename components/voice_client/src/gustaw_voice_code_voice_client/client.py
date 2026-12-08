@@ -12,7 +12,8 @@ import asyncio
 import logging
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -20,9 +21,9 @@ from gustaw_agent_broker_client import (LogEvent, NoticeEvent, NoticeKind, Reply
                                         StatusEvent)
 
 from gustaw_voice_code_voice_client import config as cfg
-from gustaw_voice_code_voice_client import downloader, gitinfo, guard, logs, settings, sounds, vault
+from gustaw_voice_code_voice_client import downloader, gitinfo, guard, logs, multilingual, settings, sounds, vault
 from gustaw_voice_code_voice_client.agent_client import AgentClient, DeliveryFailed, Event
-from gustaw_voice_code_voice_client.engines import PiperVoices, SileroVad, VadStream, VoiceSynthesizer
+from gustaw_voice_code_voice_client.engines import PiperVoices, SileroVad, VadStream, VoiceSynthesizer, sentence_parts
 from gustaw_voice_code_voice_client.feedback import Feedback, SpeechChannel, message
 from gustaw_voice_code_voice_client.jsontypes import JsonObject
 from gustaw_voice_code_voice_client.outputs import OutputChannel, OutputKind, Outputs
@@ -44,8 +45,12 @@ END_NOTICES = ("command_failed", "command_dropped", "lifecycle")
 class FrontEnd(Protocol):
     """What the voice client gives to its front end."""
 
-    async def play(self, pcm: Pcm) -> None:
-        """Play mono PCM. Return when the playback ends."""
+    async def play(self, parts: AsyncIterator[Pcm]) -> None:
+        """Play the mono PCM parts of one output as one stream, without pauses between them.
+
+        The next part can come later than the end of the part before: then the stream plays silence until
+        it comes. Return when the playback of the last part ends.
+        """
 
     def output_channels(self) -> Sequence[OutputChannel]:
         """The output channels of the front end, e.g. a text channel. The voice client adds the channel voice."""
@@ -80,7 +85,9 @@ class VoiceClient:
         self.transcriber: Transcriber = AudioServiceTranscriber(
             self.values.get_str("transcription.service_url"), self.values.get_str("transcription.model"),
             self.values.get_str("transcription.vocabulary_prompt"))
-        self.voices: VoiceSynthesizer = PiperVoices()
+        self.voices: VoiceSynthesizer = PiperVoices(self.values.get_int("feedback.speech_threads"))
+        self._speech_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="speech")  # one part at a time
+        self.words: multilingual.WordFrequency = multilingual.WordfreqFrequency(LANGUAGES)
         self.vad = SileroVad(self.plan.file(self.plan.vad_name(), ".onnx"),
                              self.values.get_float("segmenter.vad_threshold"))
         self.started = time.monotonic()
@@ -93,7 +100,7 @@ class VoiceClient:
             reconnect_s=self.values.get_float("server.reconnect_s"),
             on_event=self._agent_event, on_connection=self._agent_connection)
         self.outputs = Outputs(self._gap_s)
-        self.outputs.add(SpeechChannel(self._play, self._synthesize))
+        self.outputs.add(SpeechChannel(self._play, self._speech_parts))
         for channel in front.output_channels():
             self.outputs.add(channel)
         self.feedback = Feedback(self.outputs,
@@ -122,6 +129,7 @@ class VoiceClient:
         started = time.monotonic()
         self.transcriber.load()
         self.voices.load({lang: self.plan.file(self.plan.voice_name(lang), ".onnx") for lang in LANGUAGES})
+        self.words.load()
         self.vad.load()
         log_watchdog.info("All models loaded in %.1f s", time.monotonic() - started)
 
@@ -135,6 +143,7 @@ class VoiceClient:
             task.cancel()
         await self.agents.close()
         await self.transcriber.close()
+        self._speech_worker.shutdown(wait=False, cancel_futures=True)
 
     # --- state -----------------------------------------------------------------------------
 
@@ -188,14 +197,23 @@ class VoiceClient:
         value = self.values.get(f"outputs.{channel}.gap_s", None)
         return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else default
 
-    async def _play(self, pcm: Pcm) -> None:
-        if pcm.data:
-            await self.front.play(pcm)
+    async def _play(self, parts: AsyncIterator[Pcm]) -> None:
+        async def audible() -> AsyncIterator[Pcm]:
+            async for pcm in parts:
+                if pcm.data:
+                    yield pcm
+        await self.front.play(audible())
 
-    async def _synthesize(self, text: str, language: str) -> Pcm:
+    async def _speech_parts(self, text: str, language: str) -> AsyncIterator[Pcm]:
+        """The parts of the speech of one sentence (REQ-034, REQ-154), made one by one on the speech worker."""
         if language not in self.voices.languages():
             language = next(iter(self.voices.languages()), language)
-        return await asyncio.to_thread(self.voices.speak, text, language)
+        method = str(self.values.get(f"feedback.multilingual.{language}", "none"))
+        loop = asyncio.get_running_loop()
+        makers = await loop.run_in_executor(self._speech_worker, sentence_parts, self.voices, self.words, text,
+                                            language, method)
+        for make in makers:
+            yield await loop.run_in_executor(self._speech_worker, make)
 
     def _set_language(self, language: str) -> None:
         """The current language: the language of the last reply."""

@@ -5,7 +5,7 @@ CI does not run them: they need numpy. Run them with: run.sh test -m voice
 """
 import asyncio
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -19,6 +19,7 @@ from gustaw_voice_code_voice_client import client as client_module  # noqa: E402
 from gustaw_voice_code_voice_client import logs, settings, sounds  # noqa: E402
 from gustaw_voice_code_voice_client.agent_client import DeliveryFailed  # noqa: E402
 from gustaw_voice_code_voice_client.jsontypes import JsonObject, JsonValue  # noqa: E402
+from gustaw_voice_code_voice_client.multilingual import Span  # noqa: E402
 from gustaw_voice_code_voice_client.outputs import Delivery, Output, OutputChannel, OutputKind  # noqa: E402
 from gustaw_voice_code_voice_client.pcm import Pcm  # noqa: E402
 from gustaw_voice_code_voice_client.segmenter import Utterance  # noqa: E402
@@ -42,6 +43,25 @@ class FakeVoices:
 
     def speak(self, text: str, language: str) -> Pcm:
         return Pcm(f"{language}|{text}".encode(), 22050)
+
+    def speak_phonemes(self, spans: Sequence[Span], language: str) -> Pcm:
+        parts = "".join(f"<{s.language}:{s.text}>" if s.language != language else s.text for s in spans)
+        return Pcm(f"{language}|phonemes|{parts}".encode(), 22050)
+
+    def speak_span(self, span: Span, language: str) -> Pcm:
+        return Pcm(f"{language}|split|{span.language}:{span.text.strip()}".encode(), 22050)
+
+
+class FakeWords:
+    """Word frequencies of the test: the listed words are English, the other words are unknown."""
+
+    ENGLISH = {"github", "actions", "push"}
+
+    def load(self) -> None:
+        pass
+
+    def zipf(self, word: str, language: str) -> float:
+        return 5.0 if language == "en" and word.lower() in self.ENGLISH else 0.0
 
 
 class FakeTranscriber:
@@ -93,11 +113,12 @@ class FakeFront:
         self.timeline: list[str] = []      # the spoken texts and sounds and the states, in order
         self.agent_logs: list[LogEvent] = []
 
-    async def play(self, pcm: Pcm) -> None:
-        self.spoken.append(pcm.data.decode() if pcm.data[:3] in (b"en|", b"pl|") else self.names[pcm.data])
-        self.timeline.append(self.spoken[-1])
-        self.rates.append(pcm.rate)
-        await asyncio.sleep(0.005)
+    async def play(self, parts: AsyncIterator[Pcm]) -> None:
+        async for pcm in parts:
+            self.spoken.append(pcm.data.decode() if pcm.data[:3] in (b"en|", b"pl|") else self.names[pcm.data])
+            self.timeline.append(self.spoken[-1])
+            self.rates.append(pcm.rate)
+            await asyncio.sleep(0.005)
 
     @property
     def replies(self) -> list[str]:
@@ -153,6 +174,7 @@ async def make(tmp_path: Path, **changes: JsonValue) -> Rig:
                                       front)
     voices, transcriber = FakeVoices(), FakeTranscriber()
     voice.voices = voices
+    voice.words = FakeWords()
     voice.transcriber = transcriber
     voices.load({"en": Path("en.onnx"), "pl": Path("pl.onnx")})   # all voices at start
     await voice.start()
@@ -213,6 +235,24 @@ def test_reply_in_another_language_uses_its_voice_without_a_load(tmp_path: Path)
         assert rig.voices.loads == [["en", "pl"]]             # only the load at start
         assert rig.voice.language == "pl"
         assert "pl|reply to odpowiedz po polsku" in rig.front.spoken
+
+    run(tmp_path, scenario)
+
+
+def test_parts_in_another_language_use_the_method_of_the_sentence_language(tmp_path: Path) -> None:
+    async def scenario(rig: Rig) -> None:
+        rig.transcriber.raw_text = "zrób push po polsku"          # the reply is Polish: "reply to zrób push ..."
+        rig.voice.utterance("7", UTTERANCE)
+        await wait_listening(rig.voice)
+        spoken = [s for s in rig.front.spoken if s.startswith("pl|")]
+        assert spoken == ["pl|phonemes|reply to zrób <en:push> po polsku"]
+        rig.voice.conf.set("feedback.multilingual.pl", "split")     # applies at once
+        rig.voice.conf.set("feedback.multilingual.en", "none")
+        await rig.voice.feedback.say("Testy w GitHub Actions.", "pl")
+        await rig.voice.feedback.say("Push to GitHub.", "en")
+        await rig.voice.feedback.say("Nothing foreign here.", "pl")
+        assert rig.front.spoken[-4:] == ["pl|split|pl:Testy w", "pl|split|en:GitHub Actions", "en|Push to GitHub.",
+                                         "pl|Nothing foreign here."]
 
     run(tmp_path, scenario)
 

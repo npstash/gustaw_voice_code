@@ -62,6 +62,16 @@ def test_configuration_checks(tmp_path: Path) -> None:
         "service_url: http://127.0.0.1:38445", "service_url: 127.0.0.1:38445"), encoding="utf-8")
     with pytest.raises(cfg.ConfigError, match="transcription.service_url"):
         settings.load(path, None)
+    path.write_text(settings.CONFIG_FILE.read_text(encoding="utf-8").replace(
+        "pl: phonemes ", "pl: espeak "), encoding="utf-8")
+    with pytest.raises(cfg.ConfigError, match="feedback.multilingual.pl"):
+        settings.load(path, None)
+
+
+def test_multilingual_methods_of_the_committed_configuration() -> None:
+    conf = settings.load(local_path=None)
+    assert (conf.get("feedback.multilingual.pl"), conf.get("feedback.multilingual.en")) == ("phonemes", "split")
+    assert not settings.applies_at_restart("feedback.multilingual.pl")
 
 
 def test_local_values_of_the_machine(tmp_path: Path) -> None:

@@ -6,6 +6,7 @@ Pycord calls the sink from its own thread. The sink gives each chunk of
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from collections.abc import Callable
 from typing import cast
@@ -45,21 +46,43 @@ class ForwardSink(Sink):
         self.finished = True
 
 
-class BufferSource(discord.AudioSource):
-    """Play 48 kHz stereo PCM from memory."""
+class StreamSource(discord.AudioSource):
+    """Play a stream of 48 kHz stereo PCM. The bot writes it while Pycord reads it from its own thread.
+
+    Pycord reads one frame of 20 ms each 20 ms. Without a full frame, an open stream gives silence (an
+    underrun) and a closed stream gives its rest, padded to a frame, and then its end.
+    """
 
     FRAME = 3840
 
-    def __init__(self, pcm: bytes):
-        self.pcm = pcm
-        self.offset = 0
+    def __init__(self) -> None:
+        self._data = bytearray()
+        self._closed = False
+        self._lock = threading.Lock()
+        self.underruns = 0           # frames of silence while the stream waited for audio
+
+    def write(self, pcm: bytes) -> None:
+        with self._lock:
+            self._data += pcm
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
 
     def read(self) -> bytes:
-        frame = self.pcm[self.offset:self.offset + self.FRAME]
-        self.offset += self.FRAME
-        if len(frame) < self.FRAME:
-            return b""
-        return frame
+        with self._lock:
+            if len(self._data) >= self.FRAME:
+                frame = bytes(self._data[:self.FRAME])
+                del self._data[:self.FRAME]
+                return frame
+            if self._closed:
+                if not self._data:
+                    return b""
+                frame = bytes(self._data) + b"\x00" * (self.FRAME - len(self._data))
+                self._data.clear()
+                return frame
+            self.underruns += 1
+            return b"\x00" * self.FRAME
 
     def is_opus(self) -> bool:
         return False

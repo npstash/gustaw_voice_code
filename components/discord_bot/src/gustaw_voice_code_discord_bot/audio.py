@@ -32,16 +32,39 @@ class Downmixer:
         return bytes(self._stream.resample_chunk(np.zeros(0, dtype=np.int16), last=True).tobytes())
 
 
-def to_discord(pcm: Pcm) -> bytes:
-    """Convert mono 16-bit PCM to 48 kHz stereo 16-bit PCM, padded to 20 ms frames."""
-    if not pcm.data:
-        return b""
-    data = np.frombuffer(pcm.data, dtype=np.int16).astype(np.float32) / 32768.0
-    if pcm.rate != DISCORD_RATE:
-        data = soxr.resample(data, pcm.rate, DISCORD_RATE)
-    samples = np.clip(data * 32767.0, -32768, 32767).astype(np.int16)
-    stereo: bytes = bytes(np.repeat(samples, 2).tobytes())
-    remainder = len(stereo) % FRAME_BYTES_20MS
-    if remainder:
-        stereo += b"\x00" * (FRAME_BYTES_20MS - remainder)
-    return stereo
+class Upmixer:
+    """Convert a stream of mono PCM parts to 48 kHz stereo 16-bit PCM. Keep one for each output.
+
+    The resampler keeps its state between the parts: the parts join without a click or a gap.
+    A part with another sample rate starts a new resampler.
+    """
+
+    def __init__(self) -> None:
+        self._rate = 0
+        self._stream: soxr.ResampleStream | None = None
+
+    def feed(self, pcm: Pcm) -> bytes:
+        out = b""
+        if pcm.rate != self._rate:
+            out = self.flush()
+            self._rate = pcm.rate
+            self._stream = soxr.ResampleStream(pcm.rate, DISCORD_RATE, 1, dtype="float32") \
+                if pcm.rate != DISCORD_RATE else None
+        data = np.frombuffer(pcm.data[: len(pcm.data) - len(pcm.data) % 2], dtype=np.int16).astype(np.float32) / 32768.0
+        if self._stream is not None:
+            data = self._stream.resample_chunk(data)
+        return out + _stereo(data)
+
+    def flush(self) -> bytes:
+        """The rest of the resampler. Call it at the end of the output."""
+        if self._stream is None:
+            return b""
+        rest = self._stream.resample_chunk(np.zeros(0, dtype=np.float32), last=True)
+        self._stream = None
+        self._rate = 0
+        return _stereo(rest)
+
+
+def _stereo(samples: np.ndarray) -> bytes:
+    pcm = np.clip(samples * 32767.0, -32768, 32767).astype(np.int16)
+    return bytes(np.repeat(pcm, 2).tobytes())
