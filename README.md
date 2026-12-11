@@ -2,8 +2,6 @@
 
 Voice Code, a project of the group gustaw. Speak to a coding agent while you drive, and hear the result.
 
-License: [LICENSE](LICENSE)
-
 - Product: [sdd/PRD.md](sdd/PRD.md)
 - Requirements and user interface: [sdd/SRS.md](sdd/SRS.md)
 - Quality attributes: [sdd/QAS.md](sdd/QAS.md)
