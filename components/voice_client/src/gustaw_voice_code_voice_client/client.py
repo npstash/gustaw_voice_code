@@ -21,7 +21,8 @@ from gustaw_agent_broker_client import (LogEvent, NoticeEvent, NoticeKind, Reply
                                         StatusEvent)
 
 from gustaw_voice_code_voice_client import config as cfg
-from gustaw_voice_code_voice_client import downloader, gitinfo, guard, logs, multilingual, settings, sounds, vault
+from gustaw_voice_code_voice_client import downloader, gitinfo, guard, logs, multilingual, settings, sounds
+from gustaw_voice_code_voice_client.credentials import CredentialStoreError, Secrets, from_config, open_secrets
 from gustaw_voice_code_voice_client.agent_client import AgentClient, DeliveryFailed, Event
 from gustaw_voice_code_voice_client.engines import PiperVoices, SileroVad, VadStream, VoiceSynthesizer, sentence_parts
 from gustaw_voice_code_voice_client.feedback import Feedback, SpeechChannel, message
@@ -74,7 +75,7 @@ class Job:
 
 
 class VoiceClient:
-    def __init__(self, conf: cfg.ConfigFile, secrets: vault.Secrets, front: FrontEnd,
+    def __init__(self, conf: cfg.ConfigFile, secrets: Secrets, front: FrontEnd,
                  at_restart: Callable[[str], bool] = settings.applies_at_restart):
         self.conf = conf
         self.front = front
@@ -492,7 +493,7 @@ class VoiceClient:
 
 # --- start of a process ----------------------------------------------------------------------
 
-def fetch_models(conf: cfg.ConfigFile, secrets: vault.Secrets) -> int:
+def fetch_models(conf: cfg.ConfigFile, secrets: Secrets) -> int:
     """Download the missing model files. Return 0, or 1 if a file is not available."""
     plan = ModelPlan(conf.get, settings.MODELS_DIR)
     try:
@@ -514,19 +515,19 @@ def download_main() -> int:
     logs.setup(conf.get_str_map("logging.levels"), settings.LOG_FILE, settings.COMPONENTS)
     logs.add_handler(logging.StreamHandler(sys.stdout))
     try:
-        secrets = vault.open_secrets(settings.PROJECT, conf.section("credentials"), ["hf_token"])
-    except vault.SecretError as exc:
+        secrets = open_secrets(from_config(conf))
+    except CredentialStoreError as exc:
         log_watchdog.error("Start failed: %s", exc)
         return 1
     return fetch_models(conf, secrets)
 
 
 def prepare(load: Callable[[], cfg.ConfigFile] = settings.load,
-            secret_refs: dict[str, str] | None = None) -> tuple[cfg.ConfigFile, vault.Secrets] | None:
+            secret_refs: dict[str, str] | None = None) -> tuple[cfg.ConfigFile, Secrets] | None:
     """Load the configuration and the secrets, set up the logs and fetch the models. None: the start failed.
 
     ``load`` loads the configuration of the process. ``secret_refs`` maps the name of a secret of a
-    front end to the configuration key of its vault reference.
+    front end to the configuration key of its secret reference.
     """
     try:
         conf = load()
@@ -536,14 +537,9 @@ def prepare(load: Callable[[], cfg.ConfigFile] = settings.load,
         logs.get("watchdog").error("Configuration: %s", exc)
         return None
     logs.setup(conf.get_str_map("logging.levels"), settings.LOG_FILE, settings.COMPONENTS)
-    credentials = dict(conf.section("credentials"))
-    refs = dict(conf.section("credentials.secrets"))
-    for name, key in (secret_refs or {}).items():
-        refs[name] = conf.get(key)
-    credentials["secrets"] = refs
     try:
-        secrets = vault.open_secrets(settings.PROJECT, credentials)
-    except vault.SecretError as exc:
+        secrets = open_secrets(from_config(conf, secret_refs))
+    except CredentialStoreError as exc:
         log_watchdog.error("Start failed: %s", exc)
         return None
     if fetch_models(conf, secrets) != 0:

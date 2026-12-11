@@ -282,7 +282,7 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-074 — Manual update
 
-- **Basic Flow:** The system shall apply new code only when the owner runs `deploy.sh` of the deployment project of the host. `deploy.sh` runs `update.sh` of voice_code, which pulls the repository and builds the image, and then runs `docker compose up -d`. A restart of the container does not update the code. A push to the branch does not restart the container.
+- **Basic Flow:** The system shall apply new code only when the owner runs `deploy.sh` of the deployment project of the host. `deploy.sh` downloads the deploy bundle of the release, runs its `prepare.sh`, and then runs `docker compose up -d` with the image of the release. A restart of the container does not update the code. A push to the branch does not restart the container.
 - **Alternative Flow:** A configuration file or a secret changes → the change applies at the next start of the container.
 
 #### REQ-076 — Dependency versions
@@ -386,8 +386,8 @@ Values are uppercase names. Their defaults are in [Default values](#default-valu
 
 #### REQ-104 — Secrets
 
-- **Basic Flow:** The system shall keep no secrets in the configuration files. The local file of the host gives the vault and the names of the vault entries. The system shall get each secret from the vault of voice_code, VAULT (empty), through the daemon vaultkeeper of the host, with no fallback.
-- **Alternative Flow:** VAULT is empty → the system gets each secret from its environment variable.
+- **Basic Flow:** The system shall keep no secrets in the configuration files. The local file of the host gives the vault and the system of each secret. The system shall read each secret one time at the start, from the credential store of maya-auth: the credential daemon of the host, the vault, or the environment variable of the secret.
+- **Exception Flow:** A secret is missing → the start fails, and the log tells which secret.
 
 ### 4.5 Session recording
 

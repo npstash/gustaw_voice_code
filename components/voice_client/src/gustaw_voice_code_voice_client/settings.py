@@ -10,7 +10,6 @@ from gustaw_voice_code_voice_client import config as cfg
 from gustaw_voice_code_voice_client.agent_client import AgentSettings
 from gustaw_voice_code_voice_client.jsontypes import JsonValue
 from gustaw_voice_code_voice_client.multilingual import METHODS
-from gustaw_voice_code_voice_client.vault import resolve_path
 
 PROJECT = Path(__file__).resolve().parents[2]
 CONFIG_FILE = PROJECT / "config" / "config.yaml"
@@ -72,6 +71,11 @@ def _text(value: JsonValue) -> None:
         raise cfg.ConfigError("give a text")
 
 
+def _socket(value: JsonValue) -> None:
+    if not isinstance(value, str) or (value and not Path(value).is_absolute()):
+        raise cfg.ConfigError("give an absolute socket path, or an empty text")
+
+
 def _name(value: JsonValue) -> None:
     if not isinstance(value, str) or not value.strip():
         raise cfg.ConfigError("give a name")
@@ -131,7 +135,7 @@ VALIDATORS: dict[str, cfg.Validator] = {
     "debug.recording.retention_days": cfg.number_range(1),
     "debug.recording.storage_max_mb": cfg.number_range(1),
     "credentials.vault": _text,
-    "credentials.vaultkeeper": _text,
+    "credentials.socket": _socket,
     **{f"credentials.secrets.{n}": cfg.secret_ref
        for n in ("broker_username", "broker_password", "hf_token")},
 }
@@ -170,6 +174,14 @@ def check_models(conf: cfg.ConfigFile) -> None:
         for item in files:
             if not isinstance(item, dict) or not str(item.get("url", "")).startswith(("https://", "http://")):
                 raise cfg.ConfigError(f"{conf.path}: the model '{name}' has a file without a URL")
+
+
+def resolve_path(base_dir: Path, value: str) -> Path:
+    """Resolve a path from a configuration file. A relative path starts at ``base_dir``."""
+    path = Path(value)
+    if not path.is_absolute():
+        path = (base_dir / path).resolve()
+    return path
 
 
 def resolve(value: str) -> Path:

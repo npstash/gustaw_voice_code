@@ -13,7 +13,7 @@ from gustaw_voice_code_voice_client.jsontypes import JsonValue
 
 COMPONENT = Path(__file__).resolve().parents[2]
 CONFIG_FILE = COMPONENT / "config" / "config.yaml"
-# The secret of the bot and the key of its vault reference.
+# The secret of the bot and the configuration key of its secret reference.
 SECRET_REFS = {"discord_bot_token": "discord.bot_token"}
 
 # A change of these keys from the configuration menu applies at once.

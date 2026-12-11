@@ -1,15 +1,17 @@
 # Docker Compose of gustaw_voice_code. Portable: this file holds no host value.
 # prepare.sh copies this file into the deploy folder ${HOME}/containers/gustaw_voice_code/ and writes .env beside it.
-# update.sh builds the image gustaw_voice_code:latest. The process runs as HOST_UID:HOST_GID of .env: the service user
-# of the host (SERVICE_USER of config/service.env beside the override file), else the user of prepare.sh.
+# The release gustaw_voice_code-vX.Y.Z replaces <version> with its version. The process runs as HOST_UID:HOST_GID
+# of .env: the service user of the host (SERVICE_USER of config/service.env beside the override file), else the user
+# of prepare.sh.
 # The rootfs is read-only. HOME and /tmp are tmpfs; the folders below HOME are host folders.
-# A host with vaultkeeper mounts /run/gustaw with compose.override.yaml. The container has no vault and no vault tool.
+# A host mounts /run/gustaw read-only with compose.override.yaml: the socket of the credential daemon. The container
+# has no vault and no vault tool.
 name: gustaw_voice_code
 
 services:
   voice_code:
     container_name: gustaw_voice_code
-    image: gustaw_voice_code:latest
+    image: ghcr.io/npstash/gustaw_voice_code:<version>
     network_mode: host
     restart: unless-stopped
     init: true
@@ -18,8 +20,9 @@ services:
     read_only: true
     security_opt:
       - no-new-privileges:true
-    # The secrets without a vault: GUSTAW_VOICE_CODE_DISCORD_BOT_TOKEN, GUSTAW_VOICE_CODE_BROKER_USERNAME,
-    # GUSTAW_VOICE_CODE_BROKER_PASSWORD and GUSTAW_VOICE_CODE_HF_TOKEN.
+    # The secrets that the credential daemon does not give: GUSTAW_VOICE_CODE_DISCORD_BOT_TOKEN,
+    # GUSTAW_VOICE_CODE_BROKER_USERNAME, GUSTAW_VOICE_CODE_BROKER_PASSWORD and GUSTAW_VOICE_CODE_HF_TOKEN.
+    # Not necessary with the credential daemon.
     env_file:
       - path: ${HOST_CONFIG_HOME:?run prepare.sh}/gustaw_voice_code/gustaw_voice_code.env
         required: false

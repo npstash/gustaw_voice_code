@@ -1,4 +1,3 @@
-import importlib
 import logging
 import ssl
 from collections.abc import Mapping
@@ -7,8 +6,12 @@ from pathlib import Path
 import pytest
 
 from gustaw_voice_code_voice_client import config as cfg
-from gustaw_voice_code_voice_client.jsontypes import JsonObject, JsonValue
-from gustaw_voice_code_voice_client import logs, tls, vault, gitinfo
+from gustaw_voice_code_voice_client.jsontypes import JsonValue
+from maya_auth import CredentialStore, CredentialStoreError, SecretNotFoundError
+from secrets_rig import CREDENTIALS, SECRET_VALUES
+
+from gustaw_voice_code_voice_client import credentials, gitinfo, logs, settings, tls
+from gustaw_voice_code_voice_client.credentials import Credentials, SecretRef, Secrets
 
 
 # --- configuration -----------------------------------------------------------
@@ -125,91 +128,68 @@ def test_log_level_and_secret_ref() -> None:
     cfg.log_level("debug")
     with pytest.raises(cfg.ConfigError):
         cfg.log_level("loud")
-    cfg.secret_ref({"entry": "a", "key": "b"})
-    cfg.secret_ref({"entry": "", "key": "b", "env": "V"})
+    cfg.secret_ref({"system": "a", "key": "b"})
+    cfg.secret_ref({"system": "", "key": "b", "env": "V"})
     with pytest.raises(cfg.ConfigError):
-        cfg.secret_ref({"entry": "a"})
+        cfg.secret_ref({"system": "a"})
     with pytest.raises(cfg.ConfigError):
-        cfg.secret_ref({"entry": "a", "key": "b", "other": "c"})
+        cfg.secret_ref({"entry": "a", "key": "b"})
 
 
 # --- secrets ------------------------------------------------------------------
 
-def test_fake_secrets() -> None:
-    secrets = vault.FakeSecrets({"a": "1"})
-    assert secrets.get("a") == "1"
-    with pytest.raises(vault.SecretError):
-        secrets.get("b")
+LOCAL_CREDENTIALS = """\
+credentials:
+  vault: vault-example
+  socket: /run/example/maya-auth-vaultkeeper-daemon.sock
+  secrets:
+    broker_username: {system: "Example Broker 01"}
+    broker_password: {system: "Example Broker 01"}
+    hf_token: {system: "Example HF 01", key: token}
+"""
 
 
-def test_open_secrets_from_the_environment_removes_the_variables() -> None:
-    environ = {"V_USER": "u", "V_PW": "p", "OTHER": "x"}
-    credentials: JsonObject = {"vault": "", "vaultkeeper": "", "secrets": {
-        "user": {"entry": "", "key": "username", "env": "V_USER"},
-        "pw": {"entry": "", "key": "password", "env": "V_PW"}}}
-    secrets = vault.open_secrets(Path("."), credentials, environ=environ)
-    assert (secrets.get("user"), secrets.get("pw")) == ("u", "p")
-    assert environ == {"OTHER": "x"}                    # the child processes do not get the secrets
-    with pytest.raises(vault.SecretError):
+def test_credentials_from_the_local_file(tmp_path: Path) -> None:
+    local = tmp_path / "local.yaml"
+    local.write_text(LOCAL_CREDENTIALS, encoding="utf-8")
+    creds = credentials.from_config(settings.load(local_path=local))
+    assert creds.vault == "vault-example"
+    assert creds.socket == "/run/example/maya-auth-vaultkeeper-daemon.sock"
+    assert creds.secrets == {
+        "broker_username": SecretRef(system="Example Broker 01", key="username",
+                                     env="GUSTAW_VOICE_CODE_BROKER_USERNAME"),
+        "broker_password": SecretRef(system="Example Broker 01", key="password",
+                                     env="GUSTAW_VOICE_CODE_BROKER_PASSWORD"),
+        "hf_token": SecretRef(system="Example HF 01", key="token", env="GUSTAW_VOICE_CODE_HF_TOKEN")}
+
+
+def test_socket_must_be_an_absolute_path(tmp_path: Path) -> None:
+    local = tmp_path / "local.yaml"
+    local.write_text("credentials:\n  socket: relative.sock\n", encoding="utf-8")
+    with pytest.raises(cfg.ConfigError, match="absolute"):
+        settings.load(local_path=local)
+
+
+def test_store_gives_the_preloaded_value_of_each_secret(secrets: Secrets) -> None:
+    for name, value in SECRET_VALUES.items():
+        assert secrets.get(name) == value
+
+
+def test_missing_secret_raises(store: CredentialStore) -> None:
+    ref = CREDENTIALS.secrets["broker_username"]
+    missing = Credentials(vault=CREDENTIALS.vault, secrets={"user": SecretRef(system=ref.system, key="no-such-key")})
+    with pytest.raises(SecretNotFoundError):
+        Secrets(store, missing).get("user")
+
+
+def test_unknown_secret_name_raises(secrets: Secrets) -> None:
+    with pytest.raises(CredentialStoreError):
         secrets.get("other")
 
 
-def test_open_secrets_only_the_given_names() -> None:
-    credentials: JsonObject = {"vault": "", "secrets": {
-        "user": {"entry": "", "key": "username", "env": "V_USER"},
-        "token": {"entry": "", "key": "token", "env": "V_TOKEN"}}}
-    secrets = vault.open_secrets(Path("."), credentials, ["token"], environ={"V_TOKEN": "t"})
-    assert secrets.get("token") == "t"
-    with pytest.raises(vault.SecretError, match="V_TOKEN|V_USER"):
-        vault.open_secrets(Path("."), credentials, environ={"V_TOKEN": "t"})     # V_USER is missing
-
-
-def test_open_secrets_from_vaultkeeper_needs_its_socket(tmp_path: Path) -> None:
-    credentials: JsonObject = {"vault": "vault-x", "vaultkeeper": str(tmp_path / "missing.sock"),
-                               "secrets": {"user": {"entry": "API 01", "key": "username"}}}
-    with pytest.raises(vault.SecretError):
-        vault.open_secrets(tmp_path, credentials)
-
-
-def test_secrets_proxy_is_a_copy_of_the_reference_code() -> None:
-    from gustaw_voice_code_voice_client import dependencies, secrets_proxy
-    maya_agent_kit = dependencies.find("maya-agent-kit", Path(__file__).resolve().parents[1])
-    reference = (maya_agent_kit / "tools" / "auth" / "src" / "secrets_proxy.py").read_text(encoding="utf-8")
-    assert Path(secrets_proxy.__file__).read_text(encoding="utf-8") == reference
-
-
-def test_dependencies_is_a_copy_of_the_reference_code() -> None:
-    from gustaw_voice_code_voice_client import dependencies
-    maya_agent_kit = dependencies.find("maya-agent-kit", Path(__file__).resolve().parents[1])
-    reference = (maya_agent_kit / "rules" / "submodule-dependencies.py").read_text(encoding="utf-8")
-    assert Path(dependencies.__file__).read_text(encoding="utf-8") == reference
-
-
 def test_resolve_path(tmp_path: Path) -> None:
-    assert vault.resolve_path(tmp_path, "x/y") == (tmp_path / "x" / "y").resolve()
-    assert vault.resolve_path(tmp_path, str(tmp_path)) == tmp_path
-
-
-def test_vault_secrets_with_a_real_vault(tmp_path: Path) -> None:
-    from gustaw_voice_code_voice_client import secrets_proxy
-    tool = vault.find("maya-agent-kit", Path(__file__).resolve().parents[1]) / "tools" / "auth"
-    get_credential = secrets_proxy.load_get_credential(tool)
-    credstore = importlib.import_module("credstore")     # load_get_credential put the vault tool on the path
-    home = tmp_path / "vault-home"
-    home.mkdir()
-    store = credstore.Store(home, passphrase="test passphrase")
-    store.create_vault()
-    (home / "credentials.json").write_text("{}", encoding="utf-8")
-    store = credstore.Store(home, passphrase="test passphrase")
-    store.set_system("API 01", secrets={"username": "u", "password": "p"})
-    store.enrol("test", None)                     # a plain clone key opens the vault from now on
-    refs = secrets_proxy.parse_refs({"user": {"entry": "API 01", "key": "username"},
-                                     "pw": {"entry": "API 01", "key": "password"}})
-    secrets = vault.ProxySecrets(secrets_proxy.VaultSecrets(refs, home, get_credential))
-    assert secrets.get("user") == "u" and secrets.get("pw") == "p"
-    with pytest.raises(vault.SecretError):
-        secrets_proxy.VaultSecrets(secrets_proxy.parse_refs({"x": {"entry": "nothing", "key": "k"}}), home,
-                                   get_credential)
+    assert settings.resolve_path(tmp_path, "x/y") == (tmp_path / "x" / "y").resolve()
+    assert settings.resolve_path(tmp_path, str(tmp_path)) == tmp_path
 
 
 # --- logging ------------------------------------------------------------------

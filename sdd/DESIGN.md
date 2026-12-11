@@ -6,11 +6,8 @@ Diagrams are Mermaid `flowchart` with C4 conventions. Values are uppercase names
 
 Voice Code uses two services of other projects, only through their APIs. Each service can be replaced:
 
-- Agent Broker ([API][broker]): one API for several agents, and the message schema. Voice Code does not call an agent directly.
-- Audio service ([API][audio]): speech to text.
-
-[broker]: https://github.com/npstash/gustaw_agent_broker/blob/main/sdd/DESIGN.md
-[audio]: https://github.com/npstash/gustaw_audio_service/blob/main/sdd/DESIGN.md
+- Agent Broker (the design of the project gustaw_agent_broker): one API for several agents, and the message schema. Voice Code does not call an agent directly.
+- Audio service (the design of the project gustaw_audio_service): speech to text.
 
 ## 1. Overview
 
@@ -28,7 +25,7 @@ Voice Code lets the owner speak to a coding agent while driving and hear the res
 
 ## 3. System context (C4 level 1)
 
-System boundary: the voice client is inside the system. The Agent Broker, the audio service, vaultkeeper, the vault of the project and Docker are outside.
+System boundary: the voice client is inside the system. The Agent Broker, the audio service, the credential daemon, the vault of the project and Docker are outside.
 
 ```mermaid
 flowchart TD
@@ -38,7 +35,7 @@ flowchart TD
     AS["Audio service<br/><i>external system</i>"]
     AB["Agent Broker<br/><i>external system</i>"]
     H["Hugging Face<br/><i>external system</i>"]
-    K["vaultkeeper<br/><i>host daemon</i>"]
+    K["Credential daemon<br/><i>host daemon of maya-auth</i>"]
     V[("Vault<br/><i>repository tool</i>")]
     DK["Docker engine<br/><i>host</i>"]
 
@@ -57,8 +54,8 @@ flowchart TD
 - **Audio service:** Changes each clip to text. On request, it tells who spoke.
 - **Agent Broker:** Gives the agents by their names, with their sessions, commands and events.
 - **Hugging Face:** The source of the voices and of the voice activity detection model.
-- **vaultkeeper:** The credential service of the host (project gustaw_vaultkeeper). It gives the granted secrets of the vault through the socket VAULTKEEPER (section 8.5).
-- **Vault:** The secrets of the voice client, in the vault `vault-gustaw_voice_code` (VAULT). The local configuration of the host names it. See [maya/tools/auth](https://github.com/npstash/maya-agent-kit/blob/main/tools/auth/README.md).
+- **Credential daemon:** The vaultkeeper daemon of maya-auth on the host. It gives the granted secrets of the vault through the socket CREDENTIALS_SOCKET (section 8.5).
+- **Vault:** The secrets of the voice client, in the vault VAULT of maya-auth. The local configuration of the host names it.
 - **Docker engine:** Starts and restarts the container with the restart policy of the Compose file.
 - **Phone app:** A future client of the Agent Broker. It is not implemented. The Agent Broker is reachable on the LAN.
 
@@ -69,7 +66,7 @@ flowchart TD
     D["Discord"]
     AS["Audio service<br/><i>external system</i>"]
     AB["Agent Broker<br/><i>external system</i>"]
-    K["vaultkeeper<br/><i>external system</i>"]
+    K["Credential daemon<br/><i>external system</i>"]
     subgraph S["Voice Code"]
         VC["gustaw_voice_code<br/><i>Python, Pycord, Piper, Silero, client library of the Agent Broker</i><br/>components discord_bot and voice_client"]
     end
@@ -85,7 +82,7 @@ flowchart TD
 
 | Container | Technology | Responsibility | Folders |
 | --- | --- | --- | --- |
-| gustaw_voice_code | Python, Pycord, Piper, Silero VAD, aiohttp, client library of the Agent Broker | One process with two components. discord_bot connects Discord to the API of voice_client. voice_client does the voice work: the segmenter helper, the call to the audio service, the owner check, the guard, the agent selection, the session of each agent, the commands, the speech output, the command-line mode. | [components/voice_client](../components/voice_client/README.md), [components/discord_bot](../components/discord_bot/README.md) |
+| gustaw_voice_code | Python, Pycord, Piper, Silero VAD, aiohttp, client library of the Agent Broker | One process with two components. discord_bot connects Discord to the API of voice_client. voice_client does the voice work: the segmenter helper, the call to the audio service, the owner check, the guard, the agent selection, the session of each agent, the commands, the speech output, the command-line mode. | `components/voice_client`, `components/discord_bot` |
 
 - The container runs on the target machine with the host network.
 - It has its own Docker image, configuration files, state folder, log file and watchdog.
@@ -95,8 +92,8 @@ flowchart TD
 
 The project has two components in one container and one process:
 
-- voice_client ([components/voice_client](../components/voice_client/README.md)): the voice client. Its API has no Discord dependency. Another program can use each function of the voice client through this API (section 6.2.1).
-- discord_bot ([components/discord_bot](../components/discord_bot/README.md)): the Discord front end. It connects Discord to the API of voice_client. It holds no function of the voice client.
+- voice_client (`components/voice_client`): the voice client. Its API has no Discord dependency. Another program can use each function of the voice client through this API (section 6.2.1).
+- discord_bot (`components/discord_bot`): the Discord front end. It connects Discord to the API of voice_client. It holds no function of the voice client.
 
 discord_bot depends on voice_client. voice_client does not depend on discord_bot. The packages are `gustaw_voice_code_voice_client` and `gustaw_voice_code_discord_bot`.
 
@@ -107,7 +104,7 @@ flowchart TD
     FE["Front end<br/><i>discord_bot, or another program</i>"]
     AS["Audio service"]
     AB["Agent Broker"]
-    K["vaultkeeper"]
+    K["Credential daemon"]
     subgraph VC["voice_client"]
         API["API<br/><i>section 6.2.1</i>"]
         PIPE["pipeline<br/><i>states, jobs, delivery, replies</i>"]
@@ -124,7 +121,7 @@ flowchart TD
         DL["downloader"]
         AC["agent client<br/><i>broker client, session client, current agent</i>"]
         CLI["cli"]
-        INF["config, settings, logs, secrets, gitinfo, dependencies"]
+        INF["config, settings, logs, credentials, gitinfo"]
     end
 
     FE -->|utterances, typed commands, menu actions| API
@@ -168,10 +165,9 @@ flowchart TD
 | `settings` | The configuration keys of voice_client: validators, keys that apply at once (section 8.4). Loads the default file of voice_client and the default files of a front end. |
 | `pcm` | The audio type of the API: mono 16-bit PCM with its sample rate. |
 | `config` | Reads the default values and the local values (YAML) and merges them. Writes changes only to the local file and keeps its comments. Checks the types and the validators. |
-| secrets | Gets the secrets through `secrets_proxy`: from vaultkeeper, or from environment variables (section 8.5). Fake secrets for tests. |
+| `credentials` | Makes the one credential store of maya-auth of the process and preloads each configured secret at the start (section 8.5). Gives a secret by its name. |
 | `logs` | Log lines with time, level, component and message. The log file gets all levels. One level for each component selects the lines that go out. Log file rotation. |
 | `gitinfo` | Uptime, git commit and free memory for the status. The version for the start line. |
-| `dependencies` | Finds the folder of the Agent Broker. A copy of the reference code of the rule submodule-dependencies of maya-agent-kit. |
 
 - The client library of the Agent Broker gives the TLS context, the event streams and the check of the messages. voice_client has no own code for them.
 - The text after the guard goes to the agent. The voice client does not change the text. The command has the mode `voice`. The agent repairs the recognition errors, e.g. with the rule voice-mode of maya-agent-kit.
@@ -266,7 +262,7 @@ End of an utterance:
 
 ### 6.1 Container interfaces
 
-**Voice client: Agent Broker.** The voice client uses the client library of the Agent Broker ([API of the Agent Broker][broker], sections 6.1.1 and 6.1.3). HTTPS to BROKER_URL (`https://localhost:38443`), with the login of the Agent Broker (section 8.5). The voice client trusts the certificate of the Agent Broker (section 9.2). It uses:
+**Voice client: Agent Broker.** The voice client uses the client library of the Agent Broker (API of the Agent Broker, sections 6.1.1 and 6.1.3). HTTPS to BROKER_URL (`https://localhost:38443`), with the login of the Agent Broker (section 8.5). The voice client trusts the certificate of the Agent Broker (section 9.2). It uses:
 
 | Part | Use |
 | --- | --- |
@@ -277,7 +273,7 @@ Use of the Agent Broker:
 
 - The log level menu sets the key `logging.levels.<component>` of each component of the current agent (REQ-064).
 
-- The voice client uses the client library of the Agent Broker ([API of the Agent Broker][broker], section 6.1.3).
+- The voice client uses the client library of the Agent Broker (API of the Agent Broker, section 6.1.3).
 - One broker client with CLIENT_ID (`voice_code`). It reads the broker stream: the lifecycle and log events of the agents.
 - AGENT (`claude`) gives the default agent. A numbered command in the command channel changes the current agent (REQ-141, UI-02). The state folder holds the current agent.
 - The state folder holds one session ID for each agent.
@@ -290,7 +286,7 @@ Use of the Agent Broker:
 - One session client is open at a time. After a change of agent, the old session client stays until it expects no more events. Then it closes (section 7.6).
 - A change to another session of the same agent is out of scope.
 
-**Voice client: audio service.** HTTP, `POST /v1/audio/transcriptions` at AUDIO_SERVICE_URL (`http://127.0.0.1:38445`) ([API of the audio service][audio], section 6.1.1). Form fields:
+**Voice client: audio service.** HTTP, `POST /v1/audio/transcriptions` at AUDIO_SERVICE_URL (`http://127.0.0.1:38445`) (API of the audio service, section 6.1.1). Form fields:
 
 | Field | Value |
 | --- | --- |
@@ -304,7 +300,7 @@ Use of the Agent Broker:
 
 Use of the audio service:
 
-- The audio service does the speech to text ([API of the audio service][audio], section 6.1.1). The voice client loads no speech recognition model.
+- The audio service does the speech to text (API of the audio service, section 6.1.1). The voice client loads no speech recognition model.
 - The transcriber sends `POST /v1/audio/transcriptions` to AUDIO_SERVICE_URL (`http://127.0.0.1:38445`). Section 6.1 gives the fields.
 - TRANSCRIPTION_MODEL (`whisper-turbo-parakeet-combo`) is the ID of a configuration or an alias of the audio service. The voice client sends it for each clip. It does not select the model by the length of the clip (REQ-023).
 - Each request is a priority request. With `audio_preprocessing`, the workers of the audio service get only the speech parts of the clip.
@@ -361,7 +357,7 @@ When a change applies:
 
 **voice_client and discord_bot: tests.** `run.sh test` of each component runs its tests.
 
-**gustaw_voice_code: update.** `deploy.sh` of the folder of gustaw_voice_code in the deployment project deploys the container (section 7.4). `update.sh` of gustaw_voice_code pulls the repository, builds the image and runs `prepare.sh`.
+**gustaw_voice_code: release and deploy.** A tag `gustaw_voice_code-vX.Y.Z` builds the image and the deploy bundle (section 9.4). `deploy.sh` of the folder of gustaw_voice_code in the deployment project deploys a release (section 7.4).
 
 ### 6.2 Component interfaces
 
@@ -511,21 +507,22 @@ sequenceDiagram
     end
 ```
 
-- HEARTBEAT_TIMEOUT (45 s) is defined in the [API of the Agent Broker][broker], section 12.
-- The session client of the client library tries again every RECONNECT_INTERVAL (5 s). The [API of the Agent Broker][broker], section 12, defines it.
+- HEARTBEAT_TIMEOUT (45 s) is defined in the API of the Agent Broker, section 12.
+- The session client of the client library tries again every RECONNECT_INTERVAL (5 s). The API of the Agent Broker, section 12, defines it.
 
 ### 7.4 Update of the code
 
 ```mermaid
 flowchart TD
-    A["Owner runs deploy.sh of the deployment project"] --> B["update.sh --no-up: pull the repository, build the image from git archive"]
-    B --> C["prepare.sh: host folders, deploy folder, .env, grants files"]
+    A["Owner runs deploy.sh of the deployment project"] --> B["deploy-release.sh: download the deploy bundle of IMAGE_VERSION, check SHA256SUMS"]
+    B --> C["prepare.sh of the bundle: host folders, deploy folder, .env, grants files"]
     C --> S["sync-config.sh: configuration files of the host"]
     S --> D["Start the container<br/>docker compose up -d"]
     E["A container ends"] --> F["Docker starts it again<br/>restart policy unless-stopped, same image"]
 ```
 
 - Only `deploy.sh` changes the code of the container. A restart of the container does not update the code.
+- `docker compose up -d` pulls the image of the release from the registry.
 - The Compose file defines the container gustaw_voice_code (section 9.4). Each other project has its own Compose file.
 
 ### 7.5 Server configuration change
@@ -597,7 +594,7 @@ The state file is the JSON file `state/agents.json` in the state folder (section
 
 ### 8.2 Message schemas
 
-The Agent Broker owns the message schema: `messages.schema.json` ([API of the Agent Broker][broker], section 8.2). Voice Code keeps no copy. The voice client reads the file from the folder of the Agent Broker that `dependencies.txt` gives. A message that does not agree with its schema is an error.
+The Agent Broker owns the message schema: `messages.schema.json` (API of the Agent Broker, section 8.2). Voice Code keeps no copy. The client library of the Agent Broker reads the file from its installed package. A message that does not agree with its schema is an error.
 
 Notice kinds of the session stream that the voice client handles:
 
@@ -635,14 +632,11 @@ Each component has a committed default file with its own sections. The host has 
 - The default values: `config/config.yaml` of each component, committed, in the image. Each section belongs to one component.
 - The local values: `local.yaml` in the configuration folder `${HOST_CONFIG_HOME}/gustaw_voice_code/` of the process user, on the host (section 8.6). It holds only the keys that differ from the defaults, for both components. The menus and `PUT /config/{key}` write only this file (REQ-103). The owner can edit it by hand.
 
-At start, the process merges the default files of both components. The local values replace the defaults of the same keys. A local key that no default file has gets a WARNING and is not used (REQ-105). A relative path starts at the folder of the component. The files hold no secrets. The default files name no vault and no vault entry. The local file of the host names the vault and the entry of each secret. The committed default files are the reference:
-
-- [voice_client config.yaml](../components/voice_client/config/config.yaml)
-- [discord_bot config.yaml](../components/discord_bot/config/config.yaml)
+At start, the process merges the default files of both components. The local values replace the defaults of the same keys. A local key that no default file has gets a WARNING and is not used (REQ-105). A relative path starts at the folder of the component. The files hold no secrets. The default files name no vault and no system of the vault. The local file of the host names the vault and the system of each secret. The committed default files `config/config.yaml` of each component are the reference.
 
 | Section | Component | Content |
 | --- | --- | --- |
-| `discord` | discord_bot | Guild ID; IDs of the voice, text, log and command channels; ALLOWED_USERS (the owner), TYPED_MODE (`text`); the vault entry and the environment variable of the Discord bot token |
+| `discord` | discord_bot | Guild ID; IDs of the voice, text, log and command channels; ALLOWED_USERS (the owner), TYPED_MODE (`text`); the system and the environment variable of the Discord bot token |
 | `watchdog` | discord_bot | HEARTBEAT (60 s), VOICE_REJOIN (10 s) |
 | `segmenter` | voice_client | VAD_THRESHOLD (0.5), SILENCE_TIMEOUT (2000 ms), POST_SPEECH_AUDIO (150 ms), MIN_UTTERANCE (500 ms), MAX_UTTERANCE (90000 ms). discord_bot reads SILENCE_TIMEOUT through the API for the end of the Discord frames. |
 | `guard` | voice_client | GUARD_ENABLED (false), GUARD_PHRASE (`do it`) |
@@ -654,17 +648,20 @@ At start, the process merges the default files of both components. The local val
 | `debug` | voice_client | Options for debugging: SESSION_RECORDING (true), SESSION_RETENTION (30 days), SESSION_STORAGE_MAX (500 MB) |
 | `logging` | voice_client | The level of each component of both components: LOG_LEVEL (INFO). It selects the lines that go to the log channel. |
 | `models` | voice_client | Each model: a Hugging Face repository with a fixed revision and an optional list of its files, or a list of file URLs with SHA-256 |
-| `credentials` | voice_client | VAULT, VAULTKEEPER, and the vault entry and the environment variable of each secret of voice_client. The local file gives VAULT and the vault entries. |
+| `credentials` | voice_client | VAULT, CREDENTIALS_SOCKET, and the system, the key and the environment variable of each secret of voice_client. The local file gives VAULT, CREDENTIALS_SOCKET and the systems. |
 | `server` | voice_client | BROKER_URL (`https://localhost:38443`), the certificate of the Agent Broker, the reconnect interval, CLIENT_ID (`voice_code`) |
 | `agents` | voice_client | AGENT (`claude`), WORKSPACE (`voice_code_workspace`), AGENT_MODEL (`default`), and a mapping of agent names to the workspace or the model of an agent that differs |
 | The implementation selects it | voice_client | SEGMENTER_PROVIDER (`silero`), OWNER_IDENTITY (empty), OWNER_FILTER_ENABLED (false) |
 
 ### 8.5 Secrets
 
-The voice client gets its secrets with `secrets_proxy`, a copy of the reference code of maya-agent-kit. The source is selected one time, at the start:
+The process gets its secrets from the credential store of maya-auth. Each process has one store and one preload:
 
-- VAULT and VAULTKEEPER are set: each secret comes from the daemon vaultkeeper of the host, through its socket. A missing or refused secret stops the start. There is no fallback.
-- VAULT is empty: each secret comes from its environment variable. The env file `gustaw_voice_code.env` of the configuration folder gives the variables (section 9.2).
+- At the start, the process makes the store with `CredentialStoreFactory.default` and CREDENTIALS_SOCKET.
+- The preload reads each secret of `credentials.secrets` one time, by VAULT, the system and the key. discord_bot adds the Discord bot token.
+- The store asks its sources in this order: the credential daemon at CREDENTIALS_SOCKET, the vault, the environment variable of the secret or the file of `<variable>_FILE`.
+- A missing secret stops the start. The error goes to the log.
+- Later reads give the preloaded value.
 
 | Secret | Vault key | Environment variable | Used by |
 | --- | --- | --- | --- |
@@ -672,9 +669,9 @@ The voice client gets its secrets with `secrets_proxy`, a copy of the reference 
 | Login of the Agent Broker | `username`, `password` | `GUSTAW_VOICE_CODE_BROKER_USERNAME`, `GUSTAW_VOICE_CODE_BROKER_PASSWORD` | voice_client |
 | Hugging Face token | `token` | `GUSTAW_VOICE_CODE_HF_TOKEN` | `downloader` of voice_client |
 
-- The vault `vault-gustaw_voice_code` holds only the secrets of gustaw_voice_code. vaultkeeper reads it; the process uses no vault directly. It shares no entry with another system. The login of the Agent Broker is a copy of the login in the vault of the Agent Broker.
-- The project names no vault and no vault entry. The local file of the host gives them (section 8.4).
-- `vaultkeeper-grants.override.yaml` of the deployment project grants each vault entry.
+- The vault holds only the secrets of gustaw_voice_code. It shares no system with another service. The login of the Agent Broker is a copy of the login in the vault of the Agent Broker.
+- The project names no vault and no system. The local file of the host gives them (section 8.4).
+- `maya-auth-vaultkeeper-daemon-grants.override.yaml` of the deployment project grants the vault to the container.
 - The container has no vault and no vault tool.
 
 ### 8.6 Local files
@@ -684,7 +681,7 @@ The process keeps its files in the XDG folders of the process user, below the ap
 | File | Folder on the host | Content |
 | --- | --- | --- |
 | `local.yaml` | `${HOST_CONFIG_HOME}/gustaw_voice_code/` | The local configuration values (section 8.4) |
-| `gustaw_voice_code.env` | `${HOST_CONFIG_HOME}/gustaw_voice_code/` | Optional. The secrets of a host without a vault (section 8.5) |
+| `gustaw_voice_code.env` | `${HOST_CONFIG_HOME}/gustaw_voice_code/` | Optional. The secrets that the credential daemon does not give (section 8.5) |
 | The certificate of the Agent Broker | `${HOST_CONFIG_HOME}/gustaw_voice_code/` | The file of `server.ca_file`. The deployment project of the host gives it. |
 | `logs/` | `${HOST_STATE_HOME}/gustaw_voice_code/` | Log files with all levels (LOG_FILE_SIZE (5 MB), LOG_FILE_COUNT (5 files)) |
 | `state/agents.json` | `${HOST_STATE_HOME}/gustaw_voice_code/` | JSON: the current agent and the session ID of each agent (section 8.1) |
@@ -693,9 +690,21 @@ The process keeps its files in the XDG folders of the process user, below the ap
 
 ## 9. Deployment
 
-- Deployment and configuration: [INSTRUCTIONS.md](../INSTRUCTIONS.md).
 - The deployment follows the rule docker-deployment of the workspace. The service name is `gustaw_voice_code`.
-- The changes to the OS of the target machine and how to undo them: [deployment/nuc15_changes.md](../deployment/nuc15_changes.md).
+- The deployment project of the host keeps the host files: `local.yaml`, the certificate of the Agent Broker, `compose.override.yaml`, the grants override and `deploy.sh`. It records the changes to the OS of the target machine.
+- `local.yaml` of each host gives `server.ca_file` (the certificate of the Agent Broker in the configuration folder), `credentials.vault`, `credentials.socket` and the system of each secret (section 8.5).
+- In the Discord Developer Portal, turn on the Message Content intent of the bot.
+- The bot needs these permissions in the Discord server: View Channels, Send Messages, Add Reactions, Read Message History, Connect and Speak. If the channels are private, give the bot access to them.
+- At the first start, the voice client downloads its models into the cache folder: the Piper voices and the Silero model.
+- Restart bot in the command channel ends the process with the exit code 3. Docker starts it again.
+
+Commands on the host, in the container of the deploy folder (`components/discord_bot/run.sh`):
+
+| Command | Use |
+| --- | --- |
+| `run.sh cli` | The command-line mode, without Discord and without audio (UI-04) |
+| `run.sh qas` | The tests on the target machine (QAS-001, QAS-002, QAS-014) and the bot flow tests |
+| `run.sh download` | Only the model download |
 
 ### 9.1 Target machine
 
@@ -703,17 +712,17 @@ The process keeps its files in the XDG folders of the process user, below the ap
 flowchart TD
     subgraph N["Target host — Ubuntu Server 26.04 LTS"]
         DP["deploy.sh<br/><i>deployment project, run by the owner</i>"]
-        subgraph CL["clone of gustaw_voice_code"]
-            UP["update.sh, prepare.sh"]
+        subgraph CL["deploy bundle of a release"]
+            UP["prepare.sh, compose.yaml"]
         end
         subgraph DK["Docker, host network, restart policy unless-stopped"]
             VC["gustaw_voice_code container"]
             AB["Agent Broker container<br/><i>other project</i>"]
             AS["Audio service container<br/><i>other project</i>"]
         end
-        K["vaultkeeper<br/><i>host daemon, other project</i>"]
-        DP -->|update.sh --no-up, sync-config.sh, up| UP
-        UP -->|build, deploy folder| VC
+        K["Credential daemon<br/><i>host daemon of maya-auth</i>"]
+        DP -->|deploy-release.sh, sync-config.sh, up| UP
+        UP -->|deploy folder, image from the registry| VC
         VC -->|HTTPS| AB
         VC -->|HTTP| AS
         VC -->|secrets, Unix socket| K
@@ -728,7 +737,7 @@ flowchart TD
 | NPU | Intel AI Boost (NPU 3720). |
 | Memory | 32 GB (30 GB usable) |
 | OS | Ubuntu Server 26.04.1 LTS, kernel 7.0 |
-| Host software | Docker Engine with Compose and buildx, git, the daemon vaultkeeper of gustaw_vaultkeeper. The NAS of the machine is not part of the system. |
+| Host software | Docker Engine with Compose, the vaultkeeper daemon of maya-auth. The NAS of the machine is not part of the system. |
 
 ### 9.2 Processes and network
 
@@ -737,7 +746,7 @@ flowchart TD
 - The container uses the network of the host. It has no GPU device.
 - The voice client connects to the Agent Broker at BROKER_URL (`https://localhost:38443`). It connects to the audio service at AUDIO_SERVICE_URL (`http://127.0.0.1:38445`). The firewall of the host is off.
 - The container runs as the service user `gustaw`: `SERVICE_USER` of `config/service.env` in the folder of gustaw_voice_code in the deployment project. Without it, the container runs as the user of `prepare.sh`. The process never runs as root.
-- The container has a read-only rootfs and `no-new-privileges`. vaultkeeper refuses a caller without them. HOME is the `tmpfs` `/home/gustaw_voice_code` of the process user. `/tmp` is a `tmpfs` of the process user too.
+- The container has a read-only rootfs and `no-new-privileges`. The credential daemon refuses a caller without them. HOME is the `tmpfs` `/home/gustaw_voice_code` of the process user. `/tmp` is a `tmpfs` of the process user too.
 - The voice client trusts the certificate of the Agent Broker from `server.ca_file` of the local configuration. It checks the certificate and the host name.
 - Connections to public services (Discord, Hugging Face) use the certificate check of the OS through `truststore`.
 - A future phone app is a client of the Agent Broker.
@@ -749,7 +758,7 @@ flowchart TD
 | `${HOST_CACHE_HOME}/gustaw_voice_code/` → `/home/gustaw_voice_code/.cache/voice_code/` | Read-write |
 | `/run/gustaw` → `/run/gustaw` | Read-only. `compose.override.yaml` of the host adds it. |
 
-The host folders are the XDG folders of the process user. The secrets of a host without a vault come from `gustaw_voice_code.env` of the configuration folder (`env_file`, optional, mode 640).
+The host folders are the XDG folders of the process user. The secrets that the credential daemon does not give come from `gustaw_voice_code.env` of the configuration folder (`env_file`, optional, mode 640).
 
 ### 9.3 Dependencies
 
@@ -761,28 +770,29 @@ The host folders are the XDG folders of the process user. The secrets of a host 
 | `wordfreq` | Voice client | Word frequencies of each language: the parts in another language (REQ-154) |
 | `onnxruntime` | Voice client | Silero VAD |
 | `soxr`, `numpy` | Voice client | Resampling |
-| Client library of the Agent Broker | Voice client | Broker client and session client. From the folder of the Agent Broker that `dependencies.txt` gives. |
-| `messages.schema.json` of the Agent Broker | Voice client | The message schema. From the folder of the Agent Broker. |
-| vaultkeeper (gustaw_vaultkeeper) | Voice client | Secrets: `get` |
-| `secrets_proxy` (copy of maya-agent-kit) | Voice client | The source of the secrets |
+| `gustaw-agent-broker-client` | Voice client | Broker client and session client, and the message schema as package data. A release wheel, pinned by URL. |
+| `maya-auth` | Voice client | The credential store. A release wheel, pinned by URL. |
+| Credential daemon (maya-auth) | Voice client | Secrets, through CREDENTIALS_SOCKET |
 | `aiohttp` | Voice client | HTTP client and server, SSE |
 | `ruamel.yaml` | Voice client | Configuration |
 | `jsonschema` | Voice client | Check of the messages |
 | `truststore` | Voice client | Certificate check of the OS |
 | `pytest` | Voice client | Tests |
 | Ubuntu packages | Voice client | `python3`, `python3-venv`, `ca-certificates`, `git`, `libopus0`. No Intel GPU runtime. |
-| Docker Engine, Compose, buildx | Host | Image and container |
+| Docker Engine, Compose | Host | Container |
 
+- The archive of Pycord has no git data, and its package list does not include three voice packages. `install_pycord.py` gives the version and adds the packages.
 - The voice client has two requirement files. `requirements.txt` holds the server layer and the command-line mode. `requirements-audio.txt` holds Discord and the model libraries. The test path installs only `requirements.txt` and `requirements-dev.txt`.
-- gustaw_voice_code finds the Agent Broker through `dependencies.txt` (rule submodule-dependencies of maya-agent-kit).
 
 ### 9.4 Images
 
-- The image is `gustaw_voice_code:<commit>` and `gustaw_voice_code:latest`. The image of the last build stays as `gustaw_voice_code:previous` for a rollback.
-- `update.sh` builds the image from the committed code: `git archive` of the current commit of gustaw_voice_code, and the client library and the schema from `git archive HEAD` of the Agent Broker clone. The image holds no secret, no vault and no part of maya-agent-kit.
-- The code is in `/opt/gustaw_voice_code` of the image. The files of the Agent Broker are beside it, in `/opt/gustaw_agent_broker`. `dependencies.txt` finds them in the image.
-- The `Dockerfile` names the base image `ubuntu:26.04` by tag in `BASE_IMAGE`. `update.sh` pulls the tag and builds from its digest. Each build upgrades the apt packages from the live Ubuntu archive. Python 3.14 of Ubuntu; a venv with the pinned requirements.
-- `prepare.sh` makes the host folders and the deploy folder `${HOME}/containers/gustaw_voice_code/` with `compose.yaml` and `.env`. It copies the grants files of the deployment project into the deploy folder.
+- A tag `gustaw_voice_code-vX.Y.Z` starts the release workflow. The tests of both components run first. The tag version must equal the version of `components/discord_bot/pyproject.toml`.
+- The workflow builds the image `ghcr.io/npstash/gustaw_voice_code:X.Y.Z` from the files of the tag and pushes it also as `latest`. The package is public.
+- The release has the deploy bundle `gustaw_voice_code-deploy-X.Y.Z.tar.gz` and `SHA256SUMS`. The bundle has `compose.yaml` with the image of the version, `prepare.sh` and the grants files of the project, if they exist.
+- The build context is the repository. The image holds no secret, no vault and no file of another repository. The other projects come as release wheels, pinned by URL.
+- The code is in `/opt/gustaw_voice_code` of the image.
+- The `Dockerfile` names the base image `ubuntu:26.04` by tag in `BASE_IMAGE`. The workflow pulls the tag and builds from its digest. Each build upgrades the apt packages from the live Ubuntu archive. Python 3.14 of Ubuntu; a venv with the pinned requirements.
+- `prepare.sh` makes the host folders and the deploy folder `${HOME}/containers/gustaw_voice_code/` with `compose.yaml` and `.env`. It copies the grants files into the deploy folder.
 
 ## 10. Architecture decisions
 
@@ -809,7 +819,7 @@ The open issues are in the [GitHub issues](https://github.com/npstash/gustaw_voi
 | WORKSPACE | `voice_code_workspace` | — | client `agents.workspace`; for one agent `agents.workspaces` | Workspace of a new session, for each agent |
 | AGENT_MODEL | `default` | — | client `agents.model`; for one agent `agents.models` | Model of a new session, for each agent; `default` means the DEFAULT_MODEL of the agent |
 | BROKER_URL | `https://localhost:38443` | — | client `server.url` | Address of the Agent Broker |
-| VAULTKEEPER | empty | — | client `credentials.vaultkeeper` | The socket of the daemon vaultkeeper, e.g. `/run/gustaw/vaultkeeper.sock`. With VAULT: the secrets come from vaultkeeper |
+| CREDENTIALS_SOCKET | empty | — | client `credentials.socket` | The socket of the credential daemon, e.g. `/run/gustaw/maya-auth-vaultkeeper-daemon.sock`. Empty: no credential daemon |
 | VAD_FRAME | 32 | ms | — | Frame length of Silero VAD at 16 kHz (512 samples) |
 | VAD_THRESHOLD | 0.5 | — | client `segmenter.vad_threshold` | Minimum speech probability of a speech frame: 0.1 to 0.9 |
 | FOREIGN_MARGIN | 1.0 | Zipf | — | Minimum difference of the word frequency that puts a word into another language (REQ-154) |

@@ -1,6 +1,18 @@
 # Software Test Plan (STP) — gustaw_voice_code
 
-The tests of gustaw_voice_code: the components voice_client and discord_bot. The integration tests run with the real Agent Broker and the real audio service; their marks are in the README, "Tests".
+The tests of gustaw_voice_code: the components voice_client and discord_bot. `run.sh test` of each component runs its tests. CI runs it for each component.
+
+- Each process of the tests has one fake credential store of maya-auth. A session fixture in `conftest.py` of each component makes it and preloads each secret of the tests.
+- The tests that use the verified fake of the Agent Broker import the module `fake_broker`. The wheel of the client library does not have it. Where the module cannot be imported, pytest skips these tests.
+- Tests of the voice logic have the mark `voice`. `run.sh test` does not run them.
+- A test that needs an element of the target environment has the mark `target` and a mark `target_<element>` for each element. `run.sh test` does not run them. `run.sh qas` of discord_bot runs them in the container.
+
+| Mark | Element |
+| --- | --- |
+| `target_machine` | The hardware of the target machine. The time limits of the QAS apply only there. |
+| `target_models` | The model files of the voice client. |
+| `target_audio` | The audio service. |
+| `target_broker` | The real Agent Broker. |
 
 ## 1. Unit tests
 
@@ -13,14 +25,13 @@ The tests of gustaw_voice_code: the components voice_client and discord_bot. The
 | `components/voice_client/tests/test_common.py::test_missing_local_file_is_made_at_the_first_change` | Loads a configuration whose local file does not exist, then sets one value. Expected: no local file exists before the change; after it, the local file holds only the changed key. | `config` |
 | `components/voice_client/tests/test_common.py::test_validator_at_load` | Loads a file whose value breaks a validator. Expected: the load fails with ConfigError. | `config` |
 | `components/voice_client/tests/test_common.py::test_parse_value` | Converts the texts of a menu entry to the type of the current value: integer, number, boolean, list of texts, list of integers and text. Expected: each text gets the right type; a text that is not a number for an integer, or not true or false for a boolean, gives ConfigError. | `config` |
-| `components/voice_client/tests/test_common.py::test_log_level_and_secret_ref` | Checks the validators of a log level and of a secret reference. Expected: a known level in any case passes and an unknown level fails; a reference with entry and key, also with env and an empty entry, passes; a reference without key or with another field fails. | `vault` |
-| `components/voice_client/tests/test_common.py::test_fake_secrets` | Reads a known and an unknown secret from the fake secrets of the tests. Expected: the known secret gives its value, the unknown one gives SecretError. | `vault` |
-| `components/voice_client/tests/test_common.py::test_open_secrets_from_the_environment_removes_the_variables` | Opens two secrets of a credentials section with an empty vault, from environment variables. Expected: both values come back; the variables of the secrets are removed from the environment; an unknown secret gives SecretError. | REQ-104 |
-| `components/voice_client/tests/test_common.py::test_open_secrets_only_the_given_names` | Opens one named secret, then all secrets when one variable is missing. Expected: the named secret comes back; the missing variable gives SecretError. | REQ-104 |
-| `components/voice_client/tests/test_common.py::test_open_secrets_from_vaultkeeper_needs_its_socket` | Opens a secret with a vault and a vaultkeeper socket that does not exist. Expected: SecretError. | REQ-104 |
-| `components/voice_client/tests/test_common.py::test_secrets_proxy_is_a_copy_of_the_reference_code` | Compares the module secrets_proxy with the reference code of maya-agent-kit. Expected: both files have the same text. | REQ-104 |
-| `components/voice_client/tests/test_common.py::test_dependencies_is_a_copy_of_the_reference_code` | Compares the lookup module of the project with the reference code of maya-agent-kit. Expected: both files have the same text. | `dependencies` |
-| `components/voice_client/tests/test_common.py::test_resolve_path` | Resolves a relative path and an absolute path of a configuration value. Expected: a relative path starts at the given folder, an absolute path stays. | `vault` |
+| `components/voice_client/tests/test_common.py::test_log_level_and_secret_ref` | Checks the validators of a log level and of a secret reference. Expected: a known level in any case passes and an unknown level fails; a reference with system and key, also with env and an empty system, passes; a reference without key or with another field fails. | `config` |
+| `components/voice_client/tests/test_common.py::test_credentials_from_the_local_file` | Loads the configuration with a local file that gives the vault, the socket and the systems. Expected: the credentials have the vault, the socket, and the system, the key and the variable of each secret. | `credentials` |
+| `components/voice_client/tests/test_common.py::test_socket_must_be_an_absolute_path` | Loads a local file with a relative socket path. Expected: ConfigError. | `settings` |
+| `components/voice_client/tests/test_common.py::test_store_gives_the_preloaded_value_of_each_secret` | Reads each secret of the tests by its name. The session fixture made the one fake store of the test process and preloaded each secret with the preload of `credentials`. Expected: the value of each secret. | REQ-104 |
+| `components/voice_client/tests/test_common.py::test_missing_secret_raises` | Reads a secret with a key that the fake store does not hold. Expected: SecretNotFoundError. | REQ-104 |
+| `components/voice_client/tests/test_common.py::test_unknown_secret_name_raises` | Reads a secret name that the credentials do not have. Expected: CredentialStoreError. | `credentials` |
+| `components/voice_client/tests/test_common.py::test_resolve_path` | Resolves a relative path and an absolute path of a configuration value. Expected: a relative path starts at the given folder, an absolute path stays. | `settings` |
 | `components/voice_client/tests/test_common.py::test_log_lines_and_levels` | Writes lines of two components at different levels into a log file, and changes a level. Expected: the file gets all lines at all levels, each with level and component; the current levels are reported; an unknown level gives ValueError. | `logs` |
 | `components/voice_client/tests/test_common.py::test_level_applies_only_to_level_handlers` | Adds one handler for all lines and one handler that follows the levels, then logs at DEBUG and INFO and raises the level. Expected: the first handler gets all lines; the second gets only the lines at or above the level of the component at that time. | `logs` |
 | `components/voice_client/tests/test_common.py::test_git_commit_and_memory` | Reads the git commit, the uptime and the free memory. Expected: the commit has 12 characters or is unknown, the uptime is not negative, and the free memory is positive or unknown. | `gitinfo` |
@@ -144,7 +155,6 @@ None.
 
 | Test | Description | Requirement or QAS |
 | --- | --- | --- |
-| `components/voice_client/tests/test_common.py::test_vault_secrets_with_a_real_vault` | Makes a real vault with the vault tool of maya-agent-kit, adds one system with two secrets, enrols a clone key, and reads the secrets through the vault provider of secrets_proxy and the secrets of the voice client. Expected: both secret values come back; an unknown vault entry gives SecretError. | REQ-104 |
 | **MISSING:** an integration test of the agent client with the real Agent Broker (marks `target`, `target_broker`) | Creates a session of the current agent, sends a command and reads the session stream. Expected: the state comes first, then the reply to the command with its language. | REQ-025, REQ-142 |
 
 ## 5. QAS tests
@@ -159,6 +169,17 @@ None.
 | **MISSING**: a test of the voice rejoin | Breaks the voice connection and measures the time until the bot is in the channel again. Expected: a new try every VOICE_REJOIN (10 s) until the bot is back. | QAS-008 |
 | **MISSING**: a test of the identity of the Agent Broker | Connects the voice client to a broker with a certificate that is not the certificate of the Agent Broker. Expected: the voice client refuses the connection and sends no login. | QAS-010 |
 | **MISSING**: a test of the secrets in the logs | Runs the voice client at the log level DEBUG with known secret values, then searches the log file and the log channel. Expected: no secret value is in a log line. | QAS-011 |
+
+The samples of the QAS tests are in `components/voice_client/tests/fixtures/audio/`. All files are 16 kHz, mono, 16-bit WAV.
+
+| File | Content | Source and licence |
+| --- | --- | --- |
+| `car_noise_prius.wav` | 6 s of noise in a moving car, no speech | A recording of the owner |
+| `fleurs_en_1.wav` to `fleurs_en_6.wav` | Read English speech, 5 to 12 s each | FLEURS (Google, CC BY 4.0), dev set `en_us` |
+| `fleurs_pl_1.wav` to `fleurs_pl_6.wav` | Read Polish speech, 5 to 12 s each | FLEURS (Google, CC BY 4.0), dev set `pl_pl` |
+| `fleurs.json` | The transcript, the length and the FLEURS file of each speech sample | As above |
+
+FLEURS: Conneau et al., "FLEURS: Few-shot Learning Evaluation of Universal Representations of Speech", 2022. The samples are converted from 32-bit float to 16-bit. The content is not changed.
 
 ## 6. Manual tests
 

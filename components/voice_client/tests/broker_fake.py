@@ -1,29 +1,20 @@
-"""The verified fake of the Agent Broker: tests/fake_broker.py of the client library of the Agent Broker.
+"""The verified fake of the Agent Broker: the module ``fake_broker`` of the owner of the broker API.
 
-The Agent Broker folder comes from dependencies.txt. Without it, the tests that import this module
-are skipped: the repository of the Agent Broker is private, so CI has no copy of it.
+The wheel of the client library has no fake. The tests that import this module run only where the module
+``fake_broker`` can be imported. Else pytest skips them.
 """
 from __future__ import annotations
 
 import asyncio
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
 
 import pytest
 from aiohttp import web
 
-from gustaw_voice_code_voice_client import dependencies
 from gustaw_voice_code_voice_client.jsontypes import JsonObject
 
-COMPONENT = Path(__file__).resolve().parents[1]
-
-try:
-    BROKER = dependencies.find("gustaw_agent_broker", COMPONENT)
-except dependencies.DependencyError:
-    pytest.skip("the Agent Broker folder is missing", allow_module_level=True)
-sys.path.insert(0, str(BROKER / "components" / "client" / "tests"))
+pytest.importorskip("fake_broker", reason="the verified fake of the Agent Broker is not available")
 
 from fake_broker import PASSWORD, USERNAME, FakeBroker, make_tls_files  # noqa: E402
 
@@ -61,4 +52,4 @@ class ScriptedBroker(FakeBroker):
         self.push(session_id, "state", {"agent": agent, "session": session_id, "state": "idle"})
 
 
-__all__ = ["BROKER", "PASSWORD", "USERNAME", "FakeBroker", "Script", "ScriptedBroker", "make_tls_files"]
+__all__ = ["PASSWORD", "USERNAME", "FakeBroker", "Script", "ScriptedBroker", "make_tls_files"]

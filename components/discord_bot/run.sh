@@ -5,7 +5,7 @@
 #   run.sh qas [pytest args]    on the host, in the container: the tests on the target machine of voice_client,
 #                               then the bot flow tests of discord_bot. The pytest args go to both runs.
 #   run.sh download             on the host: only the model download, in the container
-# The deployment: deploy.sh of the deployment project of the host, or update.sh of the project.
+# The deployment: deploy.sh of the deployment project of the host, with the release image.
 set -uo pipefail
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$dir"

@@ -16,7 +16,7 @@ pytestmark = pytest.mark.voice
 pytest.importorskip("discord")
 pytest.importorskip("soxr")
 
-from broker_fake import PASSWORD, USERNAME, ScriptedBroker, make_tls_files  # noqa: E402
+from broker_fake import ScriptedBroker, make_tls_files  # noqa: E402
 from gustaw_agent_broker_client import LogEvent, LogLevel, SessionState  # noqa: E402
 from gustaw_voice_code_discord_bot import bot as bot_module  # noqa: E402
 from gustaw_voice_code_discord_bot import settings as bot_settings  # noqa: E402
@@ -28,7 +28,16 @@ from gustaw_voice_code_voice_client.outputs import Output, OutputKind  # noqa: E
 from gustaw_voice_code_voice_client.pcm import Pcm  # noqa: E402
 from gustaw_voice_code_voice_client.segmenter import Utterance  # noqa: E402
 from gustaw_voice_code_voice_client.transcriber import Transcript  # noqa: E402
-from gustaw_voice_code_voice_client.vault import FakeSecrets  # noqa: E402
+from gustaw_voice_code_voice_client.credentials import Secrets  # noqa: E402
+
+RIG_SECRETS: list[Secrets] = []
+
+
+@pytest.fixture(autouse=True)
+def rig_secrets(secrets: Secrets) -> None:
+    """The secrets of the store of the test process, for ``make``."""
+    RIG_SECRETS[:] = [secrets]
+
 
 VOICE_CHANNEL = 222
 TEXT_CHANNEL = 555
@@ -101,8 +110,7 @@ async def make(tmp_path: Path, **changes: JsonValue) -> tuple[RigBot, ScriptedBr
     conf.set("outputs.voice.gap_s", 0)          # the tests do not wait for the gap
     for key, value in changes.items():
         conf.set(key.replace("__", "."), value)
-    bot = RigBot(conf, FakeSecrets({"broker_username": USERNAME, "broker_password": PASSWORD,
-                                    "discord_bot_token": "x"}))
+    bot = RigBot(conf, RIG_SECRETS[0])
     bot.spoken = []
     names = {sounds.listen_sound().data: "<listen>", sounds.work_sound().data: "<work>",
              sounds.sent_sound().data: "<sent>"}

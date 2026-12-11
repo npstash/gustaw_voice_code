@@ -448,7 +448,7 @@ def log_level(value: JsonValue) -> None:
 
 
 def secret_ref(value: JsonValue) -> None:
-    """{entry: <vault entry>, key: <secret name>, env: <environment variable>}; env is optional."""
-    if not (isinstance(value, dict) and isinstance(value.get("entry"), str) and isinstance(value.get("key"), str)
-            and isinstance(value.get("env", ""), str) and set(value) <= {"entry", "key", "env"}):
-        raise ConfigError("a secret reference must be {entry: <vault entry>, key: <secret name>, env: <variable>}")
+    """{system: <system>, key: <secret key>, env: <environment variable>}; env is optional."""
+    if not (isinstance(value, dict) and isinstance(value.get("system"), str) and isinstance(value.get("key"), str)
+            and isinstance(value.get("env", ""), str) and set(value) <= {"system", "key", "env"}):
+        raise ConfigError("a secret reference must be {system: <system>, key: <secret key>, env: <variable>}")

@@ -309,3 +309,6 @@
 - 20261208-07 Nestor a8e87ee8e0ee REPLY_TO_SPEECH_MAX of QAS-002 is 0.25 s
 - 20261208-08 Nestor a8e87ee8e0ee SPEECH_TO_COMMAND_MAX of QAS-001 is 1 s and SPEECH_TO_COMMAND_LONG_MAX is 2 s
 - 20261208-09 Nestor a8e87ee8e0ee QAS-015 (start time) is removed
+- 20261211-01 Nestor 7d12a696a66a The process gets its secrets from the credential store of maya-auth: one store with CredentialStoreFactory.default and credentials.socket, one preload of each configured secret at the start, reads by vault, system and key; a missing secret stops the start; this replaces secrets_proxy and vaultkeeper
+- 20261211-02 Nestor 7d12a696a66a The client library of the Agent Broker is the release wheel gustaw-agent-broker-client pinned by URL; the schema comes from the installed package; the project looks up no other repository
+- 20261211-03 Nestor 7d12a696a66a A tag gustaw_voice_code-vX.Y.Z runs the tests, builds the image from the repository files only, pushes ghcr.io/npstash/gustaw_voice_code:X.Y.Z and :latest, and publishes a release with the deploy bundle and SHA256SUMS; this replaces update.sh

@@ -15,8 +15,9 @@ from typing import TYPE_CHECKING
 
 from gustaw_agent_broker_client import LogEvent
 from gustaw_voice_code_voice_client import config as cfg
-from gustaw_voice_code_voice_client import gitinfo, logs, settings, tls, vault
+from gustaw_voice_code_voice_client import gitinfo, logs, settings, tls
 from gustaw_voice_code_voice_client.client import LISTENING, VoiceClient, prepare
+from gustaw_voice_code_voice_client.credentials import Secrets
 from gustaw_voice_code_voice_client.outputs import Delivery, Output, OutputChannel, OutputKind
 from gustaw_voice_code_voice_client.pcm import Pcm
 from gustaw_voice_code_voice_client.segmenter import Utterance
@@ -59,7 +60,7 @@ class TextOutput:
 class VoiceBot:
     """The Discord front end. ``self.voice`` is the voice client."""
 
-    def __init__(self, conf: cfg.ConfigFile, secrets: vault.Secrets):
+    def __init__(self, conf: cfg.ConfigFile, secrets: Secrets):
         import aiohttp
         import discord
 

@@ -14,7 +14,7 @@ Each part has a launcher on the host ([DESIGN.md](../DESIGN.md), section 9.5; [S
 3. Run the container (`docker compose run --rm`).
 4. Act on the exit code: 0 stops, RESTART_EXIT_CODE (3) starts again at once, another code starts again after CRASH_RESTART_DELAY (10 s).
 
-On nuc15 the launchers do not run as systemd units now. They run as detached processes. The start units ([install_units.sh](../../deployment/install_units.sh)) are not installed.
+On nuc15 the launchers do not run as systemd units now. They run as detached processes. The start units (`deployment/install_units.sh`) are not installed.
 
 ### Problem found
 
@@ -42,7 +42,7 @@ An option to correct this in the launcher is: after each pull, if `launcher.sh` 
 
 - dockerd starts containers at boot and after a crash, with a restart policy, e.g. `restart: unless-stopped`. The service `docker.service` must be enabled.
 - dockerd does not pull a newer image itself. A different process must pull the image and make the container again.
-- Docker accepts a registry at `localhost` without TLS. A push from a different machine needs TLS, or `insecure-registries` in `daemon.json`. That is a change to the OS of nuc15 ([nuc15_changes.md](../../deployment/nuc15_changes.md)).
+- Docker accepts a registry at `localhost` without TLS. A push from a different machine needs TLS, or `insecure-registries` in `daemon.json`. That is a change to the OS of nuc15.
 - The original Watchtower (`containrrr/watchtower`) is archived. Only forks continue it. Watchtower needs the Docker socket, which gives root access to the host.
 
 ## Roles and options
