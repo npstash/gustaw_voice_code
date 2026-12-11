@@ -1,7 +1,6 @@
-"""The verified fake of the Agent Broker: the module ``fake_broker`` of the owner of the broker API.
+"""The verified fake of the Agent Broker with a scripted agent.
 
-The wheel of the client library has no fake. The tests that import this module run only where the module
-``fake_broker`` can be imported. Else pytest skips them.
+The fake comes from ``gustaw_agent_broker_client.testing`` of the wheel of the client library.
 """
 from __future__ import annotations
 
@@ -9,14 +8,9 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-import pytest
-from aiohttp import web
+from gustaw_agent_broker_client.testing import FakeBroker
 
 from gustaw_voice_code_voice_client.jsontypes import JsonObject
-
-pytest.importorskip("fake_broker", reason="the verified fake of the Agent Broker is not available")
-
-from fake_broker import PASSWORD, USERNAME, FakeBroker, make_tls_files  # noqa: E402
 
 # The events of the agent for one command: (event type, body without agent and session).
 type Script = Callable[[str, str, str], list[tuple[str, JsonObject]]]
@@ -31,14 +25,16 @@ class ScriptedBroker(FakeBroker):
     """
     script: Script | None = None
     commands: list[JsonObject] = field(default_factory=list)
+    _plays: set[asyncio.Task[None]] = field(default_factory=set)
 
-    async def _command(self, request: web.Request) -> web.Response:
-        response = await super()._command(request)
-        body = await request.json()
-        if response.status == 202 and isinstance(body, dict):
-            self.commands.append(body)
-            asyncio.get_running_loop().create_task(self._play(request.match_info["id"], body))
-        return response
+    def __post_init__(self) -> None:
+        self.on_command = self._accepted
+
+    def _accepted(self, session_id: str, body: JsonObject) -> None:
+        self.commands.append(body)
+        task = asyncio.get_running_loop().create_task(self._play(session_id, body))
+        self._plays.add(task)
+        task.add_done_callback(self._plays.discard)
 
     async def _play(self, session_id: str, body: JsonObject) -> None:
         session = self.sessions[session_id]
@@ -52,4 +48,4 @@ class ScriptedBroker(FakeBroker):
         self.push(session_id, "state", {"agent": agent, "session": session_id, "state": "idle"})
 
 
-__all__ = ["PASSWORD", "USERNAME", "FakeBroker", "Script", "ScriptedBroker", "make_tls_files"]
+__all__ = ["Script", "ScriptedBroker"]

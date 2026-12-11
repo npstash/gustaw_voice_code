@@ -15,10 +15,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "voice_client" / "tests"))
 
 from maya_auth import CredentialStore, CredentialStoreFactory  # noqa: E402
-from secrets_rig import CREDENTIALS, FAKE_SECRETS  # noqa: E402
+from secrets_rig import FAKE_SECRETS, SECRET_VALUES, VAULT  # noqa: E402
 
 from gustaw_voice_code_voice_client import credentials  # noqa: E402
-from gustaw_voice_code_voice_client.credentials import Secrets  # noqa: E402
 
 BASETEMP: Path = Path(__file__).resolve().parent / ".local_assets" / "pytest"
 
@@ -33,10 +32,5 @@ def pytest_configure(config: pytest.Config) -> None:
 @pytest.fixture(scope="session")
 def store() -> CredentialStore:
     made = CredentialStoreFactory.fake(secrets=FAKE_SECRETS)
-    credentials.preload(made, CREDENTIALS)
+    credentials.preload(made, VAULT, [ref for ref, _ in SECRET_VALUES])
     return made
-
-
-@pytest.fixture(scope="session")
-def secrets(store: CredentialStore) -> Secrets:
-    return Secrets(store, CREDENTIALS)

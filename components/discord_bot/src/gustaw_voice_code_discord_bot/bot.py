@@ -17,7 +17,7 @@ from gustaw_agent_broker_client import LogEvent
 from gustaw_voice_code_voice_client import config as cfg
 from gustaw_voice_code_voice_client import gitinfo, logs, settings, tls
 from gustaw_voice_code_voice_client.client import LISTENING, VoiceClient, prepare
-from gustaw_voice_code_voice_client.credentials import Secrets
+from gustaw_voice_code_voice_client.credentials import CredentialStore, Credentials
 from gustaw_voice_code_voice_client.outputs import Delivery, Output, OutputChannel, OutputKind
 from gustaw_voice_code_voice_client.pcm import Pcm
 from gustaw_voice_code_voice_client.segmenter import Utterance
@@ -60,7 +60,7 @@ class TextOutput:
 class VoiceBot:
     """The Discord front end. ``self.voice`` is the voice client."""
 
-    def __init__(self, conf: cfg.ConfigFile, secrets: Secrets):
+    def __init__(self, conf: cfg.ConfigFile, creds: Credentials, store: CredentialStore):
         import aiohttp
         import discord
 
@@ -69,9 +69,10 @@ class VoiceBot:
         self.discord = discord
         self.audio = audio
         self.conf = conf
-        self.secrets = secrets
+        self.creds = creds
+        self.store = store
         self.text_output = TextOutput(self._post_text)
-        self.voice = VoiceClient(conf, secrets, self, bot_settings.applies_at_restart)
+        self.voice = VoiceClient(conf, creds, store, self, bot_settings.applies_at_restart)
         self.values = self.voice.values
         self.exit_code = 0
         self._restart_pending = False
@@ -430,7 +431,8 @@ class VoiceBot:
     async def run(self) -> int:
         await asyncio.to_thread(self.voice.load_models)
         try:
-            await self.bot.start(self.secrets.get("discord_bot_token"))
+            token = bot_settings.bot_token(self.conf)
+            await self.bot.start(self.store.get_secret(vault=self.creds.vault, system=token.system, key=token.key))
         except Exception:  # noqa: BLE001
             # After close() for a restart, Pycord can fail on its closed session. That is not an error.
             if self.exit_code != RESTART:
@@ -445,13 +447,13 @@ class VoiceBot:
 
 
 def main() -> int:
-    prepared = prepare(bot_settings.load, bot_settings.SECRET_REFS)
+    prepared = prepare(bot_settings.load, lambda conf: [bot_settings.bot_token(conf)])
     if prepared is None:
         return 1
-    conf, secrets = prepared
+    conf, creds, store = prepared
 
     async def start() -> int:
-        bot = VoiceBot(conf, secrets)
+        bot = VoiceBot(conf, creds, store)
         logs.add_handler(bot.channel_log, by_level=True)
         # After the log channel handler: the start line also goes to the log channel.
         log_watchdog.info("Voice client starts, version %s", gitinfo.version(settings.PROJECT))

@@ -12,6 +12,7 @@ from typing import cast
 
 import pytest
 from aiohttp import web
+from gustaw_agent_broker_client.testing import PASSWORD, USERNAME, FakeBroker, make_tls_files
 
 from gustaw_voice_code_voice_client import downloader, settings
 from gustaw_voice_code_discord_bot import logchannel
@@ -23,7 +24,6 @@ from gustaw_voice_code_voice_client import logs
 from gustaw_voice_code_voice_client.config import ConfigError, ConfigFile
 from gustaw_voice_code_voice_client.jsontypes import JsonObject
 
-from broker_fake import PASSWORD, USERNAME, FakeBroker, make_tls_files
 
 
 @pytest.fixture(autouse=True)

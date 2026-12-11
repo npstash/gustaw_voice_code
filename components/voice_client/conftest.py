@@ -10,10 +10,9 @@ from pathlib import Path
 
 import pytest
 from maya_auth import CredentialStore, CredentialStoreFactory
-from secrets_rig import CREDENTIALS, FAKE_SECRETS
+from secrets_rig import FAKE_SECRETS, SECRET_VALUES, VAULT
 
 from gustaw_voice_code_voice_client import credentials
-from gustaw_voice_code_voice_client.credentials import Secrets
 
 BASETEMP: Path = Path(__file__).resolve().parent / ".local_assets" / "pytest"
 
@@ -28,10 +27,5 @@ def pytest_configure(config: pytest.Config) -> None:
 @pytest.fixture(scope="session")
 def store() -> CredentialStore:
     made = CredentialStoreFactory.fake(secrets=FAKE_SECRETS)
-    credentials.preload(made, CREDENTIALS)
+    credentials.preload(made, VAULT, [ref for ref, _ in SECRET_VALUES])
     return made
-
-
-@pytest.fixture(scope="session")
-def secrets(store: CredentialStore) -> Secrets:
-    return Secrets(store, CREDENTIALS)

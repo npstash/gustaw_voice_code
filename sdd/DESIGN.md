@@ -396,7 +396,7 @@ The API of voice_client is the only entry of a front end. It has no Discord depe
 | --- | --- | --- |
 | `settings` | Load the default and local configuration; keys that apply at restart; resolve a path | `__main__`, `cli` |
 | `config` | Configuration file: get, set, items, save; validators | `settings`, API |
-| secrets | Secrets: get; fake secrets for tests | `__main__`, `cli` |
+| `credentials` | The typed section `credentials`; the one credential store of the process with its preload | `__main__`, `cli` |
 | `logs` | Logger of a component; set and read levels; setup; handlers | all |
 | `gitinfo` | Uptime, git commit, version, free memory | API |
 | `segmenter` | Feed audio, check time; returns an utterance | front end, through the API |
@@ -661,7 +661,7 @@ The process gets its secrets from the credential store of maya-auth. Each proces
 - The preload reads each secret of `credentials.secrets` one time, by VAULT, the system and the key. discord_bot adds the Discord bot token.
 - The store asks its sources in this order: the credential daemon at CREDENTIALS_SOCKET, the vault, the environment variable of the secret or the file of `<variable>_FILE`.
 - A missing secret stops the start. The error goes to the log.
-- Later reads give the preloaded value.
+- Later reads give the preloaded value. Each caller calls `get_secret` of the store with VAULT and the system and the key of a typed secret reference.
 
 | Secret | Vault key | Environment variable | Used by |
 | --- | --- | --- | --- |

@@ -22,7 +22,8 @@ from gustaw_agent_broker_client import (LogEvent, NoticeEvent, NoticeKind, Reply
 
 from gustaw_voice_code_voice_client import config as cfg
 from gustaw_voice_code_voice_client import downloader, gitinfo, guard, logs, multilingual, settings, sounds
-from gustaw_voice_code_voice_client.credentials import CredentialStoreError, Secrets, from_config, open_secrets
+from gustaw_voice_code_voice_client.credentials import (CredentialStore, CredentialStoreError, Credentials, SecretRef,
+                                                        from_config, open_store)
 from gustaw_voice_code_voice_client.agent_client import AgentClient, DeliveryFailed, Event
 from gustaw_voice_code_voice_client.engines import PiperVoices, SileroVad, VadStream, VoiceSynthesizer, sentence_parts
 from gustaw_voice_code_voice_client.feedback import Feedback, SpeechChannel, message
@@ -75,7 +76,7 @@ class Job:
 
 
 class VoiceClient:
-    def __init__(self, conf: cfg.ConfigFile, secrets: Secrets, front: FrontEnd,
+    def __init__(self, conf: cfg.ConfigFile, creds: Credentials, store: CredentialStore, front: FrontEnd,
                  at_restart: Callable[[str], bool] = settings.applies_at_restart):
         self.conf = conf
         self.front = front
@@ -95,7 +96,9 @@ class VoiceClient:
         self.started = time.monotonic()
         self.commit = gitinfo.git_commit(settings.PROJECT)
         self.agents = AgentClient.http(
-            self.values.get_str("server.url"), secrets.get("broker_username"), secrets.get("broker_password"),
+            self.values.get_str("server.url"),
+            store.get_secret(vault=creds.vault, system=creds.broker_username.system, key=creds.broker_username.key),
+            store.get_secret(vault=creds.vault, system=creds.broker_password.system, key=creds.broker_password.key),
             self.values.get_str("server.client_id"), settings.ca_file(self.values.get_str("server.ca_file")),
             settings.STATE_FILE, self.values.get_str("agents.default"),
             lambda: settings.agent_settings(self.values.get_str, self.values.get),
@@ -493,12 +496,13 @@ class VoiceClient:
 
 # --- start of a process ----------------------------------------------------------------------
 
-def fetch_models(conf: cfg.ConfigFile, secrets: Secrets) -> int:
+def fetch_models(conf: cfg.ConfigFile, creds: Credentials, store: CredentialStore) -> int:
     """Download the missing model files. Return 0, or 1 if a file is not available."""
     plan = ModelPlan(conf.get, settings.MODELS_DIR)
     try:
         asyncio.run(downloader.fetch_all(conf.get("models"), plan.names(), settings.MODELS_DIR,
-                                         token=secrets.get("hf_token")))
+                                         token=store.get_secret(vault=creds.vault, system=creds.hf_token.system,
+                                                                key=creds.hf_token.key)))
     except (downloader.DownloadError, OSError) as exc:
         log_watchdog.error("Models not available: %s", exc)
         return 1
@@ -515,19 +519,21 @@ def download_main() -> int:
     logs.setup(conf.get_str_map("logging.levels"), settings.LOG_FILE, settings.COMPONENTS)
     logs.add_handler(logging.StreamHandler(sys.stdout))
     try:
-        secrets = open_secrets(from_config(conf))
+        creds = from_config(conf)
+        store = open_store(creds)
     except CredentialStoreError as exc:
         log_watchdog.error("Start failed: %s", exc)
         return 1
-    return fetch_models(conf, secrets)
+    return fetch_models(conf, creds, store)
 
 
 def prepare(load: Callable[[], cfg.ConfigFile] = settings.load,
-            secret_refs: dict[str, str] | None = None) -> tuple[cfg.ConfigFile, Secrets] | None:
+            front_refs: Callable[[cfg.ConfigFile], Sequence[SecretRef]] | None = None,
+            ) -> tuple[cfg.ConfigFile, Credentials, CredentialStore] | None:
     """Load the configuration and the secrets, set up the logs and fetch the models. None: the start failed.
 
-    ``load`` loads the configuration of the process. ``secret_refs`` maps the name of a secret of a
-    front end to the configuration key of its secret reference.
+    ``load`` loads the configuration of the process. ``front_refs`` gives the secret references of a
+    front end from the configuration. The store preloads them too.
     """
     try:
         conf = load()
@@ -538,13 +544,14 @@ def prepare(load: Callable[[], cfg.ConfigFile] = settings.load,
         return None
     logs.setup(conf.get_str_map("logging.levels"), settings.LOG_FILE, settings.COMPONENTS)
     try:
-        secrets = open_secrets(from_config(conf, secret_refs))
+        creds = from_config(conf)
+        store = open_store(creds, front_refs(conf) if front_refs is not None else ())
     except CredentialStoreError as exc:
         log_watchdog.error("Start failed: %s", exc)
         return None
-    if fetch_models(conf, secrets) != 0:
+    if fetch_models(conf, creds, store) != 0:
         return None
-    return conf, secrets
+    return conf, creds, store
 
 
 __all__ = ["FrontEnd", "LISTENING", "SPEAKING", "VoiceClient", "WORKING", "download_main", "fetch_models", "prepare"]

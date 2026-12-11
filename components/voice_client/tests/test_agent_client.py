@@ -7,13 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from broker_fake import PASSWORD, USERNAME, FakeBroker, make_tls_files
 from gustaw_agent_broker_client import LogEvent, ReplyEvent, SessionState
+from gustaw_agent_broker_client.testing import PASSWORD, USERNAME, FakeBroker, make_tls_files
+from maya_auth import CredentialStore
+from secrets_rig import CREDENTIALS
+
 from gustaw_voice_code_voice_client import cli, logs, settings
 from gustaw_voice_code_voice_client.agent_client import (AgentClient, AgentClientError, AgentSettings, DeliveryFailed,
                                                         Event)
 from gustaw_voice_code_voice_client.jsontypes import JsonObject
-from gustaw_voice_code_voice_client.credentials import Secrets
 
 WAIT_S = 5.0
 
@@ -353,7 +355,7 @@ async def lines_of(*items: str) -> AsyncIterator[str]:
         yield item + "\n"
 
 
-def test_cli_conversation(tmp_path: Path, secrets: Secrets) -> None:
+def test_cli_conversation(tmp_path: Path, store: CredentialStore) -> None:
     out: list[str] = []
     err: list[str] = []
     codes: list[int] = []
@@ -381,7 +383,7 @@ def test_cli_conversation(tmp_path: Path, secrets: Secrets) -> None:
         task = asyncio.create_task(agent())
         conf = settings.load(local_path=None)
         try:
-            codes.append(await cli.run(conf, secrets, lines_of("first", "", "second"), out.append,
+            codes.append(await cli.run(conf, CREDENTIALS, store, lines_of("first", "", "second"), out.append,
                                        err.append, command_timeout_s=WAIT_S, client=client))
         finally:
             task.cancel()

@@ -9,12 +9,13 @@ from pathlib import Path
 
 from gustaw_voice_code_voice_client import config as cfg
 from gustaw_voice_code_voice_client import settings as voice_settings
+from gustaw_voice_code_voice_client.credentials import SecretRef, secret_ref
 from gustaw_voice_code_voice_client.jsontypes import JsonValue
 
 COMPONENT = Path(__file__).resolve().parents[2]
 CONFIG_FILE = COMPONENT / "config" / "config.yaml"
-# The secret of the bot and the configuration key of its secret reference.
-SECRET_REFS = {"discord_bot_token": "discord.bot_token"}
+# The configuration key of the secret reference of the bot token.
+BOT_TOKEN_KEY = "discord.bot_token"
 
 # A change of these keys from the configuration menu applies at once.
 LIVE_PREFIXES = (
@@ -24,6 +25,11 @@ LIVE_PREFIXES = (
     "discord.typed_mode",
     "watchdog.",
 )
+
+
+def bot_token(conf: cfg.ConfigFile) -> SecretRef:
+    """The secret reference of the bot token."""
+    return secret_ref(conf.get(BOT_TOKEN_KEY))
 
 
 def applies_at_restart(key: str) -> bool:

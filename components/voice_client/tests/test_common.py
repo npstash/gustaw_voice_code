@@ -7,11 +7,11 @@ import pytest
 
 from gustaw_voice_code_voice_client import config as cfg
 from gustaw_voice_code_voice_client.jsontypes import JsonValue
-from maya_auth import CredentialStore, CredentialStoreError, SecretNotFoundError
-from secrets_rig import CREDENTIALS, SECRET_VALUES
+from maya_auth import CredentialStore
+from secrets_rig import SECRET_VALUES, VAULT
 
 from gustaw_voice_code_voice_client import credentials, gitinfo, logs, settings, tls
-from gustaw_voice_code_voice_client.credentials import Credentials, SecretRef, Secrets
+from gustaw_voice_code_voice_client.credentials import SecretRef
 
 
 # --- configuration -----------------------------------------------------------
@@ -155,12 +155,11 @@ def test_credentials_from_the_local_file(tmp_path: Path) -> None:
     creds = credentials.from_config(settings.load(local_path=local))
     assert creds.vault == "vault-example"
     assert creds.socket == "/run/example/maya-auth-vaultkeeper-daemon.sock"
-    assert creds.secrets == {
-        "broker_username": SecretRef(system="Example Broker 01", key="username",
-                                     env="GUSTAW_VOICE_CODE_BROKER_USERNAME"),
-        "broker_password": SecretRef(system="Example Broker 01", key="password",
-                                     env="GUSTAW_VOICE_CODE_BROKER_PASSWORD"),
-        "hf_token": SecretRef(system="Example HF 01", key="token", env="GUSTAW_VOICE_CODE_HF_TOKEN")}
+    assert creds.broker_username == SecretRef(system="Example Broker 01", key="username",
+                                              env="GUSTAW_VOICE_CODE_BROKER_USERNAME")
+    assert creds.broker_password == SecretRef(system="Example Broker 01", key="password",
+                                              env="GUSTAW_VOICE_CODE_BROKER_PASSWORD")
+    assert creds.hf_token == SecretRef(system="Example HF 01", key="token", env="GUSTAW_VOICE_CODE_HF_TOKEN")
 
 
 def test_socket_must_be_an_absolute_path(tmp_path: Path) -> None:
@@ -170,21 +169,9 @@ def test_socket_must_be_an_absolute_path(tmp_path: Path) -> None:
         settings.load(local_path=local)
 
 
-def test_store_gives_the_preloaded_value_of_each_secret(secrets: Secrets) -> None:
-    for name, value in SECRET_VALUES.items():
-        assert secrets.get(name) == value
-
-
-def test_missing_secret_raises(store: CredentialStore) -> None:
-    ref = CREDENTIALS.secrets["broker_username"]
-    missing = Credentials(vault=CREDENTIALS.vault, secrets={"user": SecretRef(system=ref.system, key="no-such-key")})
-    with pytest.raises(SecretNotFoundError):
-        Secrets(store, missing).get("user")
-
-
-def test_unknown_secret_name_raises(secrets: Secrets) -> None:
-    with pytest.raises(CredentialStoreError):
-        secrets.get("other")
+def test_store_gives_the_preloaded_value_of_each_secret(store: CredentialStore) -> None:
+    for ref, value in SECRET_VALUES:
+        assert store.get_secret(vault=VAULT, system=ref.system, key=ref.key) == value
 
 
 def test_resolve_path(tmp_path: Path) -> None:

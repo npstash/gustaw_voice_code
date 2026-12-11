@@ -14,7 +14,8 @@ from collections.abc import AsyncIterator, Callable
 
 from gustaw_voice_code_voice_client import config as cfg
 from gustaw_voice_code_voice_client import logs
-from gustaw_voice_code_voice_client.credentials import CredentialStoreError, Secrets, from_config, open_secrets
+from gustaw_voice_code_voice_client.credentials import (CredentialStore, CredentialStoreError, Credentials, from_config,
+                                                        open_store)
 from gustaw_voice_code_voice_client.jsontypes import JsonValue
 
 from . import settings
@@ -37,11 +38,13 @@ async def stdin_lines() -> AsyncIterator[str]:
         yield line
 
 
-def make_client(conf: cfg.ConfigFile, secrets: Secrets,
+def make_client(conf: cfg.ConfigFile, creds: Credentials, store: CredentialStore,
                 on_event: Callable[[Event], None] | None = None) -> AgentClient:
     """The agent client of the configuration: the same agent and session rules as the bot."""
     return AgentClient.http(
-        conf.get_str("server.url"), secrets.get("broker_username"), secrets.get("broker_password"),
+        conf.get_str("server.url"),
+        store.get_secret(vault=creds.vault, system=creds.broker_username.system, key=creds.broker_username.key),
+        store.get_secret(vault=creds.vault, system=creds.broker_password.system, key=creds.broker_password.key),
         conf.get_str("server.client_id"), settings.ca_file(conf.get_str("server.ca_file")), settings.STATE_FILE,
         conf.get_str("agents.default"), lambda: settings.agent_settings(conf.get_str, conf.get),
         reconnect_s=conf.get_float("server.reconnect_s"), on_event=on_event)
@@ -49,7 +52,8 @@ def make_client(conf: cfg.ConfigFile, secrets: Secrets,
 
 async def run(
     conf: cfg.ConfigFile,
-    secrets: Secrets,
+    creds: Credentials,
+    store: CredentialStore,
     lines: AsyncIterator[str],
     out: Callable[[str], None],
     err: Callable[[str], None],
@@ -68,7 +72,7 @@ async def run(
             # The end can come before send_command returns, for example after a retry.
             finished.setdefault(command_id, asyncio.Event()).set()
 
-    agent_client = client or make_client(conf, secrets)
+    agent_client = client or make_client(conf, creds, store)
     agent_client.on_event = on_event
     await agent_client.start()
     code = 0
@@ -105,7 +109,8 @@ def main() -> int:
     try:
         conf = settings.load()
         settings.ca_file(conf.get_str("server.ca_file"))
-        secrets = open_secrets(from_config(conf))
+        creds = from_config(conf)
+        store = open_store(creds)
     except (cfg.ConfigError, CredentialStoreError) as exc:
         print(f"error {exc}", file=sys.stderr)
         return 1
@@ -117,6 +122,6 @@ def main() -> int:
         print(text, file=sys.stderr, flush=True)
 
     try:
-        return asyncio.run(run(conf, secrets, stdin_lines(), out, err))
+        return asyncio.run(run(conf, creds, store, stdin_lines(), out, err))
     except KeyboardInterrupt:
         return 0

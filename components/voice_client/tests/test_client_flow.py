@@ -14,8 +14,11 @@ import pytest
 pytestmark = pytest.mark.voice
 pytest.importorskip("numpy")
 
-from broker_fake import ScriptedBroker, make_tls_files  # noqa: E402
+from broker_fake import ScriptedBroker  # noqa: E402
 from gustaw_agent_broker_client import LogEvent, LogLevel, SessionState  # noqa: E402
+from gustaw_agent_broker_client.testing import make_tls_files  # noqa: E402
+from maya_auth import CredentialStore  # noqa: E402
+from secrets_rig import CREDENTIALS  # noqa: E402
 from gustaw_voice_code_voice_client import client as client_module  # noqa: E402
 from gustaw_voice_code_voice_client import logs, settings, sounds  # noqa: E402
 from gustaw_voice_code_voice_client.agent_client import DeliveryFailed  # noqa: E402
@@ -25,16 +28,15 @@ from gustaw_voice_code_voice_client.outputs import Delivery, Output, OutputChann
 from gustaw_voice_code_voice_client.pcm import Pcm  # noqa: E402
 from gustaw_voice_code_voice_client.segmenter import Utterance  # noqa: E402
 from gustaw_voice_code_voice_client.transcriber import Transcript, TranscriptionError  # noqa: E402
-from gustaw_voice_code_voice_client.credentials import Secrets  # noqa: E402
 
 UTTERANCE = Utterance(b"\x00" * 32000, 1000, "pause")
-RIG_SECRETS: list[Secrets] = []
+RIG_STORE: list[CredentialStore] = []
 
 
 @pytest.fixture(autouse=True)
-def rig_secrets(secrets: Secrets) -> None:
-    """The secrets of the store of the test process, for ``make``."""
-    RIG_SECRETS[:] = [secrets]
+def rig_store(store: CredentialStore) -> None:
+    """The credential store of the test process, for ``make``."""
+    RIG_STORE[:] = [store]
 
 
 class FakeVoices:
@@ -179,7 +181,7 @@ async def make(tmp_path: Path, **changes: JsonValue) -> Rig:
     for key, value in changes.items():
         conf.set(key.replace("__", "."), value)
     front = FakeFront()
-    voice = client_module.VoiceClient(conf, RIG_SECRETS[0], front)
+    voice = client_module.VoiceClient(conf, CREDENTIALS, RIG_STORE[0], front)
     voices, transcriber = FakeVoices(), FakeTranscriber()
     voice.voices = voices
     voice.words = FakeWords()
